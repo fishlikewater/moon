@@ -13,6 +13,8 @@ import { api } from "./api/client";
 import AgentsPage from "./pages/AgentsPage";
 import DirectChatEntryPage from "./pages/DirectChatEntryPage";
 import DirectChatPage from "./pages/DirectChatPage";
+import PairingPage from "./pages/PairingPage";
+import UnauthorizedRedirect from "./components/UnauthorizedRedirect";
 import { isDesktopShell } from "./desktopShell";
 import { useTheme } from "./useTheme";
 import AgentBuilderPage from "./pages/AgentBuilderPage";
@@ -607,9 +609,18 @@ function AppShell() {
 export default function App() {
   return (
     <BrowserRouter>
-      <RoomChromeProvider>
-        <AppShell />
-      </RoomChromeProvider>
+      <UnauthorizedRedirect />
+      <Routes>
+        <Route path="/pair" element={<PairingPage />} />
+        <Route
+          path="*"
+          element={
+            <RoomChromeProvider>
+              <AppShell />
+            </RoomChromeProvider>
+          }
+        />
+      </Routes>
     </BrowserRouter>
   );
 }

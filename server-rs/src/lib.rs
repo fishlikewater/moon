@@ -13,15 +13,17 @@ pub mod migration;
 pub mod queue;
 pub mod routes;
 pub mod services;
+pub mod static_web;
 pub mod store;
 pub mod ws;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use axum::extract::Request;
+use axum::extract::{Request, State};
 use axum::http::HeaderValue;
 use axum::middleware;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
@@ -46,6 +48,7 @@ use crate::services::interactions::InteractionHub;
 use crate::services::orchestrator::{OrchestratorEngine, PauseControl};
 use crate::services::reactions::ReactionService;
 use crate::services::recovery;
+use crate::services::remote_access::RemoteAccessService;
 use crate::services::room_history::{RoomBusyFn, RoomHistoryOptions, RoomHistoryService};
 use crate::services::rooms::RoomService;
 use crate::services::sessions::SessionService;
@@ -53,10 +56,11 @@ use crate::services::settings::SettingsService;
 use crate::services::task_scheduler::{spawn_loop, TaskScheduler};
 use crate::services::tasks::{TaskService, TaskServiceOptions};
 use crate::services::timeline::TimelineService;
+use crate::static_web::StaticAssets;
 use crate::store::{
     AgentStore, ApiProviderStore, AttachmentStore, CollaborationStore, CustomHarnessStore,
-    DiscussionStore, MessageStore, QueueStore, RoomStore, RunStore, SessionStore, SettingsStore,
-    TaskStore,
+    DiscussionStore, MessageStore, QueueStore, RemoteDeviceStore, RoomStore, RunStore,
+    SessionStore, SettingsStore, TaskStore,
 };
 use crate::ws::RoomSocketHub;
 
@@ -92,6 +96,10 @@ pub struct AppState {
     pub attachment_service: Arc<AttachmentService>,
     /// 运行级人工交互登记；待审批只存在内存，运行结束即清理。
     pub interactions: Arc<InteractionHub>,
+    /// 远程访问设备会话与配对码。
+    pub remote_access: Arc<RemoteAccessService>,
+    /// 内置前端静态资源；测试可在构造后替换为小表。
+    pub web_assets: Arc<StaticAssets>,
     pub ws_hub: RoomSocketHub,
     /// 本机访问守卫；`None` 表示不启用（仅供测试装配）。
     pub access_guard: Option<AccessGuard>,
@@ -137,6 +145,8 @@ impl AppState {
         )));
         let settings_store = SettingsStore::new(db.clone());
         let queue_store = QueueStore::new(db.clone());
+        let remote_device_store = RemoteDeviceStore::new(db.clone());
+        let remote_access = Arc::new(RemoteAccessService::new(remote_device_store));
         let settings_service = Arc::new(SettingsService::new(settings_store.clone()));
         let attachment_store = AttachmentStore::new(db.clone());
         let attachment_service = Arc::new(AttachmentService::new(
@@ -336,6 +346,8 @@ impl AppState {
             settings_service,
             attachment_service,
             interactions,
+            remote_access,
+            web_assets: Arc::new(StaticAssets::embedded()),
             ws_hub: hub,
             access_guard: options.access_guard,
         })
@@ -367,6 +379,7 @@ pub fn build_app(state: AppState) -> Router {
         .merge(routes::discussions::router())
         .merge(routes::collaborations::router())
         .merge(routes::orchestration::router())
+        .merge(routes::remote::router())
         .merge(routes::agent_builder::router())
         .merge(routes::harnesses::router())
         .merge(routes::settings::router())
@@ -393,10 +406,14 @@ async fn health() -> Json<Value> {
     Json(json!({ "ok": true }))
 }
 
-async fn fallback(request: Request) -> AppError {
-    AppError::not_found(format!(
-        "接口不存在：{} {}",
-        request.method(),
-        request.uri().path()
-    ))
+/// 非 API 路径先尝试内置静态资源（SPA 回落）；API 路径保持 JSON 404。
+async fn fallback(State(state): State<AppState>, request: Request) -> Response {
+    let method = request.method().clone();
+    let path = request.uri().path().to_string();
+    if !path.starts_with("/api") {
+        if let Some(response) = state.web_assets.serve(&path) {
+            return response;
+        }
+    }
+    AppError::not_found(format!("接口不存在：{method} {path}")).into_response()
 }

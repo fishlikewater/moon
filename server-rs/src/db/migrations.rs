@@ -11,7 +11,7 @@ use sqlx::{Row, SqlitePool, Transaction};
 
 use crate::error::AppResult;
 
-pub const LATEST_VERSION: i64 = 29;
+pub const LATEST_VERSION: i64 = 30;
 
 enum Step {
     /// 一段可包含多条语句的 DDL/DML。
@@ -405,7 +405,25 @@ const MIGRATIONS: &[Migration] = &[
             definition: "TEXT",
         }],
     },
+    Migration {
+        // v30：远程访问设备会话；令牌只存 SHA-256 哈希，撤销用 revoked_at 标记。
+        version: 30,
+        steps: &[Step::Sql(V30_REMOTE_DEVICES)],
+    },
 ];
+
+/// v30：远程访问设备白名单。`token_hash` 唯一，scope 限定为三个已知级别。
+const V30_REMOTE_DEVICES: &str = r#"
+CREATE TABLE IF NOT EXISTS remote_devices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    scope TEXT NOT NULL CHECK (scope IN ('read_only', 'operable', 'full')),
+    created_at INTEGER NOT NULL,
+    last_seen_at INTEGER,
+    revoked_at INTEGER
+);
+"#;
 
 /// v25：直聊反查索引；`IF NOT EXISTS` 保证与 AddColumn 一样可重放。
 const V25_ROOM_MEMBERS_AGENT_INDEX: &str =

@@ -10,12 +10,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::extract::{Request, State};
-use axum::http::{header, HeaderValue};
+use axum::http::{header, HeaderValue, Method};
 use axum::middleware::Next;
 use axum::response::Response;
 use axum::Json;
 use serde::Serialize;
 
+use crate::domain::remote::RemoteScope;
 use crate::error::{AppError, AppResult};
 use crate::AppState;
 
@@ -42,6 +43,23 @@ const SECRET_BYTES: usize = 32;
 #[derive(Debug, Serialize)]
 pub struct WsTicket {
     pub ticket: String,
+}
+
+/// 通过守卫的请求主体：主令牌等价 Host，设备令牌带权限级别。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemotePrincipal {
+    Host,
+    Device(RemoteScope),
+}
+
+impl RemotePrincipal {
+    /// 是否具备完全访问（Host 恒为真）。
+    pub fn is_full(self) -> bool {
+        match self {
+            Self::Host => true,
+            Self::Device(scope) => scope.is_full(),
+        }
+    }
 }
 
 /// 访问守卫：持有本机令牌并签发一次性 WebSocket 票据。
@@ -88,20 +106,8 @@ impl AccessGuard {
 
     /// 校验 `Authorization: Bearer <token>` 请求头。
     pub fn check_bearer(&self, header: Option<&HeaderValue>) -> bool {
-        let Some(header) = header else {
-            return false;
-        };
-        let Ok(raw) = header.to_str() else {
-            return false;
-        };
-        let Some((scheme, candidate)) = raw.split_once(' ') else {
-            return false;
-        };
-        // RFC 7235：auth-scheme 大小写不敏感。
-        if !scheme.eq_ignore_ascii_case("Bearer") {
-            return false;
-        }
-        !candidate.is_empty() && constant_time_eq(candidate.as_bytes(), self.token.as_bytes())
+        bearer_token(header)
+            .is_some_and(|candidate| constant_time_eq(candidate.as_bytes(), self.token.as_bytes()))
     }
 
     /// 升级前校验：先凭据（票据核销或 Bearer），后来源。
@@ -116,7 +122,11 @@ impl AccessGuard {
         if !credentialed {
             return Err(AppError::unauthorized("缺少或无效的访问凭据"));
         }
+        self.check_origin(origin)
+    }
 
+    /// 来源白名单校验；主令牌与设备令牌共用。
+    pub(crate) fn check_origin(&self, origin: Option<&HeaderValue>) -> AppResult<()> {
         if let Some(origin) = origin {
             let allowed = origin
                 .to_str()
@@ -135,7 +145,7 @@ impl AccessGuard {
     }
 
     /// 票据核销：先移除再判断有效期，确保同一票据只能用一次。
-    fn consume_ticket(&self, ticket: &str) -> bool {
+    pub(crate) fn consume_ticket(&self, ticket: &str) -> bool {
         let issued = self.lock().remove(ticket);
         issued.is_some_and(|issued| is_live(issued, self.ticket_ttl, Instant::now()))
     }
@@ -181,22 +191,64 @@ pub fn load_or_create(path: &Path, port: u16) -> AppResult<AccessGuard> {
     Ok(AccessGuard::new(token))
 }
 
-/// `/api` 守卫中间件：健康检查与 WebSocket 升级各自校验，其余路径一律要求 Bearer 令牌。
+/// `/api` 守卫中间件：静态资源与配对端点公开，其余 API 要求主令牌或设备令牌。
+///
+/// 通过后把 `RemotePrincipal` 注入请求扩展，业务 handler 据此做权限细分。
 pub async fn guard_middleware(
     State(state): State<AppState>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Result<Response, AppError> {
-    let path = request.uri().path();
-    if path == "/api/health" || path == crate::ws::WS_PATH {
+    let path = request.uri().path().to_string();
+    // 非 API 路径是内置前端页面与静态资源；`/ws` 由升级处理器自行校验。
+    if !path.starts_with("/api") {
         return Ok(next.run(request).await);
     }
-    match &state.access_guard {
-        Some(guard) if guard.check_bearer(request.headers().get(header::AUTHORIZATION)) => {
-            Ok(next.run(request).await)
-        }
-        _ => Err(AppError::unauthorized("缺少或无效的访问令牌")),
+    if path == "/api/health" || path == "/api/remote/pair" {
+        return Ok(next.run(request).await);
     }
+
+    let Some(guard) = &state.access_guard else {
+        return Ok(next.run(request).await);
+    };
+
+    let authorization = request.headers().get(header::AUTHORIZATION);
+    let principal = if guard.check_bearer(authorization) {
+        RemotePrincipal::Host
+    } else if let Some(token) = bearer_token(authorization) {
+        match state.remote_access.authenticate(token).await {
+            Ok(Some(device)) => RemotePrincipal::Device(device.scope),
+            Ok(None) => return Err(AppError::unauthorized("缺少或无效的访问令牌")),
+            Err(error) => return Err(error),
+        }
+    } else {
+        return Err(AppError::unauthorized("缺少或无效的访问令牌"));
+    };
+
+    // 只读设备只放行读取与换票；写操作在进入业务前拒绝。
+    if let RemotePrincipal::Device(scope) = principal {
+        if !scope.allows_write() {
+            let method = request.method();
+            let ticket_request = path == WS_TICKET_PATH && method == Method::POST;
+            let read_only = matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
+            if !ticket_request && !read_only {
+                return Err(AppError::forbidden("只读设备不允许写操作"));
+            }
+        }
+    }
+
+    request.extensions_mut().insert(principal);
+    Ok(next.run(request).await)
+}
+
+/// 从 `Authorization` 头提取 Bearer 令牌；scheme 大小写不敏感。
+pub(crate) fn bearer_token(header: Option<&HeaderValue>) -> Option<&str> {
+    let raw = header?.to_str().ok()?;
+    let (scheme, candidate) = raw.split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("Bearer") || candidate.is_empty() {
+        return None;
+    }
+    Some(candidate)
 }
 
 /// 签发一次性 WebSocket 票据；只有守卫启用时该路由才存在。
@@ -211,7 +263,7 @@ pub async fn ws_ticket_handler(State(state): State<AppState>) -> AppResult<Json<
 }
 
 /// 生成 `bytes` 字节的随机十六进制令牌；不引入 base64 依赖。
-fn random_hex(bytes: usize) -> AppResult<String> {
+pub(crate) fn random_hex(bytes: usize) -> AppResult<String> {
     let mut buffer = vec![0u8; bytes];
     getrandom::fill(&mut buffer).map_err(|error| {
         AppError::with_source(
@@ -245,7 +297,7 @@ fn is_live(issued: Instant, ttl: Duration, now: Instant) -> bool {
 }
 
 /// 常量时间比较，避免按字节提前返回泄露令牌前缀。
-fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     if left.len() != right.len() {
         return false;
     }

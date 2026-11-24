@@ -273,14 +273,25 @@ async fn ws_handler(
     headers: HeaderMap,
     State(state): State<AppState>,
 ) -> Result<Response, AppError> {
-    // 守卫启用时：先核销一次性票据或校验 Bearer，再校验来源；
+    // 守卫启用时：先核销一次性票据、校验主令牌或设备令牌，再校验来源；
     // 校验失败直接返回 401/403，不进入升级流程。
     if let Some(guard) = &state.access_guard {
-        guard.authorize_upgrade(
-            query.get("ticket").map(String::as_str),
-            headers.get(header::AUTHORIZATION),
-            headers.get(header::ORIGIN),
-        )?;
+        let ticket = query.get("ticket").map(String::as_str);
+        let authorization = headers.get(header::AUTHORIZATION);
+        let ticket_ok = ticket.is_some_and(|ticket| guard.consume_ticket(ticket));
+        let host_ok = guard.check_bearer(authorization);
+        let device_ok = if ticket_ok || host_ok {
+            false
+        } else {
+            match crate::access::bearer_token(authorization) {
+                Some(token) => state.remote_access.authenticate(token).await?.is_some(),
+                None => false,
+            }
+        };
+        if !(ticket_ok || host_ok || device_ok) {
+            return Err(AppError::unauthorized("缺少或无效的访问凭据"));
+        }
+        guard.check_origin(headers.get(header::ORIGIN))?;
     }
 
     let room_id = parse_room_id(query.get("roomId"));

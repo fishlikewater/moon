@@ -14,6 +14,7 @@ pub mod harness_capabilities;
 pub mod interaction;
 pub mod message;
 pub mod provider;
+pub mod remote;
 pub mod room;
 pub mod run;
 pub mod run_event;

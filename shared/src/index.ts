@@ -317,6 +317,32 @@ export const ROOM_PERMISSION_MODES = ["plan", "auto", "full"] as const;
 /** 新房间默认自主模式；已有房间由 v10 迁移保持为 `full`。 */
 export const DEFAULT_ROOM_PERMISSION_MODE: RoomPermissionMode = "auto";
 
+/** 远程设备的访问级别。 */
+export type RemoteScope = "read_only" | "operable" | "full";
+
+/** 已配对远程设备；服务端只返回元数据，不返回令牌。 */
+export interface RemoteDevice {
+  id: number;
+  name: string;
+  scope: RemoteScope;
+  createdAt: number;
+  lastSeenAt: number | null;
+  revokedAt: number | null;
+}
+
+/** 本机创建的一次性配对码。 */
+export interface PairingCode {
+  code: string;
+  /** epoch 毫秒。 */
+  expiresAt: number;
+}
+
+/** 配对成功响应：令牌只出现这一次。 */
+export interface PairingResponse {
+  token: string;
+  device: RemoteDevice;
+}
+
 /**
  * 服务端持久化的应用级设置。
  *

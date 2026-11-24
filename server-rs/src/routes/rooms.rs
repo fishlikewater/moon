@@ -3,11 +3,12 @@
 use std::collections::HashMap;
 
 use axum::body::Bytes;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 
+use crate::access::RemotePrincipal;
 use crate::domain::room::Room;
 use crate::domain::run::ContextPreview;
 use crate::domain::session::{AgentSession, RoomMemberSessionSettings, RoomSessionsResponse};
@@ -67,25 +68,47 @@ async fn list_rooms(
 
 async fn create_room(
     State(state): State<AppState>,
+    principal: Option<Extension<RemotePrincipal>>,
     body: Bytes,
 ) -> AppResult<(StatusCode, Json<Room>)> {
-    let room = state
-        .room_service
-        .create(parse_json_body(&body)?)
-        .await?;
+    let payload = parse_json_body(&body)?;
+    forbid_operable_full(principal.as_ref(), &payload)?;
+    let room = state.room_service.create(payload).await?;
     Ok((StatusCode::CREATED, Json(room)))
 }
 
 async fn update_room(
     State(state): State<AppState>,
+    principal: Option<Extension<RemotePrincipal>>,
     Path(id): Path<String>,
     body: Bytes,
 ) -> AppResult<Json<Room>> {
-    let room = state
-        .room_service
-        .update(&id, parse_json_body(&body)?)
-        .await?;
+    let payload = parse_json_body(&body)?;
+    forbid_operable_full(principal.as_ref(), &payload)?;
+    let room = state.room_service.update(&id, payload).await?;
     Ok(Json(room))
+}
+
+/// 可操作设备不能把房间切到 full；只读设备的写请求已在守卫拦截。
+fn forbid_operable_full(
+    principal: Option<&Extension<RemotePrincipal>>,
+    payload: &serde_json::Value,
+) -> AppResult<()> {
+    let Some(Extension(principal)) = principal else {
+        return Ok(());
+    };
+    let RemotePrincipal::Device(scope) = *principal else {
+        return Ok(());
+    };
+    if !scope.is_full()
+        && payload
+            .get("permissionMode")
+            .and_then(|value| value.as_str())
+            == Some("full")
+    {
+        return Err(AppError::forbidden("当前设备权限不允许把房间切到完全访问"));
+    }
+    Ok(())
 }
 
 async fn delete_room(

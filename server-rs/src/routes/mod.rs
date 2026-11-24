@@ -12,6 +12,7 @@ pub mod files;
 pub mod harnesses;
 pub mod messages;
 pub mod orchestration;
+pub mod remote;
 pub mod rooms;
 pub mod runs;
 pub mod sessions;

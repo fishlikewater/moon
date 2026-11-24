@@ -4,6 +4,9 @@
  * 浏览器开发由 Vite 代理（base 为空，请求走相对路径）；桌面端由 Rust
  * 初始化脚本注入 `window.__MOON_API_BASE__` 与 `window.__MOON_API_TOKEN__`，
  * 前者指向同进程启动的本机 HTTP 服务，后者是本机访问令牌。
+ *
+ * 远程浏览器没有初始化脚本，配对成功后拿到设备令牌，只保存在当前标签页的
+ * sessionStorage：关闭标签页即失效，不写入 localStorage。
  */
 declare global {
   interface Window {
@@ -12,18 +15,52 @@ declare global {
   }
 }
 
+/** sessionStorage 中设备令牌的键。 */
+export const DEVICE_TOKEN_KEY = "moon.device.token";
+
 /**
- * 本机访问令牌；未注入或为空白时返回 null。
+ * 本机或设备访问令牌；未注入或为空白时返回 null。
  *
- * 令牌只从页面全局读取，不写入本地存储，也不进入 React 状态。
+ * 令牌只从页面全局与 sessionStorage 读取，不进入 React 状态。
  */
 export function apiToken(): string | null {
   const raw = window.__MOON_API_TOKEN__;
-  if (typeof raw !== "string") {
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (trimmed !== "") {
+      return trimmed;
+    }
+  }
+  return deviceToken();
+}
+
+/** 当前标签页的远程设备令牌。 */
+export function deviceToken(): string | null {
+  try {
+    const raw = window.sessionStorage.getItem(DEVICE_TOKEN_KEY);
+    if (raw === null) {
+      return null;
+    }
+    const trimmed = raw.trim();
+    return trimmed === "" ? null : trimmed;
+  } catch {
+    // 隐私模式等场景 sessionStorage 不可用，按未配对处理。
     return null;
   }
-  const trimmed = raw.trim();
-  return trimmed === "" ? null : trimmed;
+}
+
+/** 保存设备令牌；只写入当前标签页。 */
+export function setDeviceToken(token: string): void {
+  window.sessionStorage.setItem(DEVICE_TOKEN_KEY, token);
+}
+
+/** 清除设备令牌；令牌失效或用户主动解除配对时调用。 */
+export function clearDeviceToken(): void {
+  try {
+    window.sessionStorage.removeItem(DEVICE_TOKEN_KEY);
+  } catch {
+    // 无 sessionStorage 时无需清理。
+  }
 }
 
 /** 规范化 base：去掉尾部斜杠；非 http(s) 值按空处理，避免拼出非法地址。 */

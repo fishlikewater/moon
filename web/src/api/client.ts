@@ -26,7 +26,11 @@ import type {
   MessageCleanupResult,
   MessageReaction,
   ModelConfig,
+  PairingCode,
+  PairingResponse,
   QueueSnapshot,
+  RemoteDevice,
+  RemoteScope,
   Room,
   RoomFiles,
   RoomMemberSessionSettings,
@@ -45,7 +49,7 @@ import type {
   WsTicketResponse,
 } from "@moon/shared";
 import type { AcpRegistryPayload } from "../acpRegistryCatalog";
-import { apiToken, apiUrl } from "../runtime";
+import { apiToken, apiUrl, clearDeviceToken } from "../runtime";
 
 /**
  * 前端 API client。
@@ -140,6 +144,17 @@ interface ErrorBody {
   error: { code: string; message: string };
 }
 
+/** 401 事件：App 层监听后导航到配对页，client 不直接操作路由。 */
+export const UNAUTHORIZED_EVENT = "moon:unauthorized";
+
+/** 认证失败：清掉设备令牌并发事件；页面已挂载时由监听者跳转。 */
+export function handleUnauthorized(): void {
+  clearDeviceToken();
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT));
+  }
+}
+
 function isErrorBody(value: unknown): value is ErrorBody {
   if (typeof value !== "object" || value === null) {
     return false;
@@ -180,9 +195,15 @@ export function fetchAuthorized(
   return fetch(apiUrl(input), { ...init, headers: authorizedHeaders(init.headers) });
 }
 
+interface RequestOptions {
+  /** 401 时是否清理令牌并通知导航；配对请求自身失败时不需要。 */
+  authRedirect?: boolean;
+}
+
 async function requestJson<T>(
   path: string,
   init: RequestInit = {},
+  options: RequestOptions = {},
 ): Promise<T> {
   const headers = authorizedHeaders(init.headers);
   const isFormData =
@@ -211,6 +232,9 @@ async function requestJson<T>(
   const body: unknown = await response.json().catch(() => null);
 
   if (!response.ok) {
+    if (response.status === 401 && options.authRedirect !== false) {
+      handleUnauthorized();
+    }
     const error = isErrorBody(body)
       ? body.error
       : {
@@ -228,6 +252,25 @@ export const api = {
     /** 换取一次性 WebSocket 票据；票据 60 秒有效且只能用一次。 */
     wsTicket: (): Promise<WsTicketResponse> =>
       requestJson<WsTicketResponse>("/api/ws-ticket", { method: "POST" }),
+  },
+  remote: {
+    /** 用一次性配对码换取设备令牌；失败不触发全局 401 跳转。 */
+    pair: (code: string, name: string): Promise<PairingResponse> =>
+      requestJson<PairingResponse>(
+        "/api/remote/pair",
+        { method: "POST", body: JSON.stringify({ code, name }) },
+        { authRedirect: false },
+      ),
+    /** 本机创建配对码；scope 决定新设备的权限级别。 */
+    createPairing: (scope: RemoteScope): Promise<PairingCode> =>
+      requestJson<PairingCode>("/api/remote/pairing", {
+        method: "POST",
+        body: JSON.stringify({ scope }),
+      }),
+    listDevices: (): Promise<RemoteDevice[]> =>
+      requestJson<RemoteDevice[]>("/api/remote/devices"),
+    revokeDevice: (id: number): Promise<void> =>
+      requestJson<void>(`/api/remote/devices/${id}`, { method: "DELETE" }),
   },
   settings: {
     get: (): Promise<AppSettingsResponse> =>

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, fetchAuthorized } from "./client";
+import { api, fetchAuthorized, UNAUTHORIZED_EVENT } from "./client";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -20,6 +20,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   delete window.__MOON_API_TOKEN__;
   delete window.__MOON_API_BASE__;
+  window.sessionStorage.clear();
 });
 
 describe("requestJson 的凭据附加", () => {
@@ -94,5 +95,47 @@ describe("api.access.wsTicket", () => {
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("/api/ws-ticket");
     expect(init.method).toBe("POST");
+  });
+});
+
+describe("401 处理", () => {
+  it("普通请求 401 清除设备令牌并派发未授权事件", async () => {
+    window.sessionStorage.setItem("moon.device.token", "device-token");
+    const listener = vi.fn();
+    window.addEventListener(UNAUTHORIZED_EVENT, listener);
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        { error: { code: "UNAUTHORIZED", message: "缺少或无效的访问令牌" } },
+        401,
+      ),
+    );
+
+    await expect(api.agents.list()).rejects.toThrow("缺少或无效的访问令牌");
+
+    expect(window.sessionStorage.getItem("moon.device.token")).toBeNull();
+    expect(listener).toHaveBeenCalledTimes(1);
+    window.removeEventListener(UNAUTHORIZED_EVENT, listener);
+  });
+
+  it("配对请求自身 401 不清令牌也不派发事件", async () => {
+    window.sessionStorage.setItem("moon.device.token", "device-token");
+    const listener = vi.fn();
+    window.addEventListener(UNAUTHORIZED_EVENT, listener);
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        { error: { code: "UNAUTHORIZED", message: "配对码无效或已过期" } },
+        401,
+      ),
+    );
+
+    await expect(api.remote.pair("123456", "手机")).rejects.toThrow(
+      "配对码无效或已过期",
+    );
+
+    expect(window.sessionStorage.getItem("moon.device.token")).toBe(
+      "device-token",
+    );
+    expect(listener).not.toHaveBeenCalled();
+    window.removeEventListener(UNAUTHORIZED_EVENT, listener);
   });
 });
