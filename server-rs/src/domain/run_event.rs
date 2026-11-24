@@ -5,6 +5,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::domain::agent::ModelConfig;
+use crate::domain::interaction::{InteractionDecision, InteractionRequest};
 use crate::domain::room::RoomPermissionMode;
 use crate::domain::session::RunSessionContext;
 
@@ -16,6 +17,8 @@ use crate::domain::session::RunSessionContext;
 /// - `Usage`：本轮 token、工具次数与耗时；
 /// - `Status`：阶段提示；
 /// - `Session`：适配器解析到实际 harness 会话 ID，每个运行至多一次；
+/// - `InteractionRequested`：需要用户决定权限（或回答提问）；
+/// - `InteractionResolved`：交互已由用户或自动策略处理；
 /// - `Final`：最终完整文本；
 /// - `Error`：失败摘要。
 #[derive(Debug, Clone)]
@@ -41,6 +44,13 @@ pub enum RunEvent {
     },
     Status(String),
     Session(String),
+    InteractionRequested {
+        request: InteractionRequest,
+    },
+    InteractionResolved {
+        interaction_id: String,
+        decision: InteractionDecision,
+    },
     Final(String),
     Error(String),
 }

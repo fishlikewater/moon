@@ -1,19 +1,28 @@
-//! 运行查询路由：最近运行列表与单次运行详情。
+//! 运行查询路由：最近运行列表、单次运行详情与人工审批应答。
 
 use std::collections::HashMap;
 
+use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
+use serde_json::{json, Value};
 
+use crate::domain::interaction::{InteractionDecision, InteractionRequest};
 use crate::domain::run::{AgentRun, RunDetailResponse};
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
+use crate::routes::parse_json_body;
+use crate::services::{parse_id, require_body, require_non_empty_string};
 use crate::AppState;
 
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/rooms/{id}/runs", get(list_runs))
         .route("/api/rooms/{id}/runs/{run_id}", get(get_run_detail))
+        .route(
+            "/api/rooms/{id}/runs/{run_id}/interactions",
+            get(list_interactions).post(resolve_interaction),
+        )
 }
 
 async fn list_runs(
@@ -34,4 +43,46 @@ async fn get_run_detail(
     Path((id, run_id)): Path<(String, String)>,
 ) -> AppResult<Json<RunDetailResponse>> {
     Ok(Json(state.chat.get_run_detail(&id, &run_id).await?))
+}
+
+/// 该运行仍在等待的审批；运行结束或进程重启后返回空数组。
+async fn list_interactions(
+    State(state): State<AppState>,
+    Path((id, run_id)): Path<(String, String)>,
+) -> AppResult<Json<Vec<InteractionRequest>>> {
+    let room_id = parse_id(&id)?;
+    let run_id = parse_id(&run_id)?;
+    Ok(Json(state.interactions.list(room_id, run_id)))
+}
+
+async fn resolve_interaction(
+    State(state): State<AppState>,
+    Path((id, run_id)): Path<(String, String)>,
+    body: Bytes,
+) -> AppResult<Json<Value>> {
+    let room_id = parse_id(&id)?;
+    let run_id = parse_id(&run_id)?;
+    let body = require_body(parse_json_body(&body)?)?;
+    let interaction_id = require_non_empty_string(body.get("interactionId"), "interactionId")?;
+    let action = require_non_empty_string(body.get("action"), "action")?;
+    let decision = match action.as_str() {
+        "select" => InteractionDecision::selected(require_non_empty_string(
+            body.get("optionId"),
+            "optionId",
+        )?),
+        "cancel" => InteractionDecision::Cancelled,
+        other => {
+            return Err(AppError::validation(format!(
+                "未知的审批动作：{other}"
+            )))
+        }
+    };
+    state
+        .interactions
+        .resolve(room_id, run_id, &interaction_id, decision.clone())?;
+    Ok(Json(json!({
+        "resolved": true,
+        "interactionId": interaction_id,
+        "decision": decision,
+    })))
 }

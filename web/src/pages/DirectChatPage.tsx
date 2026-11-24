@@ -17,6 +17,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import type { Agent, Message, MessageAttachment, Room } from "@moon/shared";
 import { api, errorMessage } from "../api/client";
 import { AgentAvatar } from "../components/AgentAvatar";
+import ApprovalCard from "../components/ApprovalCard";
 import {
   DEFAULT_ATTACHMENT_LIMITS,
   filterPendingFiles,
@@ -1134,6 +1135,11 @@ export default function DirectChatPage() {
               )}
             </button>
           )}
+
+          <ApprovalCard
+            pending={chat.pendingInteractions}
+            onSelect={chat.resolveInteraction}
+          />
 
           {clearNotice !== null && (
             <p className="banner" role="status">

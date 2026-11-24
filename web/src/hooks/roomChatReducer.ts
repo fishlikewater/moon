@@ -1,4 +1,5 @@
 import type {
+  InteractionRequest,
   Message,
   MessageStatus,
   RoomEvent,
@@ -13,6 +14,12 @@ export interface ActiveRun {
   startedAt: number;
 }
 
+/** 一条待审批交互及其运行；提交接口需要 runId。 */
+export interface PendingInteraction {
+  runId: number;
+  request: InteractionRequest;
+}
+
 /** 房间聊天状态：消息、运行登记与未读提示，全部由事件驱动。 */
 export interface RoomChatState {
   messages: Message[];
@@ -24,6 +31,8 @@ export interface RoomChatState {
   /** 屏幕阅读器播报文案。 */
   announcement: string;
   unseenCount: number;
+  /** 待人工审批的交互，按请求 id；运行结束或提交成功后移除。 */
+  pendingInteractions: Record<string, PendingInteraction>;
 }
 
 /**
@@ -48,6 +57,12 @@ export type RoomChatAction =
   | { kind: "replace_history"; messages: Message[] }
   /** 重同步：`messages` 为服务端快照，拉取失败时传 null。 */
   | { kind: "resync"; messages: Message[] | null; now: number }
+  /** 服务端待审批快照：`replace` 为 true 时整体替换（重同步），否则合并。 */
+  | {
+      kind: "interactions_restored";
+      pending: PendingInteraction[];
+      replace: boolean;
+    }
   | {
       kind: "event";
       event: RoomEvent;
@@ -70,6 +85,7 @@ export const initialRoomChatState: RoomChatState = {
   runIdByMessageId: {},
   announcement: "",
   unseenCount: 0,
+  pendingInteractions: {},
 };
 
 /** 消息状态优先级：终态（final/failed）高于流式中的占位消息。 */
@@ -188,6 +204,14 @@ export function roomChatReducer(
         : { state: { ...state, unseenCount: 0 }, effects: [] };
     case "resync":
       return applyResync(state, action.messages, action.now);
+    case "interactions_restored": {
+      const pendingInteractions: Record<string, PendingInteraction> =
+        action.replace ? {} : { ...state.pendingInteractions };
+      for (const entry of action.pending) {
+        pendingInteractions[entry.request.id] = entry;
+      }
+      return { state: { ...state, pendingInteractions }, effects: [] };
+    }
     case "event":
       return applyEvent(state, action);
   }
@@ -235,6 +259,29 @@ function applyEvent(
   // 运行活动由独立运行详情页消费，聊天面板不保留活动状态。
   if (event.type === "run_activity") {
     return { state, effects: [] };
+  }
+
+  // 待审批：同 id 重复投递保持后者；结果事件按 id 移除。
+  if (event.type === "interaction_requested") {
+    return {
+      state: {
+        ...state,
+        pendingInteractions: {
+          ...state.pendingInteractions,
+          [event.request.id]: { runId: event.runId, request: event.request },
+        },
+      },
+      effects: [],
+    };
+  }
+
+  if (event.type === "interaction_resolved") {
+    if (!(event.interactionId in state.pendingInteractions)) {
+      return { state, effects: [] };
+    }
+    const pendingInteractions = { ...state.pendingInteractions };
+    delete pendingInteractions[event.interactionId];
+    return { state: { ...state, pendingInteractions }, effects: [] };
   }
 
   // 纯聊天历史已清理（可能来自其它标签页），整体重拉列表。

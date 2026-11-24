@@ -56,6 +56,15 @@ The following environment variables are available for source builds and advanced
 | `MOON_FRAME_RECORD_DIR` | unset | Directory for recorded harness protocol frames; recording is off when unset. |
 | `MOON_FAKE_HARNESS` | unset | Desktop only. Set to `1` to route fake agents through the built-in fake adapter. |
 
+### Manual approval
+
+With a room's permission mode set to `auto`, zcode app-server and ACP agents pause before running a tool that needs authorization and show an approval card above the room composer: tool and risk, available options, and time left. The run continues once you choose; a timeout (300 seconds by default), a cancellation, or the end of the run is treated as a rejection, and the reason is written back to the harness.
+
+- `plan` rejects side-effecting tools automatically and `full` allows them; neither shows a card.
+- Time spent waiting for approval does not count toward the run timeout.
+- Pending approvals live in memory only and expire when the run ends or the process restarts. Query `GET /api/rooms/{id}/runs/{run_id}/interactions` and submit `{interactionId, action: "select" | "cancel", optionId}` to the same path; unknown or already-resolved interactions return 409.
+- codex does not take part in approval (`interactiveApproval: false` in its capability declaration).
+
 ### Frame recording and replay
 
 Recording is off by default. Point `MOON_FRAME_RECORD_DIR` at a directory and every ACP (probe and run), zcode app-server and codex run writes UTF-8 NDJSON frames there. Each line is `{"seq":<n>,"dir":"out"|"in","frame":{...}}`: `out` is Moon → harness, `in` is harness → Moon. Recording is a side channel; write failures only log at debug level and never change a run.

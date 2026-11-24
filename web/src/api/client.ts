@@ -20,6 +20,7 @@ import type {
   HarnessCapabilityList,
   HarnessKind,
   HarnessModelCatalog,
+  InteractionRequest,
   Message,
   MessageAttachment,
   MessageCleanupResult,
@@ -483,6 +484,28 @@ export const api = {
     /** 单次运行详情：指令、结果、错误与本次进程内产生的活动。 */
     detail: (roomId: number, runId: number): Promise<RunDetailResponse> =>
       requestJson<RunDetailResponse>(`/api/rooms/${roomId}/runs/${runId}`),
+    /** 该运行仍在等待的审批；运行结束返回空数组。 */
+    interactions: (
+      roomId: number,
+      runId: number,
+    ): Promise<InteractionRequest[]> =>
+      requestJson<InteractionRequest[]>(
+        `/api/rooms/${roomId}/runs/${runId}/interactions`,
+      ),
+    /** 提交审批决策；未知或已处理的交互返回 409。 */
+    resolveInteraction: (
+      roomId: number,
+      runId: number,
+      interactionId: string,
+      decision: { action: "select"; optionId: string } | { action: "cancel" },
+    ): Promise<{ resolved: boolean }> =>
+      requestJson<{ resolved: boolean }>(
+        `/api/rooms/${roomId}/runs/${runId}/interactions`,
+        {
+          method: "POST",
+          body: JSON.stringify({ interactionId, ...decision }),
+        },
+      ),
   },
   discussions: {
     /** 房间最新讨论；没有讨论时返回 null。 */

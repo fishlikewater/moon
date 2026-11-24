@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use crate::domain::collaboration::CollaborationBatch;
 use crate::domain::discussion::Discussion;
+use crate::domain::interaction::{InteractionDecision, InteractionRequest};
 use crate::domain::message::{Message, MessageReaction};
 use crate::domain::run::RunActivity;
 use crate::domain::task::Task;
@@ -53,6 +54,19 @@ pub enum RoomEvent {
     RunActivity {
         room_id: i64,
         activity: RunActivity,
+    },
+    /// 运行等待人工审批；客户端展示卡片并通过 HTTP 接口提交决策。
+    InteractionRequested {
+        room_id: i64,
+        run_id: i64,
+        request: InteractionRequest,
+    },
+    /// 审批已出结果（人工选择、自动策略、超时或取消）。
+    InteractionResolved {
+        room_id: i64,
+        run_id: i64,
+        interaction_id: String,
+        decision: InteractionDecision,
     },
     /// 纯聊天历史已清理；客户端应重新拉取消息列表。
     HistoryCleared {

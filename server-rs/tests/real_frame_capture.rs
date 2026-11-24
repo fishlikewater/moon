@@ -8,12 +8,15 @@
 //! 测试会直接失败，不生成夹具。
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use futures_util::StreamExt;
 use moon_server::adapters::zcode::ZcodeAdapter;
 use moon_server::adapters::{CodexAdapter, HarnessAdapter};
 use moon_server::domain::agent::ModelConfig;
+use moon_server::domain::interaction::{
+    InteractionBroker, InteractionDecision, InteractionFuture, InteractionRequest,
+};
 use moon_server::domain::room::RoomPermissionMode;
 use moon_server::domain::run_event::{RunEvent, RunInput};
 use serde_json::{json, Value};
@@ -293,6 +296,46 @@ async fn run_and_require_reply(adapter: ArcAdapter, input: RunInput) -> Vec<RunE
     events
 }
 
+/// 采集权限帧用的自动应答 broker：一律选择名为 `allow_once` 的选项。
+struct AllowOnceBroker;
+
+impl InteractionBroker for AllowOnceBroker {
+    fn request(&self, request: InteractionRequest) -> InteractionFuture<'_> {
+        Box::pin(async move {
+            let option_id = request
+                .options
+                .iter()
+                .find(|option| option.kind == "allow_once")
+                .map(|option| option.id.clone())
+                .unwrap_or_default();
+            Ok(if option_id.is_empty() {
+                InteractionDecision::Declined
+            } else {
+                InteractionDecision::selected(option_id)
+            })
+        })
+    }
+}
+
+async fn run_with_broker_and_collect(
+    adapter: ArcAdapter,
+    input: RunInput,
+    broker: Arc<dyn InteractionBroker>,
+) -> Vec<RunEvent> {
+    let mut events = Vec::new();
+    let mut stream = adapter.run_with_interactions(input, Some(broker));
+    while let Some(item) = stream.next().await {
+        match item {
+            Ok(event) => events.push(event),
+            Err(error) => {
+                eprintln!("真实运行提前结束：{}", error.message);
+                break;
+            }
+        }
+    }
+    events
+}
+
 type ArcAdapter = std::sync::Arc<dyn HarnessAdapter>;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -324,6 +367,87 @@ async fn capture_zcode_fixture() {
 
     let captured = read_tag(&record_dir, "zcode-app-server");
     write_fixture(&captured, "real-zcode-basic.jsonl", &[root.path().to_path_buf()]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "需要本机真实 zcode、可用额度与写文件权限"]
+async fn capture_zcode_permission_fixture() {
+    let _guard = ENV_LOCK.lock().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    // 调试期保留录制文件，便于确认真实权限请求的方法名。
+    let record_dir = std::env::temp_dir().join("moon-permission-capture");
+    let _ = std::fs::remove_dir_all(&record_dir);
+    let _record = EnvGuard::set("MOON_FRAME_RECORD_DIR", &record_dir);
+    let _transport = EnvGuard::set("MOON_ZCODE_TRANSPORT", "app-server");
+
+    let workspace = root.path().join("workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    run_with_broker_and_collect(
+        std::sync::Arc::new(ZcodeAdapter),
+        RunInput {
+            prompt: "必须使用 Bash 工具执行这条命令：echo hi > moon-approval.txt 。执行完只回复两个字：完成"
+                .to_string(),
+            workspace_dir: workspace.to_string_lossy().into_owned(),
+            additional_directories: Vec::new(),
+            config: zcode_model_config(),
+            session: None,
+            permission_mode: Some(RoomPermissionMode::Auto),
+            timeout: Some(std::time::Duration::from_secs(240)),
+            system_prompt: None,
+            system_prompt_delivered: false,
+        },
+        std::sync::Arc::new(AllowOnceBroker),
+    )
+    .await;
+
+    let captured = read_tag(&record_dir, "zcode-app-server");
+    for (seq, dir, frame) in &captured.frames {
+        let label = frame
+            .get("method")
+            .and_then(Value::as_str)
+            .or_else(|| frame.get("type").and_then(Value::as_str))
+            .unwrap_or("");
+        if label == "interaction/requestPermission" {
+            eprintln!("{seq}\t{dir}\t{label}\t{}", frame.get("params").cloned().unwrap_or(Value::Null));
+        } else {
+            eprintln!("{seq}\t{dir}\t{label}");
+        }
+    }
+    let has_permission = captured.frames.iter().any(|(_, _, frame)| {
+        frame.get("method").and_then(Value::as_str) == Some("interaction/requestPermission")
+    });
+    assert!(
+        has_permission,
+        "真实运行未产生 interaction/requestPermission，无法采集权限夹具"
+    );
+    // 真实协议要求回所选 option 的 response；任一 permission 应答必须是 allow。
+    let permission_ids: Vec<&Value> = captured
+        .frames
+        .iter()
+        .filter(|(_, _, frame)| {
+            frame.get("method").and_then(Value::as_str) == Some("interaction/requestPermission")
+        })
+        .map(|(_, _, frame)| frame.get("id").unwrap_or(&Value::Null))
+        .collect();
+    let responses: Vec<&Value> = captured
+        .frames
+        .iter()
+        .filter(|(_, dir, frame)| {
+            dir == "out"
+                && frame.get("result").is_some()
+                && permission_ids.iter().any(|id| Some(*id) == frame.get("id"))
+        })
+        .map(|(_, _, frame)| frame.get("result").unwrap_or(&Value::Null))
+        .collect();
+    assert!(
+        !responses.is_empty() && responses.iter().all(|result| result["decision"] == "allow"),
+        "权限应答必须是所选 option 的 response：{responses:?}"
+    );
+    write_fixture(
+        &captured,
+        "real-zcode-permission.jsonl",
+        &[root.path().to_path_buf()],
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

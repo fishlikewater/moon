@@ -28,6 +28,7 @@ import type {
 } from "@moon/shared";
 import { api, errorMessage } from "../api/client";
 import { AgentAvatar } from "../components/AgentAvatar";
+import ApprovalCard from "../components/ApprovalCard";
 import { composerKeyAction } from "../components/composerKeys";
 import { fileDownloadUrl } from "../components/filesView";
 import {
@@ -1055,6 +1056,8 @@ export default function RoomPage() {
     runIdByMessageId,
     announcement,
     unseenCount,
+    pendingInteractions,
+    resolveInteraction,
     stickToBottom,
     runningCount,
     contextRefreshKey,
@@ -2251,6 +2254,11 @@ export default function RoomPage() {
               )}
             </button>
           )}
+
+          <ApprovalCard
+            pending={pendingInteractions}
+            onSelect={resolveInteraction}
+          />
 
           {composerError !== null && (
             <p className="banner error" role="alert">

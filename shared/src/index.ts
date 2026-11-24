@@ -688,10 +688,54 @@ export type RoomEvent =
       activity: RunActivity;
     }
   | {
+      /** 运行等待人工审批；客户端展示卡片并通过 HTTP 接口提交决策 */
+      type: "interaction_requested";
+      roomId: number;
+      runId: number;
+      request: InteractionRequest;
+    }
+  | {
+      /** 审批已出结果（人工选择、自动策略、超时或取消） */
+      type: "interaction_resolved";
+      roomId: number;
+      runId: number;
+      interactionId: string;
+      decision: InteractionDecision;
+    }
+  | {
       /** 纯聊天历史已清理；客户端应重新拉取消息列表 */
       type: "history_cleared";
       roomId: number;
     };
+
+/** 人工交互类型；一期只产生权限审批。 */
+export type InteractionKind = "permission" | "question";
+
+/** 审批卡片上的一个可选项；`id` 提交时会原样回传。 */
+export interface InteractionOption {
+  id: string;
+  label: string;
+  description: string | null;
+  /** 适配器原生类别，例如 `allow_once` / `deny` / `reject_once`。 */
+  kind: string;
+}
+
+/** 一次待处理的人工交互。 */
+export interface InteractionRequest {
+  id: string;
+  kind: InteractionKind;
+  title: string;
+  detail: string | null;
+  options: InteractionOption[];
+  /** epoch 毫秒；到点后服务端按取消处理 */
+  expiresAt: number;
+}
+
+/** 用户或自动策略给出的审批结果。 */
+export type InteractionDecision =
+  | { type: "selected"; optionId: string }
+  | { type: "cancelled" }
+  | { type: "declined" };
 
 /** 客户端持有的实时水位：`seq` 只在同一个 `epoch`（服务端进程）内可比。 */
 export interface RoomWatermark {
@@ -900,8 +944,8 @@ export interface TaskTimelineResponse {
   entries: TimelineEntry[];
 }
 
-/** 运行活动类型：推理、工具调用、用量与阶段状态。 */
-export type RunActivityKind = "reasoning" | "tool" | "usage" | "status";
+/** 运行活动类型：推理、工具调用、用量、审批与阶段状态。 */
+export type RunActivityKind = "reasoning" | "tool" | "usage" | "approval" | "status";
 
 /**
  * 一次 harness 运行期间的一条可展示活动。

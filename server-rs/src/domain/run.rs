@@ -69,13 +69,14 @@ pub struct ContextPreview {
     pub session_reused: bool,
 }
 
-/// 运行活动类型：推理、工具调用、用量与阶段状态。
+/// 运行活动类型：推理、工具调用、用量、审批与阶段状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RunActivityKind {
     Reasoning,
     Tool,
     Usage,
+    Approval,
     Status,
 }
 
@@ -85,6 +86,7 @@ impl RunActivityKind {
             Self::Reasoning => "reasoning",
             Self::Tool => "tool",
             Self::Usage => "usage",
+            Self::Approval => "approval",
             Self::Status => "status",
         }
     }

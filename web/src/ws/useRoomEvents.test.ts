@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { RoomEvent } from "@moon/shared";
 import { api } from "../api/client";
 import {
   isDuplicateFrame,
@@ -29,18 +30,24 @@ class FakeWebSocket {
 
 /**
  * 契约守卫必须覆盖 shared 中全部 RoomEvent 类型。
- * 漏掉一种事件时，页面逻辑收不到该事件，实时状态会静默缺失。
+ *
+ * 用 `Record<RoomEvent["type"], true>` 而不是手写数组：shared 新增事件变体时
+ * tsc 会因缺少键直接失败，守卫白名单漏项不会等到线上才发现。
  */
-const EVENT_TYPES = [
-  "run_started",
-  "message_started",
-  "message_delta",
-  "message_final",
-  "message_reactions_changed",
-  "state_changed",
-  "run_activity",
-  "history_cleared",
-] as const;
+const EVENT_TYPE_COVERAGE: Record<RoomEvent["type"], true> = {
+  run_started: true,
+  message_started: true,
+  message_delta: true,
+  message_final: true,
+  message_reactions_changed: true,
+  interaction_requested: true,
+  interaction_resolved: true,
+  state_changed: true,
+  run_activity: true,
+  history_cleared: true,
+};
+
+const EVENT_TYPES = Object.keys(EVENT_TYPE_COVERAGE) as RoomEvent["type"][];
 
 describe("isRoomEvent", () => {
   it("接受 shared 契约中的全部事件类型", () => {

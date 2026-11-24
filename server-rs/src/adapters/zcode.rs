@@ -13,6 +13,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
@@ -450,9 +451,27 @@ impl HarnessAdapter for ZcodeAdapter {
     }
 
     fn run(&self, input: RunInput) -> EventStream {
+        self.start(input, None)
+    }
+
+    fn run_with_interactions(
+        &self,
+        input: RunInput,
+        interactions: Option<Arc<dyn crate::domain::interaction::InteractionBroker>>,
+    ) -> EventStream {
+        self.start(input, interactions)
+    }
+}
+
+impl ZcodeAdapter {
+    fn start(
+        &self,
+        input: RunInput,
+        interactions: Option<Arc<dyn crate::domain::interaction::InteractionBroker>>,
+    ) -> EventStream {
         let (sender, receiver) = mpsc::channel(128);
         tokio::spawn(async move {
-            if let Err(error) = run_zcode(input, sender.clone()).await {
+            if let Err(error) = run_zcode(input, sender.clone(), interactions).await {
                 let _ = sender.send(Err(error)).await;
             }
         });
@@ -463,21 +482,24 @@ impl HarnessAdapter for ZcodeAdapter {
 async fn run_zcode(
     input: RunInput,
     sender: mpsc::Sender<AppResult<RunEvent>>,
+    interactions: Option<Arc<dyn crate::domain::interaction::InteractionBroker>>,
 ) -> AppResult<()> {
     // 默认走 app-server 以支持房间附加目录；`MOON_ZCODE_TRANSPORT=cli`
-    // 可回退到成熟的 --prompt 传输，便于排查协议问题。
+    // 可回退到成熟的 --prompt 传输，便于排查协议问题。CLI 无审批通道，
+    // 交互参数只在 app-server 分支生效。
     if std::env::var("MOON_ZCODE_TRANSPORT")
         .ok()
         .is_some_and(|value| value.trim().eq_ignore_ascii_case("cli"))
     {
         return run_zcode_cli(input, sender).await;
     }
-    run_zcode_app_server(input, sender).await
+    run_zcode_app_server(input, sender, interactions).await
 }
 
 async fn run_zcode_app_server(
     input: RunInput,
     sender: mpsc::Sender<AppResult<RunEvent>>,
+    interactions: Option<Arc<dyn crate::domain::interaction::InteractionBroker>>,
 ) -> AppResult<()> {
     let session_plan = plan_session_env(input.session.as_ref())?;
     let model_selection =
@@ -526,7 +548,7 @@ async fn run_zcode_app_server(
         model_selection,
         timeout: input.timeout,
     };
-    let result = crate::adapters::zcode_app_server::run(launch, sender).await;
+    let result = crate::adapters::zcode_app_server::run(launch, sender, interactions).await;
     drop(model_override);
     drop(session_plan);
     result
@@ -630,8 +652,9 @@ async fn run_zcode_cli(
     let mut lines = BufReader::new(stdout).lines();
     let mut accumulated = String::new();
     let mut saw_final = false;
+    let clock = super::RunClock::new();
 
-    let read_result = super::with_run_timeout(input.timeout, async {
+    let read_result = super::with_run_timeout(input.timeout, &clock, async {
         let mut reported_session = false;
         loop {
             match lines.next_line().await {

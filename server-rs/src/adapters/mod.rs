@@ -19,7 +19,7 @@ pub mod zcode_config;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::domain::agent::{Agent, HarnessKind};
 use crate::error::{AppError, AppResult};
@@ -104,20 +104,104 @@ pub fn run_timeout_from_env() -> Option<Duration> {
     parse_run_timeout(raw.as_deref()).unwrap_or(Some(Duration::from_secs(DEFAULT_RUN_TIMEOUT_SECS)))
 }
 
-/// 用总时长上限包裹一次协议运行；超时返回可读错误，由调用方清理进程。
-pub(crate) async fn with_run_timeout<F, T>(timeout: Option<Duration>, future: F) -> AppResult<T>
+/// 运行时钟：累计等待人工审批的暂停时长，暂停期间不计入运行上限。
+#[derive(Debug, Default)]
+pub struct RunClock {
+    state: std::sync::Mutex<PauseState>,
+}
+
+#[derive(Debug, Default)]
+struct PauseState {
+    paused: Duration,
+    active_since: Option<Instant>,
+    depth: usize,
+}
+
+impl RunClock {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 开始一段暂停；返回的 guard 在 drop 时结束暂停。
+    pub fn pause(&self) -> PauseGuard<'_> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        state.depth += 1;
+        if state.depth == 1 {
+            state.active_since = Some(Instant::now());
+        }
+        drop(state);
+        PauseGuard { clock: self }
+    }
+
+    fn paused(&self) -> Duration {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        state.paused
+            + state
+                .active_since
+                .map(|since| since.elapsed())
+                .unwrap_or_default()
+    }
+
+    fn resume(&self) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        state.depth = state.depth.saturating_sub(1);
+        if state.depth == 0 {
+            if let Some(since) = state.active_since.take() {
+                state.paused += since.elapsed();
+            }
+        }
+    }
+}
+
+pub struct PauseGuard<'a> {
+    clock: &'a RunClock,
+}
+
+impl Drop for PauseGuard<'_> {
+    fn drop(&mut self) {
+        self.clock.resume();
+    }
+}
+
+/// 用总时长上限包裹一次协议运行；等待人工审批的暂停时间不计入上限。
+pub(crate) async fn with_run_timeout<F, T>(
+    timeout: Option<Duration>,
+    clock: &RunClock,
+    future: F,
+) -> AppResult<T>
 where
     F: std::future::Future<Output = AppResult<T>>,
 {
     let Some(limit) = timeout else {
         return future.await;
     };
-    match tokio::time::timeout(limit, future).await {
-        Ok(result) => result,
-        Err(_) => Err(AppError::harness_run_failed(format!(
-            "运行超过 {} 秒未结束，已终止；可在设置页调整「运行总时长上限」（0 表示不限制）",
-            limit.as_secs()
-        ))),
+    let started = Instant::now();
+    tokio::pin!(future);
+    loop {
+        let elapsed = started.elapsed().saturating_sub(clock.paused());
+        if elapsed >= limit {
+            return Err(AppError::harness_run_failed(format!(
+                "运行超过 {} 秒未结束，已终止；可在设置页调整「运行总时长上限」（0 表示不限制）",
+                limit.as_secs()
+            )));
+        }
+        let remaining = limit - elapsed;
+        let tick = remaining
+            .min(Duration::from_millis(250))
+            .max(Duration::from_millis(1));
+        tokio::select! {
+            result = &mut future => return result,
+            _ = tokio::time::sleep(tick) => {}
+        }
     }
 }
 
@@ -178,7 +262,8 @@ mod tests {
 
     #[tokio::test]
     async fn with_run_timeout_reports_limit_and_termination() {
-        let error = with_run_timeout(Some(Duration::from_millis(20)), async {
+        let clock = RunClock::new();
+        let error = with_run_timeout(Some(Duration::from_millis(20)), &clock, async {
             tokio::time::sleep(Duration::from_secs(5)).await;
             Ok(())
         })
@@ -195,6 +280,28 @@ mod tests {
             "文案应说明已终止：{}",
             error.message
         );
+    }
+
+    #[tokio::test]
+    async fn with_run_timeout_excludes_paused_time() {
+        let clock = RunClock::new();
+        let result = with_run_timeout(Some(Duration::from_millis(150)), &clock, async {
+            let pause = clock.pause();
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            drop(pause);
+            Ok(())
+        })
+        .await;
+        assert!(result.is_ok(), "暂停期间的等待不应计入运行上限");
+
+        let clock = RunClock::new();
+        let error = with_run_timeout(Some(Duration::from_millis(150)), &clock, async {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            Ok(())
+        })
+        .await
+        .expect_err("未暂停时同样时长必须超时");
+        assert!(error.message.contains("运行超过"), "{}", error.message);
     }
 }
 
@@ -265,6 +372,17 @@ pub(crate) fn tail(text: &str) -> String {
         return text.to_string();
     }
     chars[chars.len() - STDERR_TAIL_LIMIT..].iter().collect()
+}
+
+/// 按字符截断并追加省略号；用于把长输入塞进交互详情。
+pub(crate) fn truncate_text(text: &str, limit: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= limit {
+        return text.to_string();
+    }
+    let mut truncated: String = chars[..limit].iter().collect();
+    truncated.push('…');
+    truncated
 }
 
 /// 把常见 spawn 失败翻译成可读中文；未知错误返回 None。

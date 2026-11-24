@@ -27,6 +27,7 @@ use crate::domain::collaboration::{
     CollaborationStatus, CollaborationStopReason, DEFAULT_COLLABORATION_MAX_ROUNDS,
 };
 use crate::domain::event::RoomEvent;
+use crate::domain::interaction::{InteractionDecision, InteractionRequest};
 use crate::domain::message::{
     CollaborationMessageRole, DiscussionStance, DiscussionStopVote, Message, MessageCollaboration,
     MessageDiscussion, MessageKind, MessageSenderType, MessageStatus,
@@ -48,6 +49,7 @@ use crate::services::context_compaction::{
     CONTEXT_MAX_MESSAGES,
 };
 use crate::services::discussion::DiscussionService;
+use crate::services::interactions::InteractionHub;
 use crate::services::message_artifacts::{
     archive_path, compact_message_line, context_messages, digest_line_chars,
     digest_message_line, ensure_message_artifact, instruction_with_attachments,
@@ -182,6 +184,7 @@ pub struct ChatServiceOptions {
     pub session_service: Option<Arc<SessionService>>,
     pub attachments: Arc<AttachmentService>,
     pub settings: Arc<SettingsService>,
+    pub interactions: Arc<InteractionHub>,
 }
 
 #[derive(Clone)]
@@ -196,6 +199,7 @@ pub struct ChatService {
     session_service: Option<Arc<SessionService>>,
     attachments: Arc<AttachmentService>,
     settings: Arc<SettingsService>,
+    interactions: Arc<InteractionHub>,
     activity: Arc<RunActivityRegistry>,
     /// 由 AppState 在构造后注入；避免 ChatService ↔ DiscussionService 的初始化环。
     discussion_service: Arc<RwLock<Option<Weak<DiscussionService>>>>,
@@ -219,6 +223,7 @@ impl ChatService {
             session_service: options.session_service,
             attachments: options.attachments,
             settings: options.settings,
+            interactions: options.interactions,
             activity: Arc::new(RunActivityRegistry::default()),
             discussion_service: Arc::new(RwLock::new(None)),
             task_service: Arc::new(RwLock::new(None)),
@@ -880,7 +885,11 @@ impl ChatService {
                     permission_mode: Some(room.permission_mode),
                     timeout: self.settings.run_timeout().await?,
                 };
-                let mut stream = adapter.run(input);
+                let interactions = self.interactions.begin(room_id, run.id);
+                let broker: Arc<dyn crate::domain::interaction::InteractionBroker> =
+                    Arc::new(interactions.clone());
+                let mut pending_interactions: HashMap<String, InteractionRequest> = HashMap::new();
+                let mut stream = adapter.run_with_interactions(input, Some(broker));
                 while let Some(item) = stream.next().await {
                     let event = match item {
                         Ok(event) => event,
@@ -1073,8 +1082,48 @@ impl ChatService {
                             break;
                         }
                         RunEvent::Reasoning(_) => {}
+                        RunEvent::InteractionRequested { request } => {
+                            // 审批先落活动再广播：运行详情与卡片看到同一份请求。
+                            self.record_activity(
+                                room_id,
+                                run.id,
+                                RunActivityKind::Approval,
+                                &request.title,
+                                request.detail.as_deref(),
+                            );
+                            pending_interactions.insert(request.id.clone(), request.clone());
+                            self.broadcast(room_id, RoomEvent::InteractionRequested {
+                                room_id,
+                                run_id: run.id,
+                                request,
+                            });
+                        }
+                        RunEvent::InteractionResolved {
+                            interaction_id,
+                            decision,
+                        } => {
+                            let label = interaction_decision_label(
+                                pending_interactions.remove(&interaction_id).as_ref(),
+                                &decision,
+                            );
+                            self.record_activity(
+                                room_id,
+                                run.id,
+                                RunActivityKind::Approval,
+                                "审批结果",
+                                Some(&label),
+                            );
+                            self.broadcast(room_id, RoomEvent::InteractionResolved {
+                                room_id,
+                                run_id: run.id,
+                                interaction_id,
+                                decision,
+                            });
+                        }
                     }
                 }
+                // 运行结束清理残留审批；等待中的 future 会按取消返回。
+                interactions.finish();
             }
         }
 
@@ -2694,6 +2743,31 @@ fn parse_reply_to_id(value: Option<&Value>) -> AppResult<Option<i64>> {
         Some(item) => crate::services::as_positive_id(item)
             .map(Some)
             .ok_or_else(|| AppError::validation("replyToId 必须是正整数")),
+    }
+}
+
+/// 审批结果的展示文案：优先使用所选选项的标签。
+fn interaction_decision_label(
+    request: Option<&InteractionRequest>,
+    decision: &InteractionDecision,
+) -> String {
+    match decision {
+        InteractionDecision::Selected { option_id } => {
+            let label = request
+                .and_then(|request| {
+                    request
+                        .options
+                        .iter()
+                        .find(|option| &option.id == option_id)
+                })
+                .map(|option| option.label.as_str());
+            match label {
+                Some(label) => format!("已选择：{label}"),
+                None => format!("已选择：{option_id}"),
+            }
+        }
+        InteractionDecision::Cancelled => "已取消（超时或运行结束）".to_string(),
+        InteractionDecision::Declined => "已拒绝".to_string(),
     }
 }
 

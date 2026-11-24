@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type Dispatch,
@@ -15,6 +16,7 @@ import {
   initialRoomChatState,
   roomChatReducer,
   type ActiveRun,
+  type PendingInteraction,
   type RoomChatAction,
   type RoomChatEffect,
   type RoomChatState,
@@ -22,7 +24,7 @@ import {
 
 // 既有导出位置保持不变：RoomPage 从这里 re-export，页面与测试都依赖它。
 export { collectStreamingRuns, isEventForRoom, mergeMessages } from "./roomChatReducer";
-export type { ActiveRun } from "./roomChatReducer";
+export type { ActiveRun, PendingInteraction } from "./roomChatReducer";
 
 export interface RoomChatOptions {
   /** 房间状态快照；状态由页面持有，hook 只上抛，合并规则由页面决定。 */
@@ -31,6 +33,29 @@ export interface RoomChatOptions {
   onResync?: () => void;
   /** 历史消息加载或重拉失败时上报，由页面决定错误条展示。 */
   onError?: (message: string) => void;
+}
+
+/**
+ * 拉取房间当前仍在等待的审批：先取运行列表，再逐个查询待审批。
+ *
+ * 待审批只存在服务端内存，WS 断开期间产生的事件无法补发；页面加载与重同步
+ * 都必须走这里恢复，否则卡片会缺失，运行只能等到超时被拒绝。
+ */
+async function fetchPendingInteractions(
+  roomId: number,
+): Promise<PendingInteraction[]> {
+  const runs = await api.runs.list(roomId, 20);
+  const pending: PendingInteraction[] = [];
+  for (const run of runs) {
+    if (run.status !== "running") {
+      continue;
+    }
+    const requests = await api.runs.interactions(roomId, run.id);
+    pending.push(
+      ...requests.map((request) => ({ runId: run.id, request })),
+    );
+  }
+  return pending;
 }
 
 export interface RoomChat {
@@ -43,6 +68,13 @@ export interface RoomChat {
   runIdByMessageId: Record<number, number>;
   announcement: string;
   unseenCount: number;
+  /** 待审批交互，按过期时间升序；卡片据此渲染。 */
+  pendingInteractions: PendingInteraction[];
+  /** 提交所选审批选项；成功后等 `interaction_resolved` 移除卡片，失败抛给调用方。 */
+  resolveInteraction: (
+    interactionId: string,
+    optionId: string,
+  ) => Promise<void>;
   stickToBottom: boolean;
   runningCount: number;
   contextRefreshKey: number;
@@ -222,6 +254,22 @@ export function useRoomChat(
       }
       // 拉取失败也要派发：页面级重拉不依赖消息请求是否成功。
       dispatchAction({ kind: "resync", messages, now: Date.now() });
+
+      // 重同步以服务端待审批为准：WS 断线期间的结果事件已无法补发。
+      try {
+        const pending = await fetchPendingInteractions(roomId);
+        if (!cancelled) {
+          dispatchAction({
+            kind: "interactions_restored",
+            pending,
+            replace: true,
+          });
+        }
+      } catch (cause) {
+        if (!cancelled) {
+          optionsRef.current.onError?.(errorMessage(cause));
+        }
+      }
     })();
 
     return () => {
@@ -261,12 +309,57 @@ export function useRoomChat(
       }
     })();
 
+    // 页面加载时恢复服务端仍在等待的审批；与实时先到的事件合并。
+    void (async () => {
+      try {
+        const pending = await fetchPendingInteractions(roomId);
+        if (!cancelled) {
+          dispatchAction({
+            kind: "interactions_restored",
+            pending,
+            replace: false,
+          });
+        }
+      } catch (cause) {
+        if (!cancelled) {
+          optionsRef.current.onError?.(errorMessage(cause));
+        }
+      }
+    })();
+
     return () => {
       cancelled = true;
     };
   }, [roomId, dispatchAction]);
 
   const runningCount = Object.keys(state.activeRuns).length;
+
+  const pendingInteractions = useMemo(
+    () =>
+      Object.values(state.pendingInteractions).sort(
+        (left, right) => left.request.expiresAt - right.request.expiresAt,
+      ),
+    [state.pendingInteractions],
+  );
+
+  const resolveInteraction = useCallback(
+    async (interactionId: string, optionId: string) => {
+      if (roomId === null) {
+        return;
+      }
+      const entry = stateRef.current.pendingInteractions[interactionId];
+      if (entry === undefined) {
+        return;
+      }
+      // 成功后不本地删除：等 `interaction_resolved` 事件移除卡片，
+      // 这样服务端决策与前端展示始终一致；失败抛给卡片提示并保留。
+      await api.runs.resolveInteraction(roomId, entry.runId, interactionId, {
+        action: "select",
+        optionId,
+      });
+    },
+    [roomId],
+  );
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = "auto") => {
     const list = listRef.current;
@@ -366,6 +459,8 @@ export function useRoomChat(
     runIdByMessageId: state.runIdByMessageId,
     announcement: state.announcement,
     unseenCount: state.unseenCount,
+    pendingInteractions,
+    resolveInteraction,
     stickToBottom,
     runningCount,
     contextRefreshKey,

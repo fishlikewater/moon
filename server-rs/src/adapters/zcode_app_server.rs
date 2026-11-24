@@ -9,6 +9,7 @@
 //!   否则会话创建会一直挂起。
 
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -16,6 +17,10 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::mpsc;
 
+use crate::domain::interaction::{
+    default_expires_at, InteractionBroker, InteractionDecision, InteractionKind, InteractionOption,
+    InteractionRequest,
+};
 use crate::domain::room::RoomPermissionMode;
 use crate::domain::run_event::RunEvent;
 use crate::error::{AppError, AppResult};
@@ -59,6 +64,7 @@ impl ProtocolError {
 pub(crate) async fn run(
     launch: AppServerLaunch,
     sender: mpsc::Sender<AppResult<RunEvent>>,
+    interactions: Option<Arc<dyn InteractionBroker>>,
 ) -> AppResult<()> {
     let mut command = Command::new(&launch.program);
     command
@@ -97,10 +103,18 @@ pub(crate) async fn run(
         buffer
     });
     let mut lines = BufReader::new(stdout).lines();
+    let clock = super::RunClock::new();
+    let context = InteractionContext {
+        permission_mode: launch.permission_mode,
+        interactions: interactions.as_deref(),
+        clock: &clock,
+        sender: &sender,
+    };
 
     let result = super::with_run_timeout(
         launch.timeout,
-        run_session(&launch, &mut stdin, &mut lines, &sender),
+        &clock,
+        run_session(&launch, &mut stdin, &mut lines, &context),
     )
     .await;
     terminate_process_tree(&mut child).await;
@@ -147,11 +161,19 @@ async fn terminate_process_tree(child: &mut Child) {
     let _ = tokio::time::timeout(Duration::from_secs(2), child.kill()).await;
 }
 
+/// 审批等待所需的上下文：模式决定自动策略，broker 承载人工选择。
+struct InteractionContext<'a> {
+    permission_mode: Option<RoomPermissionMode>,
+    interactions: Option<&'a dyn InteractionBroker>,
+    clock: &'a super::RunClock,
+    sender: &'a mpsc::Sender<AppResult<RunEvent>>,
+}
+
 async fn run_session(
     launch: &AppServerLaunch,
     stdin: &mut ChildStdin,
     lines: &mut Lines<BufReader<ChildStdout>>,
-    sender: &mpsc::Sender<AppResult<RunEvent>>,
+    context: &InteractionContext<'_>,
 ) -> AppResult<()> {
     let mut request_id = 0_i64;
     let create_prompt = super::merge_system_prompt(
@@ -169,6 +191,7 @@ async fn run_session(
         Some(existing) => {
             request_id += 1;
             match request(
+                context,
                 stdin,
                 lines,
                 request_id,
@@ -186,7 +209,7 @@ async fn run_session(
                 {
                     request_id += 1;
                     prompt = create_prompt.clone();
-                    create_session(launch, stdin, lines, request_id).await?
+                    create_session(launch, stdin, lines, request_id, context).await?
                 }
                 Err(error) => {
                     return Err(error.into_app_error("恢复 zcode 会话失败"));
@@ -195,14 +218,15 @@ async fn run_session(
         }
         None => {
             request_id += 1;
-            create_session(launch, stdin, lines, request_id).await?
+            create_session(launch, stdin, lines, request_id, context).await?
         }
     };
 
-    send_event(sender, RunEvent::Session(session_id.clone())).await?;
+    send_event(context.sender, RunEvent::Session(session_id.clone())).await?;
 
     request_id += 1;
     request(
+        context,
         stdin,
         lines,
         request_id,
@@ -228,6 +252,7 @@ async fn run_session(
         }
         request_id += 1;
         request(
+            context,
             stdin,
             lines,
             request_id,
@@ -243,6 +268,7 @@ async fn run_session(
 
     request_id += 1;
     request(
+        context,
         stdin,
         lines,
         request_id,
@@ -261,7 +287,7 @@ async fn run_session(
             ));
         };
         if is_server_request(&message) {
-            respond_to_server_request(stdin, &message).await?;
+            respond_to_server_request(stdin, &message, context).await?;
             continue;
         }
 
@@ -287,12 +313,12 @@ async fn run_session(
                             saw_stream_text = true;
                         }
                         if let Some(run_event) = parse_zcode_event(&event, payload) {
-                            send_event(sender, run_event).await?;
+                            send_event(context.sender, run_event).await?;
                         }
                     }
                     Some("tool.updated") => {
                         if let Some(run_event) = parse_zcode_event(&event, payload) {
-                            send_event(sender, run_event).await?;
+                            send_event(context.sender, run_event).await?;
                         }
                     }
                     Some("part.delta") => {
@@ -303,13 +329,13 @@ async fn run_session(
                             if let Some(delta) =
                                 payload.get("delta").and_then(Value::as_str).filter(|text| !text.is_empty())
                             {
-                                send_event(sender, RunEvent::TextDelta(delta.to_string())).await?;
+                                send_event(context.sender, RunEvent::TextDelta(delta.to_string())).await?;
                             }
                         }
                     }
                     Some("turn.completed") => {
                         send_event(
-                            sender,
+                            context.sender,
                             RunEvent::Usage {
                                 token_count: non_negative_int(payload.get("tokenCount")),
                                 context_size: None,
@@ -354,7 +380,7 @@ async fn run_session(
     };
 
     if let Some(text) = final_text.filter(|text| !text.is_empty()) {
-        send_event(sender, RunEvent::Final(text)).await?;
+        send_event(context.sender, RunEvent::Final(text)).await?;
     }
     Ok(())
 }
@@ -364,6 +390,7 @@ async fn create_session(
     stdin: &mut ChildStdin,
     lines: &mut Lines<BufReader<ChildStdout>>,
     request_id: i64,
+    context: &InteractionContext<'_>,
 ) -> AppResult<String> {
     let params = json!({
         "workspace": {
@@ -373,7 +400,7 @@ async fn create_session(
         "additionalDirectories": launch.additional_directories,
         "mode": permission_mode_str(launch.permission_mode),
     });
-    let value = request(stdin, lines, request_id, "session/create", params)
+    let value = request(context, stdin, lines, request_id, "session/create", params)
         .await
         .map_err(|error| error.into_app_error("创建 zcode 会话失败"))?;
     session_id_from(&value)
@@ -381,6 +408,7 @@ async fn create_session(
 }
 
 async fn request(
+    context: &InteractionContext<'_>,
     stdin: &mut ChildStdin,
     lines: &mut Lines<BufReader<ChildStdout>>,
     id: i64,
@@ -414,7 +442,7 @@ async fn request(
             }
         };
         if is_server_request(&message) {
-            respond_to_server_request(stdin, &message)
+            respond_to_server_request(stdin, &message, context)
                 .await
                 .map_err(|error| ProtocolError {
                     code: -1,
@@ -442,27 +470,176 @@ async fn request(
 async fn respond_to_server_request(
     stdin: &mut ChildStdin,
     message: &Value,
+    context: &InteractionContext<'_>,
 ) -> AppResult<()> {
     let Some(id) = message.get("id") else {
         return Ok(());
     };
-    let result = match message.get("method").and_then(Value::as_str) {
-        Some("session/requestRuntimePreferences") => {
+    let method = message.get("method").and_then(Value::as_str).unwrap_or("");
+    if method == "interaction/requestPermission" {
+        let result = zcode_permission_response(message, context).await?;
+        tracing::debug!(method, id = ?id, "respond to zcode permission request");
+        return write_message(stdin, &json!({ "id": id, "result": result })).await;
+    }
+    let result = match method {
+        "session/requestRuntimePreferences" => {
             json!({ "nativeSearchEnhancementsEnabled": false })
         }
-        Some("interaction/requestPermission") => {
-            // 无头运行没有人工审批入口；明确拒绝，危险操作不会静默放行。
-            json!({ "approved": false, "allowed": false })
-        }
-        Some("interaction/requestUserInput") => json!({ "cancelled": true }),
+        "interaction/requestUserInput" => json!({ "cancelled": true }),
         _ => json!({}),
     };
-    tracing::debug!(
-        method = message.get("method").and_then(|value| value.as_str()).unwrap_or(""),
-        id = ?id,
-        "respond to zcode app-server request"
-    );
+    tracing::debug!(method, id = ?id, "respond to zcode app-server request");
     write_message(stdin, &json!({ "id": id, "result": result })).await
+}
+
+/// 权限请求应答：真实协议要求返回所选 option 的 `response` 对象（strict schema）。
+async fn zcode_permission_response(
+    message: &Value,
+    context: &InteractionContext<'_>,
+) -> AppResult<Value> {
+    let params = message.get("params").cloned().unwrap_or(Value::Null);
+    let options = params
+        .get("options")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let selected = match context.permission_mode {
+        Some(RoomPermissionMode::Plan) => pick_permission_option(&options, is_deny_kind),
+        Some(RoomPermissionMode::Full) => {
+            pick_permission_option(&options, |kind| kind.starts_with("allow"))
+        }
+        Some(RoomPermissionMode::Auto) => match context.interactions {
+            Some(broker) => ask_permission(&params, &options, context, broker).await?,
+            // 无人工入口时保持拒绝，不静默放行危险操作。
+            None => None,
+        },
+        None => None,
+    };
+    Ok(selected
+        .and_then(|option| option.get("response").cloned())
+        .unwrap_or_else(zcode_deny_response))
+}
+
+async fn ask_permission(
+    params: &Value,
+    options: &[Value],
+    context: &InteractionContext<'_>,
+    broker: &dyn InteractionBroker,
+) -> AppResult<Option<Value>> {
+    let tool_name = params
+        .get("toolName")
+        .and_then(Value::as_str)
+        .unwrap_or("工具");
+    let risk = params
+        .get("riskLevel")
+        .and_then(Value::as_str)
+        .unwrap_or("medium");
+    let reason = params
+        .get("reason")
+        .and_then(Value::as_str)
+        .unwrap_or("该操作需要人工确认");
+    let input = params.get("input").cloned().unwrap_or(Value::Null);
+    let detail = format!(
+        "风险等级：{risk}\n原因：{reason}\n输入：{}",
+        super::truncate_text(&serde_json::to_string(&input).unwrap_or_default(), 2000)
+    );
+    let request = InteractionRequest {
+        id: params
+            .get("requestId")
+            .and_then(Value::as_str)
+            .or_else(|| params.get("toolCallId").and_then(Value::as_str))
+            .unwrap_or("permission")
+            .to_string(),
+        kind: InteractionKind::Permission,
+        title: format!("{tool_name} 请求授权"),
+        detail: Some(detail),
+        options: options
+            .iter()
+            .filter_map(|option| {
+                let id = option.get("optionId").and_then(Value::as_str)?;
+                Some(InteractionOption {
+                    id: id.to_string(),
+                    label: option
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or(id)
+                        .to_string(),
+                    description: option
+                        .get("description")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    kind: option
+                        .get("kind")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                })
+            })
+            .collect(),
+        expires_at: default_expires_at(),
+    };
+
+    send_event(
+        context.sender,
+        RunEvent::InteractionRequested {
+            request: request.clone(),
+        },
+    )
+    .await?;
+    let decision = {
+        let _pause = context.clock.pause();
+        broker
+            .request(request.clone())
+            .await
+            .unwrap_or(InteractionDecision::Declined)
+    };
+    send_event(
+        context.sender,
+        RunEvent::InteractionResolved {
+            interaction_id: request.id.clone(),
+            decision: decision.clone(),
+        },
+    )
+    .await?;
+
+    Ok(match decision {
+        InteractionDecision::Selected { option_id } => options
+            .iter()
+            .find(|option| {
+                option
+                    .get("optionId")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| id == option_id)
+            })
+            .cloned(),
+        InteractionDecision::Cancelled | InteractionDecision::Declined => None,
+    })
+}
+
+fn pick_permission_option(
+    options: &[Value],
+    matches: impl Fn(&str) -> bool,
+) -> Option<Value> {
+    options
+        .iter()
+        .find(|option| {
+            option
+                .get("kind")
+                .and_then(Value::as_str)
+                .is_some_and(|kind| matches(kind))
+        })
+        .cloned()
+}
+
+fn is_deny_kind(kind: &str) -> bool {
+    kind == "deny" || kind.starts_with("reject")
+}
+
+fn zcode_deny_response() -> Value {
+    json!({
+        "decision": "deny",
+        "reason": "Moon 未获得人工批准，已拒绝该操作。",
+    })
 }
 
 async fn write_message(stdin: &mut ChildStdin, message: &Value) -> AppResult<()> {
@@ -564,10 +741,12 @@ fn session_id_from(value: &Value) -> Option<String> {
         })
 }
 
+/// zcode app-server 的会话模式：`edit` 只自动放行工作区内的文件编辑，其余有副作用
+/// 的工具走审批；`guarded`/`yolo` 会直接放行所有工具，无法承载房间的 `auto` 语义。
 fn permission_mode_str(mode: Option<RoomPermissionMode>) -> &'static str {
     match mode {
         Some(RoomPermissionMode::Plan) => "plan",
-        Some(RoomPermissionMode::Auto) => "guarded",
+        Some(RoomPermissionMode::Auto) => "edit",
         Some(RoomPermissionMode::Full) | None => "yolo",
     }
 }

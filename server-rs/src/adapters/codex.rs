@@ -548,8 +548,9 @@ async fn run_codex(
     });
 
     let mut lines = BufReader::new(stdout).lines();
+    let clock = super::RunClock::new();
 
-    let read_result = super::with_run_timeout(input.timeout, async {
+    let read_result = super::with_run_timeout(input.timeout, &clock, async {
         let mut reported_session = false;
         let mut failure: Option<String> = None;
 

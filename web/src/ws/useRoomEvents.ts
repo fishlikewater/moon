@@ -34,6 +34,8 @@ export function isRoomEvent(value: unknown): value is RoomEvent {
     type === "message_delta" ||
     type === "message_final" ||
     type === "message_reactions_changed" ||
+    type === "interaction_requested" ||
+    type === "interaction_resolved" ||
     type === "state_changed" ||
     type === "run_activity" ||
     type === "history_cleared"

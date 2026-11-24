@@ -24,9 +24,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agent_client_protocol::v1::schema::{
-    ClientCapabilities, ContentBlock, FileSystemCapabilities, InitializeRequest,
-    LoadSessionRequest, NewSessionRequest, PermissionOptionKind, PromptRequest,
-    ReadTextFileRequest, ReadTextFileResponse, RequestPermissionOutcome, RequestPermissionRequest,
+    ClientCapabilities, ContentBlock, FileSystemCapabilities, InitializeRequest, LoadSessionRequest,
+    NewSessionRequest, PermissionOption, PermissionOptionKind, PromptRequest, ReadTextFileRequest,
+    ReadTextFileResponse, RequestPermissionOutcome, RequestPermissionRequest,
     RequestPermissionResponse, SelectedPermissionOutcome, SessionConfigId,
     SessionConfigOptionValue, SessionId, SessionModeId, SessionNotification, SessionUpdate,
     SetSessionConfigOptionRequest, SetSessionModeRequest, StopReason, SystemPrompt, TextContent,
@@ -59,6 +59,10 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 use crate::domain::agent::{HarnessKind, ModelConfig};
 use crate::domain::harness::{
     AcpCapabilities, AcpConfigChoice, AcpConfigOption, AcpMode, AcpModelOption, CustomHarness,
+};
+use crate::domain::interaction::{
+    default_expires_at, InteractionBroker, InteractionDecision, InteractionKind, InteractionOption,
+    InteractionRequest,
 };
 use crate::domain::provider::{provider_env_pairs, ApiProvider};
 use crate::domain::room::RoomPermissionMode;
@@ -98,6 +102,24 @@ impl crate::adapters::HarnessAdapter for AcpAdapter {
     }
 
     fn run(&self, input: RunInput) -> EventStream {
+        self.start(input, None)
+    }
+
+    fn run_with_interactions(
+        &self,
+        input: RunInput,
+        interactions: Option<Arc<dyn InteractionBroker>>,
+    ) -> EventStream {
+        self.start(input, interactions)
+    }
+}
+
+impl AcpAdapter {
+    fn start(
+        &self,
+        input: RunInput,
+        interactions: Option<Arc<dyn InteractionBroker>>,
+    ) -> EventStream {
         let (sender, receiver) = mpsc::channel(128);
         let store = self.store.clone();
         let providers = self.providers.clone();
@@ -106,7 +128,7 @@ impl crate::adapters::HarnessAdapter for AcpAdapter {
             let result = match custom_harness_id {
                 Some(id) => match store.get_by_id(id).await {
                     Ok(Some(harness)) => {
-                        run_with_harness(&harness, &providers, input, &sender).await
+                        run_with_harness(&harness, &providers, input, &sender, interactions).await
                     }
                     Ok(None) => Err(AppError::harness_run_failed(format!(
                         "自定义 ACP agent 不存在：{id}"
@@ -131,6 +153,7 @@ async fn run_with_harness(
     providers: &ApiProviderStore,
     input: RunInput,
     sender: &mpsc::Sender<AppResult<RunEvent>>,
+    interactions: Option<Arc<dyn InteractionBroker>>,
 ) -> AppResult<()> {
     // 供应商注入在 spawn 前解析：绑定失效直接失败，不发请求不启动进程。
     // 可桥接的 agent 会生成隔离配置；其余保持纯 env 注入。
@@ -206,9 +229,20 @@ async fn run_with_harness(
     let model_override = bridge
         .as_ref()
         .and_then(|plan| plan.effective_model.as_deref());
+    let clock = super::RunClock::new();
     let result = super::with_run_timeout(
         input.timeout,
-        run_protocol(&input, scope, stdin, stdout, sender, model_override),
+        &clock,
+        run_protocol(
+            &input,
+            scope,
+            stdin,
+            stdout,
+            sender,
+            model_override,
+            interactions.as_deref(),
+            &clock,
+        ),
     )
     .await;
 
@@ -456,6 +490,8 @@ async fn run_protocol(
     stdout: ChildStdout,
     sender: &mpsc::Sender<AppResult<RunEvent>>,
     model_override: Option<&str>,
+    interactions: Option<&dyn InteractionBroker>,
+    clock: &super::RunClock,
 ) -> AppResult<RunOutcome> {
     // prompt 期间的文本增量在通知处理器里累积，prompt 响应返回后拼装 Final。
     let final_text = Arc::new(Mutex::new(String::new()));
@@ -526,23 +562,15 @@ async fn run_protocol(
         )
         .on_receive_request(
             async move |request: RequestPermissionRequest, responder, _connection| {
-                // 第一批限制：无人工审批入口，自动选择第一个 allow 选项；
-                // agent 未提供 allow 选项时取消，不静默允许。
-                let outcome = request
-                    .options
-                    .iter()
-                    .find(|option| {
-                        matches!(
-                            option.kind,
-                            PermissionOptionKind::AllowOnce | PermissionOptionKind::AllowAlways
-                        )
-                    })
-                    .map(|option| {
-                        RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(
-                            option.option_id.clone(),
-                        ))
-                    })
-                    .unwrap_or(RequestPermissionOutcome::Cancelled);
+                let outcome = acp_permission_outcome(
+                    &request,
+                    input.permission_mode,
+                    interactions,
+                    clock,
+                    sender,
+                )
+                .await
+                .map_err(sdk_internal)?;
                 responder.respond(RequestPermissionResponse::new(outcome))?;
                 Ok(())
             },
@@ -1409,6 +1437,131 @@ fn protocol_error(context: &str, error: SdkError) -> SdkError {
         ErrorCode::INTERNAL_ERROR,
         format!("{context}：{}", error.message),
     )
+}
+
+/// 权限请求应答：`plan` 拒绝、`full` 允许、`auto` 交人工；其余保持自动允许。
+async fn acp_permission_outcome(
+    request: &RequestPermissionRequest,
+    mode: Option<RoomPermissionMode>,
+    interactions: Option<&dyn InteractionBroker>,
+    clock: &super::RunClock,
+    sender: &mpsc::Sender<AppResult<RunEvent>>,
+) -> AppResult<RequestPermissionOutcome> {
+    let allow = request.options.iter().find(|option| {
+        matches!(
+            option.kind,
+            PermissionOptionKind::AllowOnce | PermissionOptionKind::AllowAlways
+        )
+    });
+    let reject = request.options.iter().find(|option| {
+        matches!(
+            option.kind,
+            PermissionOptionKind::RejectOnce | PermissionOptionKind::RejectAlways
+        )
+    });
+    match mode {
+        Some(RoomPermissionMode::Plan) => Ok(reject
+            .map(selected_outcome)
+            .unwrap_or(RequestPermissionOutcome::Cancelled)),
+        Some(RoomPermissionMode::Full) => Ok(allow
+            .map(selected_outcome)
+            .unwrap_or(RequestPermissionOutcome::Cancelled)),
+        Some(RoomPermissionMode::Auto) => match interactions {
+            Some(broker) => ask_acp_permission(request, broker, clock, sender).await,
+            None => Ok(allow
+                .map(selected_outcome)
+                .unwrap_or(RequestPermissionOutcome::Cancelled)),
+        },
+        None => Ok(allow
+            .map(selected_outcome)
+            .unwrap_or(RequestPermissionOutcome::Cancelled)),
+    }
+}
+
+fn selected_outcome(option: &PermissionOption) -> RequestPermissionOutcome {
+    RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(option.option_id.clone()))
+}
+
+async fn ask_acp_permission(
+    request: &RequestPermissionRequest,
+    broker: &dyn InteractionBroker,
+    clock: &super::RunClock,
+    sender: &mpsc::Sender<AppResult<RunEvent>>,
+) -> AppResult<RequestPermissionOutcome> {
+    let fields = &request.tool_call.fields;
+    let tool = fields
+        .name
+        .as_deref()
+        .or(fields.title.as_deref())
+        .unwrap_or("工具");
+    let input = fields.raw_input.clone().unwrap_or(Value::Null);
+    let detail = format!(
+        "工具：{tool}\n输入：{}",
+        super::truncate_text(&serde_json::to_string(&input).unwrap_or_default(), 2000)
+    );
+    let interaction = InteractionRequest {
+        id: request.tool_call.tool_call_id.0.to_string(),
+        kind: InteractionKind::Permission,
+        title: format!("{tool} 请求授权"),
+        detail: Some(detail),
+        options: request
+            .options
+            .iter()
+            .map(|option| InteractionOption {
+                id: option.option_id.0.to_string(),
+                label: option.name.clone(),
+                description: None,
+                kind: permission_kind_str(&option.kind).to_string(),
+            })
+            .collect(),
+        expires_at: default_expires_at(),
+    };
+
+    send_event(
+        sender,
+        RunEvent::InteractionRequested {
+            request: interaction.clone(),
+        },
+    )
+    .await?;
+    let decision = {
+        let _pause = clock.pause();
+        broker
+            .request(interaction.clone())
+            .await
+            .unwrap_or(InteractionDecision::Declined)
+    };
+    send_event(
+        sender,
+        RunEvent::InteractionResolved {
+            interaction_id: interaction.id.clone(),
+            decision: decision.clone(),
+        },
+    )
+    .await?;
+
+    Ok(match decision {
+        InteractionDecision::Selected { option_id } => request
+            .options
+            .iter()
+            .find(|option| option.option_id.0.as_ref() == option_id.as_str())
+            .map(selected_outcome)
+            .unwrap_or(RequestPermissionOutcome::Cancelled),
+        InteractionDecision::Cancelled | InteractionDecision::Declined => {
+            RequestPermissionOutcome::Cancelled
+        }
+    })
+}
+
+fn permission_kind_str(kind: &PermissionOptionKind) -> &'static str {
+    match kind {
+        PermissionOptionKind::AllowOnce => "allow_once",
+        PermissionOptionKind::AllowAlways => "allow_always",
+        PermissionOptionKind::RejectOnce => "reject_once",
+        PermissionOptionKind::RejectAlways => "reject_always",
+        // SDK 标记 non_exhaustive：未知类别保持拒绝语义，前端按普通选项展示。
+        _ => "other",
+    }
 }
 
 /// 事件通道关闭等本地失败 → SDK 错误（保留 Moon 文案）。

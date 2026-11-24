@@ -411,6 +411,173 @@ describe("roomChatReducer / 房间与同步", () => {
 
     expect(apply(busy, { kind: "reset" })).toBe(initialRoomChatState);
   });
+
+  it("interaction_requested 按 id 登记待审批", () => {
+    const request = {
+      id: "perm-1",
+      kind: "permission" as const,
+      title: "Bash 请求授权",
+      detail: "风险等级：high",
+      options: [
+        {
+          id: "allow_once",
+          label: "允许一次",
+          description: null,
+          kind: "allow_once",
+        },
+      ],
+      expiresAt: 9_000,
+    };
+    const state = apply(
+      initialRoomChatState,
+      eventAction({
+        type: "interaction_requested",
+        roomId: ROOM,
+        runId: 41,
+        request,
+      }),
+    );
+    expect(state.pendingInteractions["perm-1"]).toEqual({
+      runId: 41,
+      request,
+    });
+  });
+
+  it("interaction_resolved 移除对应待审批", () => {
+    const request = {
+      id: "perm-1",
+      kind: "permission" as const,
+      title: "Bash 请求授权",
+      detail: null,
+      options: [
+        {
+          id: "allow_once",
+          label: "允许一次",
+          description: null,
+          kind: "allow_once",
+        },
+      ],
+      expiresAt: 9_000,
+    };
+    const requested = apply(
+      initialRoomChatState,
+      eventAction({
+        type: "interaction_requested",
+        roomId: ROOM,
+        runId: 41,
+        request,
+      }),
+    );
+    const resolved = apply(
+      requested,
+      eventAction({
+        type: "interaction_resolved",
+        roomId: ROOM,
+        runId: 41,
+        interactionId: "perm-1",
+        decision: { type: "selected", optionId: "allow_once" },
+      }),
+    );
+    expect(resolved.pendingInteractions).toEqual({});
+  });
+
+  it("未知交互的结果事件不改变状态", () => {
+    const result = roomChatReducer(initialRoomChatState, {
+      kind: "event",
+      event: {
+        type: "interaction_resolved",
+        roomId: ROOM,
+        runId: 41,
+        interactionId: "missing",
+        decision: { type: "cancelled" },
+      },
+      roomId: ROOM,
+      atBottom: true,
+      now: 1_000,
+    });
+    expect(result.state).toBe(initialRoomChatState);
+  });
+
+  it("interactions_restored 合并服务端快照与本地待审批", () => {
+    const request = {
+      id: "perm-2",
+      kind: "permission" as const,
+      title: "Bash 请求授权",
+      detail: null,
+      options: [],
+      expiresAt: 9_000,
+    };
+    const requested = apply(
+      initialRoomChatState,
+      eventAction({
+        type: "interaction_requested",
+        roomId: ROOM,
+        runId: 42,
+        request,
+      }),
+    );
+    const restored = apply(requested, {
+      kind: "interactions_restored",
+      pending: [{ runId: 43, request: { ...request, id: "perm-3" } }],
+      replace: false,
+    });
+    expect(Object.keys(restored.pendingInteractions).sort()).toEqual([
+      "perm-2",
+      "perm-3",
+    ]);
+  });
+
+  it("interactions_restored replace 以服务端事实为准", () => {
+    const request = {
+      id: "perm-4",
+      kind: "permission" as const,
+      title: "Bash 请求授权",
+      detail: null,
+      options: [],
+      expiresAt: 9_000,
+    };
+    const requested = apply(
+      initialRoomChatState,
+      eventAction({
+        type: "interaction_requested",
+        roomId: ROOM,
+        runId: 42,
+        request,
+      }),
+    );
+    const restored = apply(requested, {
+      kind: "interactions_restored",
+      pending: [{ runId: 44, request: { ...request, id: "perm-5" } }],
+      replace: true,
+    });
+    expect(Object.keys(restored.pendingInteractions)).toEqual(["perm-5"]);
+    expect(restored.pendingInteractions["perm-5"].runId).toBe(44);
+  });
+
+  it("history_cleared 不清理待审批", () => {
+    const request = {
+      id: "perm-3",
+      kind: "permission" as const,
+      title: "Bash 请求授权",
+      detail: null,
+      options: [],
+      expiresAt: 9_000,
+    };
+    const requested = apply(
+      initialRoomChatState,
+      eventAction({
+        type: "interaction_requested",
+        roomId: ROOM,
+        runId: 43,
+        request,
+      }),
+    );
+    const cleared = apply(
+      requested,
+      eventAction({ type: "history_cleared", roomId: ROOM }),
+    );
+    expect(cleared.pendingInteractions["perm-3"]).toBeDefined();
+  });
 });
 
 describe("mergeMessages", () => {

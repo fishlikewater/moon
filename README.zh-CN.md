@@ -56,6 +56,15 @@ Moon 启动后会从 GitHub Releases 静默检查更新，并以非阻断提示�
 | `MOON_FRAME_RECORD_DIR` | 未设置 | 录制 harness 协议帧的目录；未设置时不录制。 |
 | `MOON_FAKE_HARNESS` | 未设置 | 仅桌面端；设为 `1` 时让 fake 智能体走内置 fake 适配器。 |
 
+### 人工审批
+
+房间权限模式为 `auto` 时，zcode app-server 与 ACP 智能体在执行需要授权的工具前会暂停运行，并在房间输入区上方显示审批卡片：工具与风险、可选项、剩余时间。选择后运行继续；超时（默认 300 秒）、取消或运行结束一律按拒绝处理，拒绝原因会回写给 harness。
+
+- `plan` 自动拒绝有副作用的工具，`full` 自动允许，两者都不显示卡片。
+- 等待审批的时间不计入运行总时长上限。
+- 待审批只存在内存：服务重启或运行结束后失效。`GET /api/rooms/{id}/runs/{run_id}/interactions` 查询，`POST` 同一路径提交 `{interactionId, action: "select" | "cancel", optionId}`；未知或已处理的交互返回 409。
+- codex 不参与审批（能力声明 `interactiveApproval: false`）。
+
 ### 协议帧录制与回放
 
 录制默认关闭。把 `MOON_FRAME_RECORD_DIR` 指向一个目录后，ACP（探测与运行）、zcode app-server 与 codex 的每次运行都会在该目录写出 UTF-8 NDJSON 帧。每行格式为 `{"seq":<n>,"dir":"out"|"in","frame":{...}}`：`out` 是 Moon → harness，`in` 是 harness → Moon。录制是纯旁路，写文件失败只记调试日志，不改变任何运行结果。

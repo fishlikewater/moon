@@ -42,6 +42,7 @@ use crate::services::chat::{BroadcastFn, ChatService, ChatServiceOptions};
 use crate::services::collaborations::CollaborationService;
 use crate::services::custom_harnesses::CustomHarnessService;
 use crate::services::discussion::DiscussionService;
+use crate::services::interactions::InteractionHub;
 use crate::services::orchestrator::{OrchestratorEngine, PauseControl};
 use crate::services::reactions::ReactionService;
 use crate::services::recovery;
@@ -89,6 +90,8 @@ pub struct AppState {
     pub settings_store: SettingsStore,
     pub settings_service: Arc<SettingsService>,
     pub attachment_service: Arc<AttachmentService>,
+    /// 运行级人工交互登记；待审批只存在内存，运行结束即清理。
+    pub interactions: Arc<InteractionHub>,
     pub ws_hub: RoomSocketHub,
     /// 本机访问守卫；`None` 表示不启用（仅供测试装配）。
     pub access_guard: Option<AccessGuard>,
@@ -186,6 +189,7 @@ impl AppState {
                 crate::adapters::default_adapter_factory(custom_harness_store, api_provider_store)
             })
         };
+        let interactions = Arc::new(InteractionHub::default());
         let chat = Arc::new(ChatService::new(ChatServiceOptions {
             rooms: room_store.clone(),
             messages: message_store.clone(),
@@ -197,6 +201,7 @@ impl AppState {
             session_service: Some(session_service.clone()),
             attachments: attachment_service.clone(),
             settings: settings_service.clone(),
+            interactions: interactions.clone(),
         }));
 
         // 会话归档/删除与历史清理需要知道房间是否仍有排队或运行中的任务。
@@ -321,6 +326,7 @@ impl AppState {
             settings_store,
             settings_service,
             attachment_service,
+            interactions,
             ws_hub: hub,
             access_guard: options.access_guard,
         })

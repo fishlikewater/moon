@@ -72,7 +72,9 @@ async fn run_round(
             | Ok(RunEvent::ToolStart { .. })
             | Ok(RunEvent::ToolEnd { .. })
             | Ok(RunEvent::Usage { .. })
-            | Ok(RunEvent::Status(_)) => {}
+            | Ok(RunEvent::Status(_))
+            | Ok(RunEvent::InteractionRequested { .. })
+            | Ok(RunEvent::InteractionResolved { .. }) => {}
             Ok(RunEvent::Error(message)) => panic!("harness error event: {message}"),
             Err(error) => panic!("harness run failed: {message}", message = error.message),
         }

@@ -20,6 +20,7 @@ const ACTIVITY_KIND_LABELS: Record<RunActivityKind, string> = {
   reasoning: "思考",
   tool: "工具",
   usage: "用量",
+  approval: "审批",
   status: "提示",
 };
 
