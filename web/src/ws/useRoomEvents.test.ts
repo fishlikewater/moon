@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment jsdom
+import { act, cleanup, renderHook } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api } from "../api/client";
 import {
   isDuplicateFrame,
   isResyncRequiredFrame,
@@ -6,7 +9,23 @@ import {
   isRoomEventFrame,
   roomSocketPath,
   shouldResyncOnFrame,
+  useRoomEvents,
 } from "./useRoomEvents";
+
+/** 只记录 URL 的 WebSocket 替身；由用例决定何时触发事件。 */
+class FakeWebSocket {
+  static instances: FakeWebSocket[] = [];
+  onopen: ((event: Event) => void) | null = null;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
+  onclose: ((event: CloseEvent) => void) | null = null;
+
+  constructor(readonly url: string) {
+    FakeWebSocket.instances.push(this);
+  }
+
+  close(): void {}
+}
 
 /**
  * 契约守卫必须覆盖 shared 中全部 RoomEvent 类型。
@@ -107,6 +126,49 @@ describe("roomSocketPath", () => {
     expect(roomSocketPath(7, { epoch: 99, seq: 42 })).toBe(
       "/ws?roomId=7&afterEpoch=99&afterSeq=42",
     );
+  });
+
+  it("有票据时追加编码后的 ticket 参数", () => {
+    expect(roomSocketPath(7, null, "t1")).toBe("/ws?roomId=7&ticket=t1");
+    expect(roomSocketPath(7, { epoch: 1, seq: 2 }, "a b")).toBe(
+      "/ws?roomId=7&afterEpoch=1&afterSeq=2&ticket=a%20b",
+    );
+  });
+});
+
+describe("useRoomEvents", () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    FakeWebSocket.instances = [];
+  });
+
+  it("取票失败不建连，退避后取票成功并以票据建连一次", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    const wsTicket = vi
+      .spyOn(api.access, "wsTicket")
+      .mockRejectedValueOnce(new Error("取票失败"))
+      .mockResolvedValueOnce({ ticket: "t1" });
+
+    renderHook(() => useRoomEvents(1, () => {}));
+    await act(async () => {});
+
+    expect(wsTicket).toHaveBeenCalledTimes(1);
+    expect(FakeWebSocket.instances).toHaveLength(0);
+
+    // 既有退避：首次重连延迟 500ms。
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    await act(async () => {});
+
+    expect(wsTicket).toHaveBeenCalledTimes(2);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(FakeWebSocket.instances[0].url).toContain("roomId=1");
+    expect(FakeWebSocket.instances[0].url).toContain("ticket=t1");
   });
 });
 

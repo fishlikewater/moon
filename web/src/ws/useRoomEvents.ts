@@ -5,6 +5,7 @@ import type {
   RoomEventFrame,
   RoomWatermark,
 } from "@moon/shared";
+import { api } from "../api/client";
 import { websocketUrl } from "../runtime";
 
 // 帧形状与水位类型由 `@moon/shared` 单一契约源提供，这里只做再导出，
@@ -69,10 +70,24 @@ export function isResyncRequiredFrame(
 export function roomSocketPath(
   roomId: number,
   watermark: RoomWatermark | null,
+  ticket?: string,
 ): string {
-  return watermark === null
-    ? `/ws?roomId=${roomId}`
-    : `/ws?roomId=${roomId}&afterEpoch=${watermark.epoch}&afterSeq=${watermark.seq}`;
+  const base =
+    watermark === null
+      ? `/ws?roomId=${roomId}`
+      : `/ws?roomId=${roomId}&afterEpoch=${watermark.epoch}&afterSeq=${watermark.seq}`;
+  return ticket === undefined
+    ? base
+    : `${base}&ticket=${encodeURIComponent(ticket)}`;
+}
+
+/** 取一次性票据；响应形状异常时按取票失败处理。 */
+async function requestWsTicket(): Promise<string> {
+  const response = await api.access.wsTicket();
+  if (typeof response.ticket !== "string" || response.ticket === "") {
+    throw new Error("未取得 WebSocket 票据");
+  }
+  return response.ticket;
 }
 
 /** 帧是否来自另一个服务端进程；此时本地水位不可比，必须重同步。 */
@@ -147,13 +162,26 @@ export function useRoomEvents(
       setResyncToken((token) => token + 1);
     };
 
-    const connect = (): void => {
+    /** 取票失败与连接关闭共用同一条指数退避路径。 */
+    const scheduleRetry = (): void => {
+      if (disposed) {
+        return;
+      }
+      const delay = Math.min(
+        INITIAL_RETRY_DELAY_MS * 2 ** attempt,
+        MAX_RETRY_DELAY_MS,
+      );
+      attempt += 1;
+      retryTimer = setTimeout(connect, delay);
+    };
+
+    const openSocket = (ticket: string): void => {
       if (disposed) {
         return;
       }
 
       const current = new WebSocket(
-        websocketUrl(roomSocketPath(roomId, watermarkRef.current)),
+        websocketUrl(roomSocketPath(roomId, watermarkRef.current, ticket)),
       );
       socket = current;
 
@@ -215,13 +243,16 @@ export function useRoomEvents(
           return;
         }
         setConnected(false);
-        const delay = Math.min(
-          INITIAL_RETRY_DELAY_MS * 2 ** attempt,
-          MAX_RETRY_DELAY_MS,
-        );
-        attempt += 1;
-        retryTimer = setTimeout(connect, delay);
+        scheduleRetry();
       };
+    };
+
+    /** 每次连接前先换一次性票据；取票失败时不建连，按既有退避重试。 */
+    const connect = (): void => {
+      if (disposed) {
+        return;
+      }
+      requestWsTicket().then(openSocket).catch(scheduleRetry);
     };
 
     connect();

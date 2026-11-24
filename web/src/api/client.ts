@@ -38,9 +38,10 @@ import type {
   TaskPriority,
   TaskStatus,
   TaskTimelineResponse,
+  WsTicketResponse,
 } from "@moon/shared";
 import type { AcpRegistryPayload } from "../acpRegistryCatalog";
-import { apiUrl } from "../runtime";
+import { apiToken, apiUrl } from "../runtime";
 
 /**
  * 前端 API client。
@@ -149,11 +150,37 @@ function isErrorBody(value: unknown): value is ErrorBody {
   );
 }
 
+/**
+ * 构造带凭据的请求头：复制既有头，令牌存在且未显式设置时追加
+ * `Authorization: Bearer`。没有令牌时与普通请求保持一致。
+ */
+export function authorizedHeaders(init?: HeadersInit): Headers {
+  const headers = new Headers(init);
+  const token = apiToken();
+  if (token !== null && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+  return headers;
+}
+
+/**
+ * 带令牌的原始 `fetch`：用于图片与下载这类非 JSON 资源。
+ *
+ * 与 `requestJson` 不同，这里不解析错误体也不抛错，调用方按
+ * `response.ok` 自行决定回退或提示。
+ */
+export function fetchAuthorized(
+  input: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  return fetch(apiUrl(input), { ...init, headers: authorizedHeaders(init.headers) });
+}
+
 async function requestJson<T>(
   path: string,
   init: RequestInit = {},
 ): Promise<T> {
-  const headers = new Headers(init.headers);
+  const headers = authorizedHeaders(init.headers);
   const isFormData =
     typeof FormData !== "undefined" && init.body instanceof FormData;
   if (init.body !== undefined && !isFormData && !headers.has("Content-Type")) {
@@ -193,6 +220,11 @@ async function requestJson<T>(
 }
 
 export const api = {
+  access: {
+    /** 换取一次性 WebSocket 票据；票据 60 秒有效且只能用一次。 */
+    wsTicket: (): Promise<WsTicketResponse> =>
+      requestJson<WsTicketResponse>("/api/ws-ticket", { method: "POST" }),
+  },
   settings: {
     get: (): Promise<AppSettingsResponse> =>
       requestJson<AppSettingsResponse>("/api/settings"),

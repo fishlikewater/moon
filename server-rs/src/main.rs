@@ -1,8 +1,9 @@
 //! Moon Rust 后端可执行入口。
 
+use moon_server::access;
 use moon_server::config::Config;
 use moon_server::db::Db;
-use moon_server::{build_app, AppState};
+use moon_server::{build_app, AppState, AppStateOptions};
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
@@ -25,7 +26,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(limit) => tracing::info!(run_timeout_secs = limit.as_secs(), "run timeout enabled"),
         None => tracing::info!("run timeout disabled"),
     }
-    let state = AppState::new(db, config.storage_root.clone()).await?;
+    let endpoint_path = config.data_dir.join(access::ENDPOINT_FILE_NAME);
+    let guard = access::load_or_create(&endpoint_path, config.port)?;
+    tracing::info!(endpoint = %endpoint_path.display(), "access token ready");
+    let state = AppState::new_with_options(
+        db,
+        config.storage_root.clone(),
+        AppStateOptions {
+            access_guard: Some(guard),
+            ..AppStateOptions::default()
+        },
+    )
+    .await?;
 
     let listener = TcpListener::bind((config.host.as_str(), config.port)).await?;
     tracing::info!("Moon Rust API listening on http://{}:{}", config.host, config.port);

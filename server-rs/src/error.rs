@@ -14,6 +14,10 @@ use serde_json::json;
 pub enum ErrorCode {
     /// 请求参数不合法（400）
     ValidationFailed,
+    /// 缺少或无效的访问凭据（401）
+    Unauthorized,
+    /// 凭据有效但来源不被允许（403）
+    Forbidden,
     /// 资源不存在（404）
     NotFound,
     /// 打破业务约束，如主持人必须是房间成员（409）
@@ -32,6 +36,8 @@ impl ErrorCode {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::ValidationFailed => "VALIDATION_FAILED",
+            Self::Unauthorized => "UNAUTHORIZED",
+            Self::Forbidden => "FORBIDDEN",
             Self::NotFound => "NOT_FOUND",
             Self::ConstraintViolation => "CONSTRAINT_VIOLATION",
             Self::InvalidTransition => "INVALID_TRANSITION",
@@ -44,6 +50,8 @@ impl ErrorCode {
     pub const fn status(self) -> StatusCode {
         match self {
             Self::ValidationFailed => StatusCode::BAD_REQUEST,
+            Self::Unauthorized => StatusCode::UNAUTHORIZED,
+            Self::Forbidden => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::ConstraintViolation | Self::InvalidTransition => StatusCode::CONFLICT,
             Self::HarnessUnsupported | Self::HarnessRunFailed | Self::InternalError => {
@@ -103,6 +111,14 @@ impl AppError {
 
     pub fn not_found(message: impl Into<String>) -> Self {
         Self::new(ErrorCode::NotFound, message)
+    }
+
+    pub fn unauthorized(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::Unauthorized, message)
+    }
+
+    pub fn forbidden(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::Forbidden, message)
     }
 
     pub fn constraint(message: impl Into<String>) -> Self {
@@ -183,5 +199,9 @@ mod tests {
             ErrorCode::InternalError.status(),
             StatusCode::INTERNAL_SERVER_ERROR
         );
+        assert_eq!(ErrorCode::Unauthorized.as_str(), "UNAUTHORIZED");
+        assert_eq!(ErrorCode::Unauthorized.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(ErrorCode::Forbidden.as_str(), "FORBIDDEN");
+        assert_eq!(ErrorCode::Forbidden.status(), StatusCode::FORBIDDEN);
     }
 }

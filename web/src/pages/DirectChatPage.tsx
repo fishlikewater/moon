@@ -1,4 +1,5 @@
 import {
+  Fragment,
   lazy,
   memo,
   Suspense,
@@ -30,6 +31,10 @@ import {
 } from "../components/messageContextMenu";
 import { useRoomChrome } from "../components/layout/roomChrome";
 import SessionPanel from "../components/SessionPanel";
+import {
+  downloadAuthorized,
+  useAuthorizedObjectUrl,
+} from "../hooks/useAuthorizedResource";
 import { useRoomChat } from "../hooks/useRoomChat";
 import { changeDirectPermissionMode } from "./directChatPermission";
 import { uploadAndSendDirectMessage } from "./directChatSend";
@@ -202,6 +207,73 @@ function ArrowUpIcon() {
   );
 }
 
+/** 单个附件：图片先经带令牌请求取回，其余给可聚焦的下载链接。 */
+function DirectMessageAttachment({
+  attachment,
+}: {
+  attachment: MessageAttachment;
+}) {
+  const isImage = isImageAttachment(attachment.mimeType);
+  const href = api.attachments.url(attachment.id);
+  const image = useAuthorizedObjectUrl(isImage ? href : null);
+  const [downloadFailed, setDownloadFailed] = useState(false);
+
+  // 直聊页不能在 map 回调里调用 Hook，因此单附件渲染由本组件承载。
+  const download = (): void => {
+    setDownloadFailed(false);
+    void downloadAuthorized(href, attachment.name).catch(() => {
+      setDownloadFailed(true);
+    });
+  };
+
+  const downloadHint = downloadFailed ? (
+    <span className="field-hint" role="alert">
+      下载失败，请重试
+    </span>
+  ) : null;
+
+  const downloadLink = (
+    <Fragment>
+      <a
+        className="msg-attachment-file"
+        href={href}
+        download={attachment.name}
+        title={attachment.name}
+        onClick={(event) => {
+          event.preventDefault();
+          download();
+        }}
+      >
+        <span className="msg-attachment-name">{attachment.name}</span>
+        <span className="msg-attachment-size">
+          {formatFileSize(attachment.size)}
+        </span>
+      </a>
+      {downloadHint}
+    </Fragment>
+  );
+
+  if (isImage) {
+    // 对象地址就绪前不渲染图片；取数失败退回下载链接。
+    if (image.url === null) {
+      return image.failed ? downloadLink : null;
+    }
+    return (
+      <a
+        className="msg-attachment-image"
+        href={image.url}
+        target="_blank"
+        rel="noreferrer"
+        title={`${attachment.name}（${formatFileSize(attachment.size)}）`}
+      >
+        <img src={image.url} alt={attachment.name} loading="lazy" />
+      </a>
+    );
+  }
+
+  return downloadLink;
+}
+
 /** 消息附件：图片给缩略预览，其余给下载链接。 */
 function MessageAttachments({
   attachments,
@@ -213,37 +285,9 @@ function MessageAttachments({
   }
   return (
     <div className="msg-attachments" aria-label="附件">
-      {attachments.map((attachment) => {
-        const href = api.attachments.url(attachment.id);
-        if (isImageAttachment(attachment.mimeType)) {
-          return (
-            <a
-              key={attachment.id}
-              className="msg-attachment-image"
-              href={href}
-              target="_blank"
-              rel="noreferrer"
-              title={`${attachment.name}（${formatFileSize(attachment.size)}）`}
-            >
-              <img src={href} alt={attachment.name} loading="lazy" />
-            </a>
-          );
-        }
-        return (
-          <a
-            key={attachment.id}
-            className="msg-attachment-file"
-            href={href}
-            download={attachment.name}
-            title={attachment.name}
-          >
-            <span className="msg-attachment-name">{attachment.name}</span>
-            <span className="msg-attachment-size">
-              {formatFileSize(attachment.size)}
-            </span>
-          </a>
-        );
-      })}
+      {attachments.map((attachment) => (
+        <DirectMessageAttachment key={attachment.id} attachment={attachment} />
+      ))}
     </div>
   );
 }

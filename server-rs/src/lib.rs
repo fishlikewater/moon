@@ -3,6 +3,7 @@
 //! 路由、服务与存储按阶段逐步迁入；当前提供配置、数据库迁移、统一错误
 //! 契约、健康检查、智能体/房间/会员/会话 API，以及消息运行与 WS 事件流。
 
+pub mod access;
 pub mod adapters;
 pub mod config;
 pub mod db;
@@ -20,11 +21,13 @@ use std::sync::Arc;
 
 use axum::extract::Request;
 use axum::http::HeaderValue;
-use axum::routing::get;
+use axum::middleware;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 use tower_http::cors::{Any, CorsLayer};
 
+use crate::access::AccessGuard;
 use crate::adapters::AdapterFactory;
 use crate::db::Db;
 use crate::error::{AppError, AppResult};
@@ -87,6 +90,8 @@ pub struct AppState {
     pub settings_service: Arc<SettingsService>,
     pub attachment_service: Arc<AttachmentService>,
     pub ws_hub: RoomSocketHub,
+    /// 本机访问守卫；`None` 表示不启用（仅供测试装配）。
+    pub access_guard: Option<AccessGuard>,
 }
 
 #[derive(Default)]
@@ -95,6 +100,8 @@ pub struct AppStateOptions {
     pub adapter_factory: Option<AdapterFactory>,
     /// 外部持有同一个 hub 时可注入；默认新建。
     pub hub: Option<RoomSocketHub>,
+    /// 生产入口注入守卫；未注入时 `build_app` 不挂载鉴权。
+    pub access_guard: Option<AccessGuard>,
 }
 
 impl AppState {
@@ -315,23 +322,21 @@ impl AppState {
             settings_service,
             attachment_service,
             ws_hub: hub,
+            access_guard: options.access_guard,
         })
     }
 }
 
 pub fn build_app(state: AppState) -> Router {
     // Tauri 桌面端窗口从 `tauri.localhost` 加载页面，HTTP 请求跨到本机 API；
-    // 只允许 Tauri 自身与本地 Vite 开发页面的来源。
+    // 只允许 Tauri 自身与本地 Vite 开发页面的来源。来源集合由 `access`
+    // 统一持有，CORS 与 WebSocket 升级校验共用同一份。
     let cors = CorsLayer::new()
-        .allow_origin([
-            HeaderValue::from_static("http://tauri.localhost"),
-            HeaderValue::from_static("tauri://localhost"),
-            HeaderValue::from_static("http://localhost:5173"),
-        ])
+        .allow_origin(access::ALLOWED_ORIGINS.map(HeaderValue::from_static))
         .allow_methods(Any)
         .allow_headers(Any);
 
-    Router::new()
+    let mut router = Router::new()
         .merge(routes::agents::router())
         .merge(routes::acp_registry::router())
         .merge(routes::custom_harnesses::router())
@@ -352,9 +357,21 @@ pub fn build_app(state: AppState) -> Router {
         .merge(routes::settings::router())
         .merge(ws::router())
         .route("/api/health", get(health))
-        .fallback(fallback)
-        .layer(cors)
-        .with_state(state)
+        .fallback(fallback);
+
+    // 守卫是数据驱动的：只有注入了守卫的装配才挂载中间件与票据端点，
+    // 测试装配保持既有“无鉴权”行为。
+    if state.access_guard.is_some() {
+        router = router
+            .route(access::WS_TICKET_PATH, post(access::ws_ticket_handler))
+            .layer(middleware::from_fn_with_state(
+                state.clone(),
+                access::guard_middleware,
+            ));
+    }
+
+    // 守卫在 CORS 之内：跨源预检由 CORS 先短路，避免 OPTIONS 被 401。
+    router.layer(cors).with_state(state)
 }
 
 async fn health() -> Json<Value> {

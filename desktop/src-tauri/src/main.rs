@@ -85,26 +85,41 @@ fn main() {
             let storage_root = data_dir.join("harness-sessions");
 
             let db = tauri::async_runtime::block_on(Db::open(&db_path))?;
+            // 先绑定端口再加载守卫：端点文件里的 `port` 必须是实际监听端口。
+            let listener = tauri::async_runtime::block_on(TcpListener::bind(("127.0.0.1", 0)))?;
+            let port = listener.local_addr()?.port();
+            let endpoint_path = data_dir.join(moon_server::access::ENDPOINT_FILE_NAME);
+            let guard = moon_server::access::load_or_create(&endpoint_path, port)?;
             let state = tauri::async_runtime::block_on(AppState::new_with_options(
                 db,
                 storage_root,
                 AppStateOptions {
                     adapter_factory: desktop_adapter_factory(),
                     hub: None,
+                    access_guard: Some(guard.clone()),
                 },
             ))?;
-            let listener = tauri::async_runtime::block_on(TcpListener::bind(("127.0.0.1", 0)))?;
-            let port = listener.local_addr()?.port();
             tauri::async_runtime::spawn(async move {
                 if let Err(error) = axum::serve(listener, build_app(state)).await {
                     eprintln!("Moon 后端已停止：{error}");
                 }
             });
-            tracing::info!(port, db = %db_path.display(), "Moon desktop backend ready");
+            tracing::info!(
+                port,
+                db = %db_path.display(),
+                endpoint = %endpoint_path.display(),
+                "Moon desktop backend ready"
+            );
 
-            // 页面脚本先于前端代码执行；client/ws 从这里读取本机 API 地址。
+            // 页面脚本先于前端代码执行；client/ws 从这里读取本机 API 地址与
+            // 访问令牌。令牌固定为十六进制，拼进脚本字面量无需转义。
+            let token = guard.token();
+            debug_assert!(
+                token.chars().all(|character| character.is_ascii_hexdigit()),
+                "访问令牌必须是十六进制字符串"
+            );
             let script = format!(
-                "window.__MOON_API_BASE__ = \"http://127.0.0.1:{port}\";"
+                "window.__MOON_API_BASE__ = \"http://127.0.0.1:{port}\"; window.__MOON_API_TOKEN__ = \"{token}\";"
             );
             WebviewWindowBuilder::new(
                 app.handle(),

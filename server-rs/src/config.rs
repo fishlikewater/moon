@@ -10,6 +10,8 @@ use crate::error::{AppError, AppResult};
 pub struct Config {
     pub host: String,
     pub port: u16,
+    /// 数据目录：数据库、会话存储与端点文件都在这里。
+    pub data_dir: PathBuf,
     pub db_path: PathBuf,
     pub storage_root: PathBuf,
     /// harness 运行总时长上限；None 表示不限制。
@@ -44,6 +46,7 @@ impl Config {
         Ok(Self {
             host,
             port,
+            data_dir,
             db_path,
             storage_root,
             run_timeout,
@@ -89,6 +92,7 @@ mod tests {
         let config = Config::from_env().expect("default config");
         assert_eq!(config.host, "127.0.0.1");
         assert_eq!(config.port, 3000);
+        assert!(config.data_dir.ends_with("data"));
         assert!(config.db_path.ends_with("data/moon.db"));
         assert!(config.storage_root.ends_with("data/harness-sessions"));
         assert_eq!(

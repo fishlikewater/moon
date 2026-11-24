@@ -84,6 +84,48 @@ async function openMenu(article: HTMLElement): Promise<HTMLElement> {
   return screen.findByRole("menu", { name: "消息操作" });
 }
 
+describe("MessageCard 附件", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    Reflect.deleteProperty(URL, "createObjectURL");
+    Reflect.deleteProperty(URL, "revokeObjectURL");
+    delete window.__MOON_API_TOKEN__;
+  });
+
+  it("图片附件经带令牌请求取得对象地址后展示", async () => {
+    window.__MOON_API_TOKEN__ = "token-123";
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(new Blob(["img"], { type: "image/png" }), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const createObjectURL = vi.fn(() => "blob:attachment-42");
+    Object.assign(URL, {
+      createObjectURL,
+      revokeObjectURL: vi.fn(),
+    });
+
+    renderCard({
+      attachments: [
+        { id: 42, name: "图.png", mimeType: "image/png", size: 2048, createdAt: 1 },
+      ],
+    });
+
+    const image = await screen.findByRole("img", { name: "图.png" });
+    expect(image.getAttribute("src")).toBe("blob:attachment-42");
+    expect(
+      image.getAttribute("src")?.endsWith("/api/attachments/42"),
+    ).toBe(false);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [requestUrl, init] = fetchMock.mock.calls[0];
+    expect(requestUrl).toBe("/api/attachments/42");
+    expect((init.headers as Headers).get("Authorization")).toBe(
+      "Bearer token-123",
+    );
+  });
+});
+
 describe("MessageCard 右键菜单", () => {
   afterEach(() => {
     cleanup();

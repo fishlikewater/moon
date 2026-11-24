@@ -55,6 +55,10 @@ The following environment variables are available for source builds and advanced
 | `MOON_ACP_REGISTRY_URL` | Official registry | Override the ACP registry address. |
 | `MOON_FAKE_HARNESS` | unset | Desktop only. Set to `1` to route fake agents through the built-in fake adapter. |
 
+### Local access token
+
+The API only listens on loopback but still requires a local access token for every request. On startup Moon writes the actual port and a random token to `endpoint.json` in the data directory (`~/.moon` for the desktop app, `data/` under the repository for source builds). The desktop app injects the token into the page and the Vite dev proxy adds it to `/api` requests, so `npm run dev` needs no extra configuration. Calls made outside the app must send `Authorization: Bearer <token>`; `/api/health` stays public, and WebSocket upgrades use a one-time ticket from `POST /api/ws-ticket`.
+
 ## Development
 
 ```bash

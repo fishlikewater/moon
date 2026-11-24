@@ -103,6 +103,10 @@ import {
   summarizeQuote,
 } from "../components/discussionView";
 import { formatModeratorTranscript } from "../components/moderatorProtocol";
+import {
+  downloadAuthorized,
+  useAuthorizedObjectUrl,
+} from "../hooks/useAuthorizedResource";
 import { useRoomChat } from "../hooks/useRoomChat";
 import {
   cleanupPreview,
@@ -370,54 +374,88 @@ const MessageAttachmentItem = memo(function MessageAttachmentItem({
 }: {
   attachment: MessageAttachment;
 }) {
-  const [imageFailed, setImageFailed] = useState(false);
-  const href = api.attachments.url(attachment.id);
   const isImage = isImageAttachment(attachment.mimeType);
+  const href = api.attachments.url(attachment.id);
+  const image = useAuthorizedObjectUrl(isImage ? href : null);
+  const [decodeFailed, setDecodeFailed] = useState(false);
+  const [downloadFailed, setDownloadFailed] = useState(false);
 
-  if (isImage && imageFailed) {
+  // 下载必须带令牌取数：链接只保留可聚焦语义，点击时拦截原生请求。
+  const download = (): void => {
+    setDownloadFailed(false);
+    void downloadAuthorized(href, attachment.name).catch(() => {
+      setDownloadFailed(true);
+    });
+  };
+
+  const downloadHint = downloadFailed ? (
+    <span className="field-hint" role="alert">
+      下载失败，请重试
+    </span>
+  ) : null;
+
+  if (isImage && (image.failed || decodeFailed)) {
     return (
-      <a
-        className="msg-attachment-fallback"
-        href={href}
-        download={attachment.name}
-        title={attachment.name}
-      >
-        图片加载失败：{attachment.name}（{formatFileSize(attachment.size)}）
-      </a>
+      <Fragment>
+        <a
+          className="msg-attachment-fallback"
+          href={href}
+          download={attachment.name}
+          title={attachment.name}
+          onClick={(event) => {
+            event.preventDefault();
+            download();
+          }}
+        >
+          图片加载失败：{attachment.name}（{formatFileSize(attachment.size)}）
+        </a>
+        {downloadHint}
+      </Fragment>
     );
   }
 
   if (isImage) {
+    // 对象地址就绪前不渲染图片，避免先发出一次无凭据请求。
+    if (image.url === null) {
+      return null;
+    }
     return (
       <a
         className="msg-attachment-image"
-        href={href}
+        href={image.url}
         target="_blank"
         rel="noreferrer"
         title={`${attachment.name}（${formatFileSize(attachment.size)}）`}
       >
         <img
-          src={href}
+          src={image.url}
           alt={attachment.name}
           loading="lazy"
-          onError={() => setImageFailed(true)}
+          onError={() => setDecodeFailed(true)}
         />
       </a>
     );
   }
 
   return (
-    <a
-      className="msg-attachment-file"
-      href={href}
-      download={attachment.name}
-      title={attachment.name}
-    >
-      <span className="msg-attachment-name">{attachment.name}</span>
-      <span className="msg-attachment-size">
-        {formatFileSize(attachment.size)}
-      </span>
-    </a>
+    <Fragment>
+      <a
+        className="msg-attachment-file"
+        href={href}
+        download={attachment.name}
+        title={attachment.name}
+        onClick={(event) => {
+          event.preventDefault();
+          download();
+        }}
+      >
+        <span className="msg-attachment-name">{attachment.name}</span>
+        <span className="msg-attachment-size">
+          {formatFileSize(attachment.size)}
+        </span>
+      </a>
+      {downloadHint}
+    </Fragment>
   );
 });
 
@@ -2899,21 +2937,37 @@ export default function RoomPage() {
                       <p className="muted small">暂无文件</p>
                     ) : (
                       <ul className="files-list">
-                        {root.files.map((file) => (
-                          <li key={file.path} className="file-row">
-                            <a
-                              className="file-link"
-                              href={fileDownloadUrl(roomId, root.id, file.path)}
-                              download
-                              title={file.path}
-                            >
-                              {file.path}
-                            </a>
-                            <span className="file-meta">
-                              {formatFileSize(file.size)}
-                            </span>
-                          </li>
-                        ))}
+                        {root.files.map((file) => {
+                          const downloadUrl = fileDownloadUrl(
+                            roomId,
+                            root.id,
+                            file.path,
+                          );
+                          return (
+                            <li key={file.path} className="file-row">
+                              <a
+                                className="file-link"
+                                href={downloadUrl}
+                                download
+                                title={file.path}
+                                onClick={(event) => {
+                                  event.preventDefault();
+                                  void downloadAuthorized(
+                                    downloadUrl,
+                                    file.path,
+                                  ).catch((cause) => {
+                                    setFilesError(errorMessage(cause));
+                                  });
+                                }}
+                              >
+                                {file.path}
+                              </a>
+                              <span className="file-meta">
+                                {formatFileSize(file.size)}
+                              </span>
+                            </li>
+                          );
+                        })}
                       </ul>
                     )}
                     {root.truncated && (

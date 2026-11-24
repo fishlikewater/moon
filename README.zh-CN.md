@@ -55,6 +55,10 @@ Moon 启动后会从 GitHub Releases 静默检查更新，并以非阻断提示�
 | `MOON_ACP_REGISTRY_URL` | 官方目录 | 覆盖 ACP 注册表地址。 |
 | `MOON_FAKE_HARNESS` | 未设置 | 仅桌面端；设为 `1` 时让 fake 智能体走内置 fake 适配器。 |
 
+### 本机访问令牌
+
+接口只监听回环地址，但每个请求仍需携带本机访问令牌。启动时 Moon 会把实际端口与随机令牌写入数据目录下的 `endpoint.json`（桌面端是 `~/.moon`，源码开发态是仓库下的 `data/`）。桌面端把令牌注入页面，Vite 开发代理会为 `/api` 请求自动附加，因此 `npm run dev` 无需手工配置。在应用之外直接调用接口必须带 `Authorization: Bearer <令牌>`；`/api/health` 保持公开，WebSocket 升级使用 `POST /api/ws-ticket` 发放的一次性票据。
+
 ## 开发
 
 ```bash

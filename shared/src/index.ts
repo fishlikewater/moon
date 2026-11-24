@@ -781,6 +781,11 @@ export interface ContextPreview {
   sessionReused: boolean;
 }
 
+/** WebSocket 一次性票据；升级 `/ws` 前的短时凭据，用后即失效。 */
+export interface WsTicketResponse {
+  ticket: string;
+}
+
 /** 队列任务类型；讨论/委派/任务运行不可从队列取消。 */
 export type QueueJobKind =
   | "chat"

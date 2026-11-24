@@ -172,6 +172,107 @@ describe("DirectMessage", () => {
   });
 });
 
+describe("DirectMessage 附件", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    Reflect.deleteProperty(URL, "createObjectURL");
+    Reflect.deleteProperty(URL, "revokeObjectURL");
+    delete window.__MOON_API_TOKEN__;
+    delete window.__MOON_API_BASE__;
+  });
+
+  it("图片附件经带令牌请求取得对象地址后展示", async () => {
+    window.__MOON_API_TOKEN__ = "token-123";
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(new Blob(["img"], { type: "image/png" }), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    Object.assign(URL, {
+      createObjectURL: vi.fn(() => "blob:direct-7"),
+      revokeObjectURL: vi.fn(),
+    });
+
+    render(
+      <DirectMessage
+        message={message({
+          id: 7,
+          attachments: [
+            {
+              id: 7,
+              name: "直聊图.png",
+              mimeType: "image/png",
+              size: 1024,
+              createdAt: 1,
+            },
+          ],
+        })}
+        agent={AGENT}
+        runId={null}
+        onInspectRun={() => {}}
+        onLayoutChange={() => {}}
+      />,
+    );
+
+    const image = await screen.findByRole("img", { name: "直聊图.png" });
+    expect(image.getAttribute("src")).toBe("blob:direct-7");
+    expect(
+      image.getAttribute("src")?.endsWith("/api/attachments/7"),
+    ).toBe(false);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [requestUrl, init] = fetchMock.mock.calls[0];
+    expect(requestUrl).toBe("/api/attachments/7");
+    expect((init.headers as Headers).get("Authorization")).toBe(
+      "Bearer token-123",
+    );
+  });
+
+  it("注入 base 时图片地址只解析一次，不产生双前缀", async () => {
+    // 桌面端：初始化脚本注入 base 后 api.attachments.url 已是绝对地址，
+    // 取数链路若再拼一次 base 会得到 http://host/http://host/api/...
+    window.__MOON_API_BASE__ = "http://127.0.0.1:39001";
+    window.__MOON_API_TOKEN__ = "token-123";
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(new Blob(["img"], { type: "image/png" }), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    Object.assign(URL, {
+      createObjectURL: vi.fn(() => "blob:direct-8"),
+      revokeObjectURL: vi.fn(),
+    });
+
+    render(
+      <DirectMessage
+        message={message({
+          id: 8,
+          attachments: [
+            {
+              id: 8,
+              name: "桌面图.png",
+              mimeType: "image/png",
+              size: 1024,
+              createdAt: 1,
+            },
+          ],
+        })}
+        agent={AGENT}
+        runId={null}
+        onInspectRun={() => {}}
+        onLayoutChange={() => {}}
+      />,
+    );
+
+    const image = await screen.findByRole("img", { name: "桌面图.png" });
+    expect(image.getAttribute("src")).toBe("blob:direct-8");
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "http://127.0.0.1:39001/api/attachments/8",
+    );
+  });
+});
+
 describe("DirectMessage 复制操作", () => {
   const originalClipboard = Object.getOwnPropertyDescriptor(
     navigator,

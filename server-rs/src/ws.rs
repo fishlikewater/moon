@@ -13,12 +13,14 @@ use std::sync::{Arc, Mutex};
 
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Query, State};
+use axum::http::{header, HeaderMap};
 use axum::response::Response;
 use axum::routing::get;
 use axum::Router;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
 use crate::domain::event::{RoomEvent, RoomEventFrame};
+use crate::error::AppError;
 use crate::AppState;
 
 /// WebSocket 升级路径；Vite 代理与前端 hook 共用该常量对应值。
@@ -268,11 +270,23 @@ pub fn router() -> Router<AppState> {
 async fn ws_handler(
     upgrade: WebSocketUpgrade,
     Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
     State(state): State<AppState>,
-) -> Response {
+) -> Result<Response, AppError> {
+    // 守卫启用时：先核销一次性票据或校验 Bearer，再校验来源；
+    // 校验失败直接返回 401/403，不进入升级流程。
+    if let Some(guard) = &state.access_guard {
+        guard.authorize_upgrade(
+            query.get("ticket").map(String::as_str),
+            headers.get(header::AUTHORIZATION),
+            headers.get(header::ORIGIN),
+        )?;
+    }
+
     let room_id = parse_room_id(query.get("roomId"));
     let watermark = parse_watermark(query.get("afterEpoch"), query.get("afterSeq"));
-    upgrade.on_upgrade(move |socket| handle_socket(socket, room_id, watermark, state.ws_hub.clone()))
+    Ok(upgrade
+        .on_upgrade(move |socket| handle_socket(socket, room_id, watermark, state.ws_hub.clone())))
 }
 
 async fn handle_socket(

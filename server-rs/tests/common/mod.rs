@@ -35,6 +35,7 @@ pub async fn setup_with_adapter(adapter_factory: Option<AdapterFactory>) -> Test
         AppStateOptions {
             adapter_factory,
             hub: None,
+            access_guard: None,
         },
     )
     .await
