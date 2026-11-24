@@ -8,6 +8,8 @@ const base: AcpCapabilities = {
   modes: [],
   currentModeId: null,
   configOptions: [],
+  loadSession: false,
+  nativeSystemPrompt: false,
 };
 
 describe("acpSessionModes", () => {

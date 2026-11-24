@@ -32,6 +32,8 @@ describe("acpDraftModels", () => {
           modes: [],
           currentModeId: null,
           configOptions: [],
+          loadSession: false,
+          nativeSystemPrompt: false,
         },
       }),
     );
@@ -92,6 +94,8 @@ describe("acpDraftReasoningLevels", () => {
               ],
             },
           ],
+          loadSession: false,
+          nativeSystemPrompt: false,
         },
       }),
     );
@@ -111,6 +115,8 @@ describe("acpDraftReasoningLevels", () => {
             modes: [],
             currentModeId: null,
             configOptions: [],
+            loadSession: false,
+            nativeSystemPrompt: false,
           },
         }),
       ),

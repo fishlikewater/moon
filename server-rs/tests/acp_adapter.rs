@@ -1256,6 +1256,11 @@ async fn acp_probe_sends_only_initialize_and_session_new() {
 
     assert_eq!(capabilities.modes.len(), 4, "应解析到 fake 自报的模式");
     assert_eq!(capabilities.current_model_id.as_deref(), Some("m1"));
+    assert!(capabilities.load_session, "fake 默认宣告 loadSession");
+    assert!(
+        !capabilities.native_system_prompt,
+        "未传 --system-prompt 时不应宣告原生系统提示"
+    );
 
     let recorded = std::fs::read_to_string(&record_file).unwrap();
     assert!(
@@ -1266,6 +1271,35 @@ async fn acp_probe_sends_only_initialize_and_session_new() {
     assert!(
         !recorded.contains("\"method\":\"session/prompt\""),
         "探测不应发送 prompt：{recorded}"
+    );
+}
+
+/// 探测快照必须保存 initialize 宣告，而不是沿用默认值。
+#[tokio::test]
+async fn acp_probe_records_system_prompt_and_load_session_declarations() {
+    require_node();
+    let harness = setup_fake_harness(vec![
+        "--system-prompt".to_string(),
+        "--no-load-session".to_string(),
+    ])
+    .await;
+    let custom = stored_harness(&harness).await;
+
+    let capabilities = probe_capabilities(
+        &custom,
+        &harness.workspace.to_string_lossy(),
+        Duration::from_secs(15),
+    )
+    .await
+    .expect("宣告原生系统提示的探测应成功");
+
+    assert!(
+        !capabilities.load_session,
+        "假 agent 用 --no-load-session 明确关闭了 loadSession"
+    );
+    assert!(
+        capabilities.native_system_prompt,
+        "假 agent 用 --system-prompt 宣告了原生系统提示"
     );
 }
 

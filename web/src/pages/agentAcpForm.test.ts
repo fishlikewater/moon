@@ -18,6 +18,8 @@ const READY_CAPABILITIES: AcpCapabilities = {
   ],
   currentModeId: null,
   configOptions: [],
+  loadSession: false,
+  nativeSystemPrompt: false,
 };
 
 type Item = {

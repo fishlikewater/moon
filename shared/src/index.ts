@@ -137,6 +137,10 @@ export interface AcpCapabilities {
   modes: AcpMode[];
   currentModeId: string | null;
   configOptions: AcpConfigOption[];
+  /** initialize 宣告 `agentCapabilities.loadSession`。 */
+  loadSession: boolean;
+  /** initialize 宣告 `sessionCapabilities.systemPrompt`。 */
+  nativeSystemPrompt: boolean;
 }
 
 export interface AcpMode {
@@ -171,7 +175,46 @@ export interface AcpProbeResponse {
   configOptions: AcpConfigOption[];
   currentModelId: string | null;
   currentModeId: string | null;
+  loadSession: boolean;
+  nativeSystemPrompt: boolean;
   probedAt: number;
+}
+
+/** 一个 harness 的运行时能力声明。 */
+export interface HarnessCapabilities {
+  /** 能否在已有 harness 会话上继续。 */
+  resume: boolean;
+  /** 能否经独立通道传 system prompt；否则并入首条 prompt。 */
+  nativeSystemPrompt: boolean;
+  /** 协议是否支持运行中的反向审批请求。 */
+  interactiveApproval: boolean;
+  /** 能否表达房间的 plan/auto/full 权限模式。 */
+  permissionModes: boolean;
+  /** 能否由 Moon 选择模型。 */
+  modelSelection: boolean;
+  /** 能否由 Moon 设置思考等级。 */
+  reasoningLevels: boolean;
+  /** 能否把主目录之外的附加目录交给 agent。 */
+  additionalDirectories: boolean;
+}
+
+export interface BuiltinHarnessCapabilities {
+  kind: HarnessKind;
+  capabilities: HarnessCapabilities;
+}
+
+export interface CustomHarnessCapabilities {
+  id: number;
+  name: string;
+  /** 最近一次成功探测时间；未探测为 null。 */
+  probedAt: number | null;
+  capabilities: HarnessCapabilities;
+}
+
+/** `GET /api/harnesses/capabilities` 响应。 */
+export interface HarnessCapabilityList {
+  builtin: BuiltinHarnessCapabilities[];
+  custom: CustomHarnessCapabilities[];
 }
 
 export interface CustomHarnessCreateInput {

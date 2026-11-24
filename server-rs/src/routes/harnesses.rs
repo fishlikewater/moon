@@ -8,6 +8,7 @@ use crate::domain::agent::HarnessKind;
 use crate::domain::harness::HarnessModelCatalog;
 use crate::error::AppResult;
 use crate::services::harness_binaries::{snapshot, HarnessBinariesResponse};
+use crate::services::harness_capabilities::{list_harness_capabilities, HarnessCapabilityList};
 use crate::services::harness_models::get_harness_model_catalog;
 use crate::AppState;
 
@@ -15,6 +16,16 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/harnesses/{harness}/models", get(get_models))
         .route("/api/harnesses/binaries", get(get_binaries))
+        .route("/api/harnesses/capabilities", get(get_capabilities))
+}
+
+/// 内置与自定义 harness 的运行时能力声明；只读，不触发探测。
+async fn get_capabilities(
+    State(state): State<AppState>,
+) -> AppResult<Json<HarnessCapabilityList>> {
+    Ok(Json(
+        list_harness_capabilities(&state.custom_harness_store).await?,
+    ))
 }
 
 /// 当前 harness 可执行文件的解析结果与来源，供设置页展示与诊断。

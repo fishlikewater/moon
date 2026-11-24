@@ -10,6 +10,7 @@ pub mod collaboration;
 pub mod discussion;
 pub mod event;
 pub mod harness;
+pub mod harness_capabilities;
 pub mod message;
 pub mod provider;
 pub mod room;

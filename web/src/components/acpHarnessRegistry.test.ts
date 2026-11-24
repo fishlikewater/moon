@@ -19,6 +19,8 @@ const READY_CAPABILITIES = {
   modes: [{ id: "default", name: "Default" }],
   currentModeId: null,
   configOptions: [],
+  loadSession: false,
+  nativeSystemPrompt: false,
 };
 
 describe("resolveAcpAvailability", () => {

@@ -1,7 +1,8 @@
 /**
  * 内置 harness 的展示元数据与模型目录状态文案。
  *
- * 这里只保存与后端 `HarnessKind` 一一对应的静态信息；模型数量与可用性来自
+ * 这里只保存与后端 `HarnessKind` 一一对应的静态信息；能力声明来自
+ * `GET /api/harnesses/capabilities`，模型数量与可用性来自
  * `GET /api/harnesses/:harness/models`，由 `useHarnessCatalogs` 读取。
  */
 import type { HarnessKind, HarnessModelCatalog } from "@moon/shared";
@@ -16,8 +17,6 @@ export interface BuiltinHarnessInfo {
   status: BuiltinHarnessStatus;
   /** 运行方式的一句话说明。 */
   transport: string;
-  /** 卡片上的能力标签。 */
-  capabilities: readonly string[];
   /** 模型目录来源；决定卡片显示目录状态还是注册表/无模型说明。 */
   modelSource: HarnessModelSource;
 }
@@ -36,35 +35,30 @@ const HARNESS_INFO: Record<HarnessKind, Omit<BuiltinHarnessInfo, "kind">> = {
     label: "ZCode",
     status: "runnable",
     transport: "app-server / CLI",
-    capabilities: ["会话复用", "附加目录", "流式回复"],
     modelSource: "local-config",
   },
   codex: {
     label: "Codex",
     status: "runnable",
     transport: "codex exec / resume",
-    capabilities: ["会话复用", "流式回复"],
     modelSource: "local-config",
   },
   "kimi-code": {
     label: "Kimi Code",
     status: "placeholder",
     transport: "运行适配器未实现",
-    capabilities: ["仅模型目录"],
     modelSource: "local-config",
   },
   acp: {
     label: "ACP",
     status: "runnable",
     transport: "官方 Rust SDK（stdio）",
-    capabilities: ["自定义 agent", "流式回复", "工具调用", "权限模式", "会话复用"],
     modelSource: "acp-registry",
   },
   fake: {
     label: "Fake",
     status: "test-only",
     transport: "本地固定回复",
-    capabilities: ["仅测试"],
     modelSource: "none",
   },
 };

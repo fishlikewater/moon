@@ -44,6 +44,10 @@ pub struct AcpCapabilities {
     pub current_mode_id: Option<String>,
     /// agent 宣告的全部会话配置项；前端展示与模型映射共同使用。
     pub config_options: Vec<AcpConfigOption>,
+    /// initialize 宣告 `agentCapabilities.loadSession`；旧快照默认 false。
+    pub load_session: bool,
+    /// initialize 宣告 `sessionCapabilities.systemPrompt`；旧快照默认 false。
+    pub native_system_prompt: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -79,6 +83,30 @@ pub struct AcpConfigChoice {
     pub name: String,
 }
 
+impl AcpCapabilities {
+    /// 模型类配置项：`category="model"` 或 id 不区分大小写等于 model。
+    pub fn model_option(&self) -> Option<&AcpConfigOption> {
+        self.config_options.iter().find(|option| {
+            option.category.as_deref() == Some("model")
+                || option.id.eq_ignore_ascii_case("model")
+        })
+    }
+
+    /// 思考类配置项：category 或 id 不区分大小写含 think/reason。
+    ///
+    /// 与前端 `web/src/acpAgentCapabilities.ts` 的识别规则保持一致。
+    pub fn reasoning_option(&self) -> Option<&AcpConfigOption> {
+        self.config_options.iter().find(|option| {
+            let id = option.id.to_lowercase();
+            let category = option.category.as_deref().unwrap_or("").to_lowercase();
+            id.contains("think")
+                || id.contains("reason")
+                || category.contains("think")
+                || category.contains("reason")
+        })
+    }
+}
+
 /// `POST /api/custom-harnesses/:id/probe` 响应。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -88,6 +116,8 @@ pub struct AcpProbeResponse {
     pub config_options: Vec<AcpConfigOption>,
     pub current_model_id: Option<String>,
     pub current_mode_id: Option<String>,
+    pub load_session: bool,
+    pub native_system_prompt: bool,
     pub probed_at: i64,
 }
 
@@ -99,6 +129,8 @@ impl AcpProbeResponse {
             config_options: capabilities.config_options,
             current_model_id: capabilities.current_model_id,
             current_mode_id: capabilities.current_mode_id,
+            load_session: capabilities.load_session,
+            native_system_prompt: capabilities.native_system_prompt,
             probed_at,
         }
     }

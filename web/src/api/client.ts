@@ -17,6 +17,7 @@ import type {
   CustomHarnessUpdateInput,
   Discussion,
   HarnessBinariesResponse,
+  HarnessCapabilityList,
   HarnessKind,
   HarnessModelCatalog,
   Message,
@@ -274,6 +275,8 @@ export const api = {
       ),
     binaries: (): Promise<HarnessBinariesResponse> =>
       requestJson<HarnessBinariesResponse>("/api/harnesses/binaries"),
+    capabilities: (): Promise<HarnessCapabilityList> =>
+      requestJson<HarnessCapabilityList>("/api/harnesses/capabilities"),
   },
   acpRegistry: {
     list: (): Promise<AcpRegistryPayload> =>

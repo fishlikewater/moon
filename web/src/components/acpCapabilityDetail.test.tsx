@@ -14,6 +14,8 @@ const probed = {
   currentModelId: "opus",
   currentModeId: "acceptEdits",
   configOptions: [],
+  loadSession: true,
+  nativeSystemPrompt: false,
 };
 
 describe("AcpCapabilityDetail", () => {
@@ -39,6 +41,7 @@ describe("AcpCapabilityDetail", () => {
       /class="capability-chip is-current">Accept Edits<span class="capability-current-tag">当前<\/span>/,
     );
     expect(html).toContain("探测时间：");
+    expect(html).toContain("恢复会话：支持；原生系统提示：不支持");
     expect(html).not.toContain("尚未探测");
   });
 
@@ -81,6 +84,20 @@ describe("AcpCapabilityDetail", () => {
       />,
     );
     expect(withoutError).not.toContain("role=\"alert\"");
+  });
+
+  it("原生系统提示与恢复会话按宣告值展示", () => {
+    const html = renderToStaticMarkup(
+      <AcpCapabilityDetail
+        name="Codex ACP"
+        capability={{ ...probed, loadSession: false, nativeSystemPrompt: true }}
+        probedAt={1_700_000_000_000}
+        probeError={null}
+        onBack={() => {}}
+      />,
+    );
+
+    expect(html).toContain("恢复会话：不支持；原生系统提示：支持");
   });
 
   it("formatProbedAt：null 为「未知」，时间戳为本地文本", () => {

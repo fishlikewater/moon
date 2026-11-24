@@ -65,7 +65,11 @@ export function AcpCapabilityDetail({
           {capability.currentModelId === null && (
             <p className="field-hint">默认模型未声明。</p>
           )}
-          <p className="field-hint">探测时间：{formatProbedAt(probedAt)}</p>
+          <p className="field-hint">
+            {`恢复会话：${capability.loadSession ? "支持" : "不支持"}；原生系统提示：${
+              capability.nativeSystemPrompt ? "支持" : "不支持"
+            }`}
+          </p>          <p className="field-hint">探测时间：{formatProbedAt(probedAt)}</p>
         </div>
       )}
     </div>

@@ -1,5 +1,6 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { CustomHarness } from "@moon/shared";
+import { api, errorMessage } from "../api/client";
 import {
   AcpOnboardingGuide,
   shouldShowOnboarding,
@@ -7,6 +8,7 @@ import {
 import { AcpHarnessRegistry, acpUsableFromItems } from "../components/AcpHarnessRegistry";
 import { HarnessOverview } from "../components/HarnessOverview";
 import { PageHeader } from "../components/layout/PageHeader";
+import type { HarnessCapabilityState } from "../harnessCapabilities";
 import { CATALOG_READABLE_KINDS } from "../harnessCatalog";
 import { useHarnessCatalogs } from "../useHarnessCatalogs";
 
@@ -16,7 +18,29 @@ export default function HarnessesPage() {
   /** 任一条目「当前可用」（最近一次失败优先于旧成功快照）才算有可用接入。 */
   const [acpUsable, setAcpUsable] = useState(false);
   const [registryLoaded, setRegistryLoaded] = useState(false);
+  const [capabilityState, setCapabilityState] = useState<HarnessCapabilityState>({
+    status: "loading",
+  });
   const catalogs = useHarnessCatalogs(CATALOG_READABLE_KINDS);
+
+  useEffect(() => {
+    let cancelled = false;
+    api.harnesses
+      .capabilities()
+      .then((list) => {
+        if (!cancelled) {
+          setCapabilityState({ status: "ready", list });
+        }
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setCapabilityState({ status: "error", message: errorMessage(error) });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const internalUsable = CATALOG_READABLE_KINDS.some(
     (kind) =>
@@ -46,7 +70,11 @@ export default function HarnessesPage() {
           acpUsable,
         })}
       />
-      <HarnessOverview states={catalogs} acpCount={acpCount} />
+      <HarnessOverview
+        states={catalogs}
+        acpCount={acpCount}
+        capabilityState={capabilityState}
+      />
       <AcpHarnessRegistry onChanged={handleRegistryChanged} />
     </div>
   );

@@ -372,7 +372,7 @@ pub async fn probe_capabilities(
             .connect_with(
                 ByteStreams::new(stdin.compat_write(), stdout.compat()),
                 |connection: ConnectionTo<Agent>| async move {
-                    let _ = connection
+                    let init_response = connection
                         .send_request(initialize_request())
                         .block_task()
                         .await
@@ -389,7 +389,17 @@ pub async fn probe_capabilities(
                         .ok_or_else(|| {
                             SdkError::new(ErrorCode::INTERNAL_ERROR, "ACP agent 未返回 sessionId")
                         })?;
-                    Ok::<_, SdkError>(parse_capabilities(&value))
+                    let mut capabilities = parse_capabilities(&value);
+                    apply_initialize_declaration(
+                        &mut capabilities,
+                        init_response.agent_capabilities.load_session,
+                        init_response
+                            .agent_capabilities
+                            .session_capabilities
+                            .system_prompt
+                            .is_some(),
+                    );
+                    Ok::<_, SdkError>(capabilities)
                 },
             )
             .await
@@ -883,10 +893,18 @@ fn parse_legacy_model(value: &Value) -> Option<AcpModelOption> {
     })
 }
 
+/// 把 initialize 宣告写入能力快照；判定规则集中在领域层，探测与运行共用。
+fn apply_initialize_declaration(
+    capabilities: &mut AcpCapabilities,
+    load_session: bool,
+    native_system_prompt: bool,
+) {
+    capabilities.load_session = load_session;
+    capabilities.native_system_prompt = native_system_prompt;
+}
+
 fn model_config_option(capabilities: &AcpCapabilities) -> Option<&AcpConfigOption> {
-    capabilities.config_options.iter().find(|option| {
-        option.category.as_deref() == Some("model") || option.id.eq_ignore_ascii_case("model")
-    })
+    capabilities.model_option()
 }
 
 /// 语义模式组：不同 agent 对同一权限意图使用不同 id（Kimi `yolo`、
@@ -1115,17 +1133,9 @@ async fn apply_session_preferences(
     .await
 }
 
-/// 识别 agent 宣告的思考类配置项：category 或 id 不区分大小写含 think/reason。
-/// 与前端 `acpAgentCapabilities.ts` 的识别规则保持一致。
+/// 识别 agent 宣告的思考类配置项；规则在领域层，与前端保持一致。
 fn reasoning_config_option(capabilities: &AcpCapabilities) -> Option<&AcpConfigOption> {
-    capabilities.config_options.iter().find(|option| {
-        let id = option.id.to_lowercase();
-        let category = option.category.as_deref().unwrap_or("").to_lowercase();
-        id.contains("think")
-            || id.contains("reason")
-            || category.contains("think")
-            || category.contains("reason")
-    })
+    capabilities.reasoning_option()
 }
 
 /// 房间权限模式 → agent 宣告模式的映射应用；未命中时只提示不改模式。

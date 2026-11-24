@@ -72,6 +72,18 @@ describe("fetchAuthorized", () => {
   });
 });
 
+describe("api.harnesses.capabilities", () => {
+  it("读取 harness 能力声明接口", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ builtin: [], custom: [] }));
+
+    const result = await api.harnesses.capabilities();
+
+    expect(result.builtin).toEqual([]);
+    const [url] = fetchMock.mock.calls[0];
+    expect(url).toBe("/api/harnesses/capabilities");
+  });
+});
+
 describe("api.access.wsTicket", () => {
   it("以 POST 请求票据端点", async () => {
     fetchMock.mockResolvedValue(jsonResponse({ ticket: "t1" }));
