@@ -34,12 +34,14 @@ use crate::domain::message::{
 };
 use crate::domain::room::{Room, RoomReplyMode};
 use crate::domain::run::{
-    AgentRun, ContextPreview, RunActivity, RunActivityKind, RunDetailResponse, RunStatus,
+    AgentRun, ContextPreview, RunActivity, RunActivityKind, RunChanges, RunDetailResponse,
+    RunStatus,
 };
 use crate::domain::run_event::{RunEvent, RunInput};
 use crate::error::{AppError, AppResult};
 use crate::queue::{PersistJobSpec, QueueJobInfo, QueueJobKind, RoomRunQueue};
 use crate::services::attachments::AttachmentService;
+use crate::services::checkpoints::CheckpointService;
 use crate::services::collaborations::{
     build_round_review_instruction, parse_round_review, CollaborationService, ParsedRoundReview,
     RoundReviewMemberResult,
@@ -185,6 +187,7 @@ pub struct ChatServiceOptions {
     pub attachments: Arc<AttachmentService>,
     pub settings: Arc<SettingsService>,
     pub interactions: Arc<InteractionHub>,
+    pub checkpoints: Arc<CheckpointService>,
 }
 
 #[derive(Clone)]
@@ -200,6 +203,7 @@ pub struct ChatService {
     attachments: Arc<AttachmentService>,
     settings: Arc<SettingsService>,
     interactions: Arc<InteractionHub>,
+    checkpoints: Arc<CheckpointService>,
     activity: Arc<RunActivityRegistry>,
     /// 由 AppState 在构造后注入；避免 ChatService ↔ DiscussionService 的初始化环。
     discussion_service: Arc<RwLock<Option<Weak<DiscussionService>>>>,
@@ -224,6 +228,7 @@ impl ChatService {
             attachments: options.attachments,
             settings: options.settings,
             interactions: options.interactions,
+            checkpoints: options.checkpoints,
             activity: Arc::new(RunActivityRegistry::default()),
             discussion_service: Arc::new(RwLock::new(None)),
             task_service: Arc::new(RwLock::new(None)),
@@ -305,6 +310,130 @@ impl ChatService {
             messages: self.messages.list_by_run(run_id).await?,
             run,
         })
+    }
+
+    /// 该运行的文件改动；无检查点或 diff 失败时返回明确不可用状态。
+    pub async fn get_run_changes(
+        &self,
+        raw_room_id: &str,
+        raw_run_id: &str,
+    ) -> AppResult<RunChanges> {
+        let run = self.require_run(raw_room_id, raw_run_id).await?;
+        let (Some(before), Some(after)) = (
+            run.checkpoint_before.clone(),
+            run.checkpoint_after.clone(),
+        ) else {
+            return Ok(RunChanges::unavailable(
+                "该运行没有检查点：工作区不是 Git 仓库，或运行早于检查点功能",
+            ));
+        };
+        let workspace = self.run_workspace(&run).await?;
+        match self.checkpoints.diff(&workspace, &before, &after).await {
+            Ok(files) => Ok(RunChanges {
+                availability: "available".to_string(),
+                reason: None,
+                before: Some(before),
+                after: Some(after),
+                files,
+            }),
+            Err(error) => Ok(RunChanges::unavailable(error.message)),
+        }
+    }
+
+    /// 把工作区回退到运行前快照；只动文件，不改对话与运行记录。
+    pub async fn revert_run(
+        &self,
+        raw_room_id: &str,
+        raw_run_id: &str,
+    ) -> AppResult<Vec<String>> {
+        let run = self.require_run(raw_room_id, raw_run_id).await?;
+        if run.status == RunStatus::Running {
+            return Err(AppError::constraint("运行进行中，不能回退"));
+        }
+        let (Some(before), Some(after)) = (
+            run.checkpoint_before.clone(),
+            run.checkpoint_after.clone(),
+        ) else {
+            return Err(AppError::constraint("该运行没有可回退的检查点"));
+        };
+        let workspace = self.run_workspace(&run).await?;
+        self.checkpoints.revert(&workspace, &before, &after).await
+    }
+
+    /// 创建运行检查点并写回运行记录；失败只 warn，不影响运行本身。
+    async fn checkpoint_snapshot(
+        &self,
+        workspace: &std::path::Path,
+        run_id: i64,
+        phase: &str,
+        parent: Option<&str>,
+    ) -> Option<String> {
+        let sha = match self
+            .checkpoints
+            .snapshot(workspace, run_id, phase, parent)
+            .await
+        {
+            Ok(sha) => sha,
+            Err(error) => {
+                tracing::warn!(
+                    run_id,
+                    phase,
+                    error = error.message,
+                    "创建运行检查点失败"
+                );
+                return None;
+            }
+        };
+        let write = if phase == "before" {
+            self.runs.set_checkpoints(run_id, Some(&sha), None).await
+        } else {
+            self.runs.set_checkpoints(run_id, None, Some(&sha)).await
+        };
+        if let Err(error) = write {
+            tracing::warn!(
+                run_id,
+                phase,
+                error = error.message,
+                "写入运行检查点失败"
+            );
+        }
+        Some(sha)
+    }
+
+    /// 解析运行并校验它属于该房间；跨房间与不存在统一 404。
+    async fn require_run(&self, raw_room_id: &str, raw_run_id: &str) -> AppResult<AgentRun> {
+        let room_id = parse_id_label(raw_room_id, "房间")?;
+        self.require_room(room_id).await?;
+        let run_id = parse_id_label(raw_run_id, "运行")?;
+        let Some(run) = self.runs.get_by_id(run_id).await? else {
+            return Err(AppError::not_found(format!("运行不存在：{run_id}")));
+        };
+        if run.room_id != room_id {
+            return Err(AppError::not_found(format!("运行不存在：{run_id}")));
+        }
+        Ok(run)
+    }
+
+    /// 运行实际使用的主工作区：智能体独立目录优先，否则房间主工作区。
+    async fn run_workspace(&self, run: &AgentRun) -> AppResult<std::path::PathBuf> {
+        let room = self.require_room(run.room_id).await?;
+        let agent_workspace = match self.agents.get_by_id(run.agent_id).await? {
+            Some(agent) => match agent.workspace_dir.as_deref() {
+                Some(dir)
+                    if tokio::fs::metadata(dir)
+                        .await
+                        .map(|metadata| metadata.is_dir())
+                        .unwrap_or(false) =>
+                {
+                    Some(dir.to_string())
+                }
+                _ => None,
+            },
+            None => None,
+        };
+        Ok(std::path::PathBuf::from(
+            agent_workspace.unwrap_or_else(|| room.workspace_dir.clone()),
+        ))
     }
 
     /// 处理用户发言：落库 → 广播 → 解析 @提及 → 依次排入房间队列。
@@ -834,6 +963,9 @@ impl ChatService {
             });
         };
 
+        // 检查点在适配器分支内确定工作区，流结束后仍要用同一路径。
+        let mut checkpoint_workspace: Option<std::path::PathBuf> = None;
+        let mut checkpoint_before: Option<String> = None;
         let adapter = (self.adapter_factory)(agent);
         match adapter {
             Err(error) => failure = Some(error.message),
@@ -869,6 +1001,12 @@ impl ChatService {
                     {
                         additional_directories.push(dir.clone());
                     }
+                }
+                // 运行前检查点：只对 Git 工作区生效；失败降级为 warn，不影响运行。
+                checkpoint_workspace = Some(std::path::PathBuf::from(&workspace_dir));
+                if let Some(workspace) = checkpoint_workspace.as_ref() {
+                    checkpoint_before =
+                        self.checkpoint_snapshot(workspace, run.id, "before", None).await;
                 }
                 let run_config = self
                     .settings
@@ -1125,6 +1263,12 @@ impl ChatService {
                 // 运行结束清理残留审批；等待中的 future 会按取消返回。
                 interactions.finish();
             }
+        }
+
+        // 运行后检查点：以运行前 SHA 为 parent，形成同一运行可追溯的两次快照。
+        if let Some(workspace) = checkpoint_workspace.as_ref() {
+            self.checkpoint_snapshot(workspace, run.id, "after", checkpoint_before.as_deref())
+                .await;
         }
 
         // 流结束时把最后一段推理落定，不丢弃已产生的活动。

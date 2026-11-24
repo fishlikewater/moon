@@ -8,7 +8,8 @@ use crate::domain::run::{AgentRun, RunStatus};
 use crate::error::{AppError, AppResult};
 
 const RUN_COLUMNS: &str = "id, room_id, agent_id, task_id, status, prompt, result, error, \
-     token_count, context_size, harness_session_id, created_at, finished_at";
+     token_count, context_size, harness_session_id, created_at, finished_at, \
+     checkpoint_before, checkpoint_after";
 
 #[derive(Debug, Clone)]
 pub struct CreateRunInput {
@@ -71,6 +72,8 @@ impl RunStore {
             harness_session_id: None,
             created_at,
             finished_at: None,
+            checkpoint_before: None,
+            checkpoint_after: None,
         })
     }
 
@@ -99,6 +102,27 @@ impl RunStore {
         )
         .bind(token_count)
         .bind(context_size)
+        .bind(id)
+        .execute(self.pool())
+        .await?;
+        Ok(())
+    }
+
+    /// 记录运行前后的检查点 SHA；为空时保留既有值，便于分两次写入。
+    pub async fn set_checkpoints(
+        &self,
+        id: i64,
+        before: Option<&str>,
+        after: Option<&str>,
+    ) -> AppResult<()> {
+        sqlx::query(
+            "UPDATE agent_runs
+                SET checkpoint_before = COALESCE(?, checkpoint_before),
+                    checkpoint_after = COALESCE(?, checkpoint_after)
+              WHERE id = ?",
+        )
+        .bind(before)
+        .bind(after)
         .bind(id)
         .execute(self.pool())
         .await?;
@@ -216,6 +240,8 @@ struct RunRow {
     harness_session_id: Option<String>,
     created_at: i64,
     finished_at: Option<i64>,
+    checkpoint_before: Option<String>,
+    checkpoint_after: Option<String>,
 }
 
 fn map_run_row(row: RunRow) -> AppResult<AgentRun> {
@@ -235,5 +261,7 @@ fn map_run_row(row: RunRow) -> AppResult<AgentRun> {
         harness_session_id: row.harness_session_id,
         created_at: row.created_at,
         finished_at: row.finished_at,
+        checkpoint_before: row.checkpoint_before,
+        checkpoint_after: row.checkpoint_after,
     })
 }

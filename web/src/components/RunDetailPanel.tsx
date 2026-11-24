@@ -1,11 +1,14 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type {
   Agent,
   AgentRun,
   Message,
   RunActivity,
+  RunChangeFile,
+  RunChanges,
   RunDetailResponse,
 } from "@moon/shared";
+import { api, errorMessage } from "../api/client";
 import {
   activityDetailPreview,
   activityKindLabel,
@@ -76,6 +79,215 @@ function groupTimelineBlocks(entries: readonly RunTimelineEntry[]): TimelineBloc
     }
   }
   return blocks;
+}
+
+const CHANGE_STATUS_LABEL: Record<RunChangeFile["status"], string> = {
+  A: "新增",
+  M: "修改",
+  D: "删除",
+};
+
+function changeStatLabel(file: RunChangeFile): string {
+  if (file.binary) {
+    return "二进制";
+  }
+  return `+${file.insertions ?? 0} -${file.deletions ?? 0}`;
+}
+
+/**
+ * 运行的文件改动与回退：数据来自 before/after 检查点 diff。
+ *
+ * 非 Git 工作区或旧运行返回 unavailable；回退只还原工作树，不触碰用户
+ * 提交、暂存区与对话，因此成功后只提示恢复数量，由使用者自行刷新文件面板。
+ */
+function RunChangesSection({
+  run,
+  running,
+}: {
+  run: AgentRun;
+  running: boolean;
+}) {
+  const [changes, setChanges] = useState<RunChanges | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [revertError, setRevertError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [reverting, setReverting] = useState(false);
+  const [revertedCount, setRevertedCount] = useState<number | null>(null);
+  const [shouldReturnFocus, setShouldReturnFocus] = useState(false);
+  const revertButtonRef = useRef<HTMLButtonElement | null>(null);
+  const confirmButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  // 确认态把焦点移到危险按钮，取消后归还触发按钮，键盘操作不会落到 body。
+  useEffect(() => {
+    if (confirming) {
+      confirmButtonRef.current?.focus();
+    } else if (shouldReturnFocus) {
+      revertButtonRef.current?.focus();
+      setShouldReturnFocus(false);
+    }
+  }, [confirming, shouldReturnFocus]);
+
+  const cancelRevert = () => {
+    setShouldReturnFocus(true);
+    setConfirming(false);
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    setChanges(null);
+    setLoadError(null);
+    setRevertError(null);
+    setConfirming(false);
+    setRevertedCount(null);
+    if (running) {
+      return;
+    }
+    setLoading(true);
+    void api.runs
+      .changes(run.roomId, run.id)
+      .then((next) => {
+        if (!cancelled) {
+          setChanges(next);
+        }
+      })
+      .catch((cause: unknown) => {
+        if (!cancelled) {
+          setLoadError(errorMessage(cause));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [run.roomId, run.id, running]);
+
+  const files = changes?.files ?? [];
+  const canRevert =
+    !running &&
+    changes?.availability === "available" &&
+    files.length > 0 &&
+    revertedCount === null;
+
+  const handleRevert = async () => {
+    setReverting(true);
+    setRevertError(null);
+    try {
+      const response = await api.runs.revert(run.roomId, run.id);
+      setRevertedCount(response.reverted.length);
+    } catch (cause) {
+      setRevertError(errorMessage(cause));
+    } finally {
+      setConfirming(false);
+      setReverting(false);
+    }
+  };
+
+  return (
+    <section className="run-changes" aria-label="文件改动">
+      <header className="run-changes-head">
+        <h3 className="run-changes-title">文件改动</h3>
+        {canRevert && !confirming && (
+          <button
+            type="button"
+            ref={revertButtonRef}
+            className="btn btn-secondary btn-sm"
+            onClick={() => setConfirming(true)}
+          >
+            回退到此运行前
+          </button>
+        )}
+      </header>
+
+      {running ? (
+        <p className="muted small">运行结束后可查看改动。</p>
+      ) : loading ? (
+        <p className="muted small">正在读取改动…</p>
+      ) : loadError !== null ? (
+        <p className="banner error" role="alert">
+          {loadError}
+        </p>
+      ) : changes === null ? (
+        <p className="muted small">暂无改动信息。</p>
+      ) : changes.availability === "unavailable" ? (
+        <p className="muted small">
+          {changes.reason ?? "这次运行没有可用的检查点。"}
+        </p>
+      ) : files.length === 0 ? (
+        <p className="muted small">这次运行没有改动文件。</p>
+      ) : (
+        <ul className="run-changes-list">
+          {files.map((file) => (
+            <li key={`${file.status}:${file.path}`} className="run-changes-item">
+              <span
+                className={`run-changes-status is-${file.status}`}
+                title={CHANGE_STATUS_LABEL[file.status]}
+              >
+                {file.status}
+              </span>
+              <span className="run-changes-path" title={file.path}>
+                {file.path}
+              </span>
+              <span className="run-changes-stat">{changeStatLabel(file)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {confirming && (
+        <div
+          className="run-changes-confirm"
+          role="alertdialog"
+          aria-label="确认回退"
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              cancelRevert();
+            }
+          }}
+        >
+          <p>
+            确认回退？将还原或删除这次运行改动的 {files.length} 个文件，
+            不会影响对话、任务与运行记录。
+          </p>
+          <div className="run-changes-actions">
+            <button
+              type="button"
+              ref={confirmButtonRef}
+              className="btn btn-danger btn-sm"
+              disabled={reverting}
+              onClick={() => void handleRevert()}
+            >
+              {reverting ? "回退中…" : "确认回退"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={reverting}
+              onClick={cancelRevert}
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      )}
+
+      {revertError !== null && (
+        <p className="banner error" role="alert">
+          {revertError}
+        </p>
+      )}
+      {revertedCount !== null && (
+        <p className="run-changes-result" role="status">
+          已恢复 {revertedCount} 个文件到这次运行前。
+        </p>
+      )}
+    </section>
+  );
 }
 
 /**
@@ -385,6 +597,8 @@ export function RunDetailPanel({
                   正在继续执行…
                 </p>
               )}
+
+              <RunChangesSection run={selectedRun} running={running} />
 
               {selectedRun.error !== null && (
                 <p className="banner error" role="alert">

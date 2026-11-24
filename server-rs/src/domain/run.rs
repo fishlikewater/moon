@@ -52,6 +52,47 @@ pub struct AgentRun {
     pub harness_session_id: Option<String>,
     pub created_at: i64,
     pub finished_at: Option<i64>,
+    /// 运行前工作区快照（隐藏 ref 的 commit SHA）；非 Git 或失败时为空。
+    pub checkpoint_before: Option<String>,
+    /// 运行后工作区快照；用于计算本次运行的改动。
+    pub checkpoint_after: Option<String>,
+}
+
+/// 单个文件在运行前后的改动；行数统计对二进制文件为空。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunChangeFile {
+    /// 仓库相对路径（使用 `/` 分隔）。
+    pub path: String,
+    /// `A` 新增、`M` 修改、`D` 删除。
+    pub status: String,
+    pub insertions: Option<i64>,
+    pub deletions: Option<i64>,
+    pub binary: bool,
+}
+
+/// 运行改动查询结果；不可用时 `reason` 说明原因。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunChanges {
+    /// `available` 或 `unavailable`。
+    pub availability: String,
+    pub reason: Option<String>,
+    pub before: Option<String>,
+    pub after: Option<String>,
+    pub files: Vec<RunChangeFile>,
+}
+
+impl RunChanges {
+    pub fn unavailable(reason: impl Into<String>) -> Self {
+        Self {
+            availability: "unavailable".to_string(),
+            reason: Some(reason.into()),
+            before: None,
+            after: None,
+            files: Vec::new(),
+        }
+    }
 }
 
 /// 发送前的上下文估算；`estimated_tokens` 固定为字符数除以 4 向上取整。

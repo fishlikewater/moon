@@ -7,6 +7,7 @@ pub mod api_providers;
 pub mod attachments;
 pub mod builtin_moderator;
 pub mod chat;
+pub mod checkpoints;
 pub mod collaborations;
 pub mod context_compaction;
 pub mod custom_harnesses;

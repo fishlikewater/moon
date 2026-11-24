@@ -190,6 +190,9 @@ impl AppState {
             })
         };
         let interactions = Arc::new(InteractionHub::default());
+        let checkpoints = Arc::new(crate::services::checkpoints::CheckpointService::new(
+            storage_root.clone(),
+        ));
         let chat = Arc::new(ChatService::new(ChatServiceOptions {
             rooms: room_store.clone(),
             messages: message_store.clone(),
@@ -202,6 +205,7 @@ impl AppState {
             attachments: attachment_service.clone(),
             settings: settings_service.clone(),
             interactions: interactions.clone(),
+            checkpoints,
         }));
 
         // 会话归档/删除与历史清理需要知道房间是否仍有排队或运行中的任务。

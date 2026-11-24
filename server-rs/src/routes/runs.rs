@@ -9,7 +9,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 
 use crate::domain::interaction::{InteractionDecision, InteractionRequest};
-use crate::domain::run::{AgentRun, RunDetailResponse};
+use crate::domain::run::{AgentRun, RunChanges, RunDetailResponse};
 use crate::error::{AppError, AppResult};
 use crate::routes::parse_json_body;
 use crate::services::{parse_id, require_body, require_non_empty_string};
@@ -22,6 +22,14 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/rooms/{id}/runs/{run_id}/interactions",
             get(list_interactions).post(resolve_interaction),
+        )
+        .route(
+            "/api/rooms/{id}/runs/{run_id}/changes",
+            get(get_run_changes),
+        )
+        .route(
+            "/api/rooms/{id}/runs/{run_id}/revert",
+            axum::routing::post(revert_run),
         )
 }
 
@@ -53,6 +61,23 @@ async fn list_interactions(
     let room_id = parse_id(&id)?;
     let run_id = parse_id(&run_id)?;
     Ok(Json(state.interactions.list(room_id, run_id)))
+}
+
+/// 该运行的文件改动；无检查点时返回 `availability=unavailable`。
+async fn get_run_changes(
+    State(state): State<AppState>,
+    Path((id, run_id)): Path<(String, String)>,
+) -> AppResult<Json<RunChanges>> {
+    Ok(Json(state.chat.get_run_changes(&id, &run_id).await?))
+}
+
+/// 回退到运行前快照；运行进行中或没有检查点返回 409。
+async fn revert_run(
+    State(state): State<AppState>,
+    Path((id, run_id)): Path<(String, String)>,
+) -> AppResult<Json<Value>> {
+    let reverted = state.chat.revert_run(&id, &run_id).await?;
+    Ok(Json(json!({ "reverted": reverted })))
 }
 
 async fn resolve_interaction(

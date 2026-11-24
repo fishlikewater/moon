@@ -35,6 +35,7 @@ import type {
   RoomSessionsResponse,
   RoomType,
   RunDetailResponse,
+  RunChanges,
   SessionOverview,
   Task,
   TaskPriority,
@@ -505,6 +506,17 @@ export const api = {
           method: "POST",
           body: JSON.stringify({ interactionId, ...decision }),
         },
+      ),
+    /** 该运行的文件改动；没有检查点时返回 unavailable。 */
+    changes: (roomId: number, runId: number): Promise<RunChanges> =>
+      requestJson<RunChanges>(
+        `/api/rooms/${roomId}/runs/${runId}/changes`,
+      ),
+    /** 回退到运行前快照；运行中或没有检查点返回 409。 */
+    revert: (roomId: number, runId: number): Promise<{ reverted: string[] }> =>
+      requestJson<{ reverted: string[] }>(
+        `/api/rooms/${roomId}/runs/${runId}/revert`,
+        { method: "POST" },
       ),
   },
   discussions: {

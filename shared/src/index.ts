@@ -843,6 +843,10 @@ export interface AgentRun {
   tokenCount?: number | null;
   /** harness 上报的上下文大小；未知或旧运行缺省。 */
   contextSize?: number | null;
+  /** 运行前检查点提交 SHA；非 Git 工作区或旧运行为 null。 */
+  checkpointBefore?: string | null;
+  /** 运行后检查点提交 SHA；非 Git 工作区或旧运行为 null。 */
+  checkpointAfter?: string | null;
   /** epoch 毫秒 */
   createdAt: number;
   /** 终态时间；运行中为 null，epoch 毫秒 */
@@ -972,6 +976,28 @@ export interface RunDetailResponse {
   activities: RunActivity[];
   /** 该运行产生的阶段总结与最终回复，按 seq 升序；旧运行可能为空。 */
   messages: Message[];
+}
+
+/** 单个文件在运行前后的改动；`status` 为 A/M/D。 */
+export interface RunChangeFile {
+  /** 仓库相对路径（`/` 分隔）。 */
+  path: string;
+  status: "A" | "M" | "D";
+  /** 二进制文件没有行数统计。 */
+  insertions: number | null;
+  deletions: number | null;
+  binary: boolean;
+}
+
+export type RunChangesAvailability = "available" | "unavailable";
+
+/** 运行改动查询结果；不可用时 `reason` 说明原因。 */
+export interface RunChanges {
+  availability: RunChangesAvailability;
+  reason: string | null;
+  before: string | null;
+  after: string | null;
+  files: RunChangeFile[];
 }
 
 /** 房间内智能体会话状态；归档后不再被运行续接。 */

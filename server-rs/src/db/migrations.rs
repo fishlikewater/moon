@@ -11,7 +11,7 @@ use sqlx::{Row, SqlitePool, Transaction};
 
 use crate::error::AppResult;
 
-pub const LATEST_VERSION: i64 = 26;
+pub const LATEST_VERSION: i64 = 27;
 
 enum Step {
     /// 一段可包含多条语句的 DDL/DML。
@@ -361,6 +361,23 @@ const MIGRATIONS: &[Migration] = &[
             column: "system_prompt_hash",
             definition: "TEXT",
         }],
+    },
+    Migration {
+        // v27：运行前后 Git 工作区检查点（隐藏 ref 的 commit SHA）；
+        // 旧运行与非 Git 工作区保持空值。
+        version: 27,
+        steps: &[
+            Step::AddColumn {
+                table: "agent_runs",
+                column: "checkpoint_before",
+                definition: "TEXT",
+            },
+            Step::AddColumn {
+                table: "agent_runs",
+                column: "checkpoint_after",
+                definition: "TEXT",
+            },
+        ],
     },
 ];
 
