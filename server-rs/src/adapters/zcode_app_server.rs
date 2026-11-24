@@ -8,8 +8,9 @@
 //! - 服务端会反向请求运行时偏好与 MCP 授权，必须在读取循环中应答，
 //!   否则会话创建会一直挂起。
 
+use std::collections::HashMap;
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -104,11 +105,13 @@ pub(crate) async fn run(
     });
     let mut lines = BufReader::new(stdout).lines();
     let clock = super::RunClock::new();
+    let answered_permissions = Mutex::new(HashMap::new());
     let context = InteractionContext {
         permission_mode: launch.permission_mode,
         interactions: interactions.as_deref(),
         clock: &clock,
         sender: &sender,
+        answered_permissions: &answered_permissions,
     };
 
     let result = super::with_run_timeout(
@@ -167,6 +170,9 @@ struct InteractionContext<'a> {
     interactions: Option<&'a dyn InteractionBroker>,
     clock: &'a super::RunClock,
     sender: &'a mpsc::Sender<AppResult<RunEvent>>,
+    /// 本运行已应答的权限结果（requestId → result）：zcode 在等待期间会
+    /// 重发同一 requestId 的请求，重复帧必须回放首次决策而不是再问一次。
+    answered_permissions: &'a Mutex<HashMap<String, Value>>,
 }
 
 async fn run_session(
@@ -477,7 +483,31 @@ async fn respond_to_server_request(
     };
     let method = message.get("method").and_then(Value::as_str).unwrap_or("");
     if method == "interaction/requestPermission" {
+        let request_id = message
+            .get("params")
+            .and_then(|params| params.get("requestId"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        // zcode 在等待应答期间会重发同一 requestId：回放首次结果，避免
+        // 用户提交后又冒出一张同 id 的卡片。锁只在取值时持有，不跨 await。
+        if !request_id.is_empty() {
+            let cached = context
+                .answered_permissions
+                .lock()
+                .ok()
+                .and_then(|guard| guard.get(request_id).cloned());
+            if let Some(cached) = cached {
+                tracing::debug!(request_id, id = ?id, "replay cached zcode permission response");
+                return write_message(stdin, &json!({ "id": id, "result": cached })).await;
+            }
+        }
         let result = zcode_permission_response(message, context).await?;
+        if !request_id.is_empty() {
+            // 锁中毒时退化为不缓存：本次仍按首次决策应答，不影响运行。
+            if let Ok(mut guard) = context.answered_permissions.lock() {
+                guard.insert(request_id.to_string(), result.clone());
+            }
+        }
         tracing::debug!(method, id = ?id, "respond to zcode permission request");
         return write_message(stdin, &json!({ "id": id, "result": result })).await;
     }

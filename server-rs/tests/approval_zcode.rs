@@ -166,6 +166,83 @@ process.stdin.on('data', (chunk) => {
 });
 "#;
 
+/// 重复帧假 app-server：send 后连续发两条同 `requestId` 的权限帧，模拟 zcode
+/// 在等待应答期间的重发；收到两条应答后收尾。
+const FAKE_APP_SERVER_DUPLICATE: &str = r#"
+const fs = require('fs');
+const path = require('path');
+let buffer = '';
+const responses = [];
+process.stdin.setEncoding('utf8');
+const permissionFrame = (id) => JSON.stringify({
+  id,
+  method: 'interaction/requestPermission',
+  params: {
+    sessionId: 'sess-approval',
+    requestId: 'perm-1',
+    toolCallId: 'call-1',
+    toolName: 'Bash',
+    reason: 'High risk tools require explicit approval',
+    riskLevel: 'high',
+    input: { command: 'echo hi > approval.txt' },
+    options: [
+      {
+        optionId: 'allow_once',
+        kind: 'allow_once',
+        name: 'Allow once',
+        response: { decision: 'allow', reason: 'Approved once' },
+      },
+      {
+        optionId: 'deny',
+        kind: 'deny',
+        name: 'Deny',
+        response: { decision: 'deny', reason: 'Rejected by user' },
+      },
+    ],
+  },
+}) + '\n';
+process.stdin.on('data', (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf('\n')) >= 0) {
+    const line = buffer.slice(0, index);
+    buffer = buffer.slice(index + 1);
+    if (!line.trim()) continue;
+    const message = JSON.parse(line);
+    if (message.method === 'session/create') {
+      process.stdout.write(JSON.stringify({
+        id: message.id,
+        result: { session: { sessionId: 'sess-approval' } },
+      }) + '\n');
+    } else if (message.method === 'session/subscribe' || message.method === 'session/setModel') {
+      process.stdout.write(JSON.stringify({ id: message.id, result: {} }) + '\n');
+    } else if (message.method === 'session/send') {
+      process.stdout.write(JSON.stringify({ id: message.id, result: { accepted: true } }) + '\n');
+      process.stdout.write(permissionFrame('server-perm-1'));
+      process.stdout.write(permissionFrame('server-perm-2'));
+    } else if (message.id === 'server-perm-1' || message.id === 'server-perm-2') {
+      responses.push({ id: message.id, result: message.result });
+      fs.writeFileSync(
+        path.join(__dirname, 'permission-responses.json'),
+        JSON.stringify(responses)
+      );
+      if (responses.length === 2) {
+        process.stdout.write(JSON.stringify({
+          method: 'session/event',
+          params: {
+            sessionId: 'sess-approval',
+            type: 'turn.completed',
+            payload: { response: '完成', tokenCount: 3, toolCallCount: 1, duration: 1 },
+          },
+        }) + '\n');
+      }
+    } else if (message.method) {
+      process.stdout.write(JSON.stringify({ id: message.id, result: {} }) + '\n');
+    }
+  }
+});
+"#;
+
 struct Fixture {
     _root: tempfile::TempDir,
     workspace: std::path::PathBuf,
@@ -173,9 +250,13 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_script(FAKE_APP_SERVER)
+    }
+
+    fn with_script(script: &str) -> Self {
         let root = tempfile::tempdir().unwrap();
         let workspace = root.path().to_path_buf();
-        std::fs::write(workspace.join("fake-app-server.js"), FAKE_APP_SERVER).unwrap();
+        std::fs::write(workspace.join("fake-app-server.js"), script).unwrap();
         Self {
             _root: root,
             workspace,
@@ -214,6 +295,15 @@ impl Fixture {
         serde_json::from_str(
             &std::fs::read_to_string(self.workspace.join("permission-response.json"))
                 .expect("假 app-server 应记录权限应答"),
+        )
+        .unwrap()
+    }
+
+    /// 重复帧脚本记录两条应答，用数组区分它们。
+    fn responses(&self) -> Vec<Value> {
+        serde_json::from_str(
+            &std::fs::read_to_string(self.workspace.join("permission-responses.json"))
+                .expect("假 app-server 应记录两条权限应答"),
         )
         .unwrap()
     }
@@ -429,5 +519,54 @@ async fn replays_real_zcode_permission_fixture() {
                 if *decision == InteractionDecision::selected("allow_once")
         )),
         "真实夹具回放应完成审批：{events:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn zcode_duplicate_permission_frames_replay_first_decision() {
+    let fixture = Fixture::with_script(FAKE_APP_SERVER_DUPLICATE);
+    let broker = RecordingBroker::delayed(
+        InteractionDecision::selected("allow_once"),
+        Duration::from_millis(300),
+    );
+
+    let events = collect(
+        &ZcodeAdapter,
+        fixture.input(RoomPermissionMode::Auto),
+        Some(broker.clone()),
+    )
+    .await;
+
+    assert_eq!(
+        broker.requests().len(),
+        1,
+        "同一 requestId 的重复帧不应重复询问用户：{:?}",
+        broker.requests()
+    );
+    let responses = fixture.responses();
+    assert_eq!(responses.len(), 2, "两条重复帧都必须收到应答");
+    assert_eq!(responses[0]["id"], "server-perm-1");
+    assert_eq!(responses[1]["id"], "server-perm-2");
+    assert_eq!(responses[0]["result"]["decision"], "allow");
+    assert_eq!(
+        responses[1]["result"]["decision"], "allow",
+        "重复帧必须回放首次决策：{responses:?}"
+    );
+
+    let requested = events
+        .iter()
+        .filter(|event| matches!(event, RunEvent::InteractionRequested { .. }))
+        .count();
+    assert_eq!(requested, 1, "重复帧不应产生新的交互事件：{events:?}");
+    let resolved = events
+        .iter()
+        .filter(|event| matches!(event, RunEvent::InteractionResolved { .. }))
+        .count();
+    assert_eq!(resolved, 1, "重复帧不应产生新的结果事件：{events:?}");
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, RunEvent::Final(text) if text == "完成")),
+        "重复帧回放后运行应正常结束：{events:?}"
     );
 }
