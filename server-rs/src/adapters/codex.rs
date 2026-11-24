@@ -24,6 +24,7 @@ use crate::domain::run_event::{RunEvent, RunInput};
 use crate::domain::session::RunSessionContext;
 use crate::error::{AppError, AppResult, ErrorCode};
 
+use super::frame_recording::FrameRecorder;
 use super::types::{EventStream, HarnessAdapter};
 use super::{describe_spawn_failure, tail, unique_temp_dir, Cleanup};
 
@@ -555,6 +556,9 @@ async fn run_codex(
         loop {
             match lines.next_line().await {
                 Ok(Some(line)) => {
+                    if let Some(recorder) = FrameRecorder::shared("codex") {
+                        recorder.record_line("in", &line);
+                    }
                     let Some(event) = parse_codex_line(&line) else {
                         continue;
                     };

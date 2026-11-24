@@ -53,7 +53,30 @@ Moon 启动后会从 GitHub Releases 静默检查更新，并以非阻断提示�
 | `MOON_RUN_TIMEOUT_SECS` | `1800` | 单次运行上限；`0` 表示不限制。设置页保存的值优先。 |
 | `MOON_ZCODE_TRANSPORT` | `app-server` | zcode 传输方式；设为 `cli` 时回退到 CLI。 |
 | `MOON_ACP_REGISTRY_URL` | 官方目录 | 覆盖 ACP 注册表地址。 |
+| `MOON_FRAME_RECORD_DIR` | 未设置 | 录制 harness 协议帧的目录；未设置时不录制。 |
 | `MOON_FAKE_HARNESS` | 未设置 | 仅桌面端；设为 `1` 时让 fake 智能体走内置 fake 适配器。 |
+
+### 协议帧录制与回放
+
+录制默认关闭。把 `MOON_FRAME_RECORD_DIR` 指向一个目录后，ACP（探测与运行）、zcode app-server 与 codex 的每次运行都会在该目录写出 UTF-8 NDJSON 帧。每行格式为 `{"seq":<n>,"dir":"out"|"in","frame":{...}}`：`out` 是 Moon → harness，`in` 是 harness → Moon。录制是纯旁路，写文件失败只记调试日志，不改变任何运行结果。
+
+`moon-replay` 可以把夹具当作 harness 回放，因此协议测试不再依赖 Node 或真实 CLI：
+
+```bash
+cargo run --manifest-path server-rs/Cargo.toml --bin moon-replay -- \
+  --fixture server-rs/tests/fixtures/frames/acp-basic.jsonl --protocol acp
+```
+
+也支持 `MOON_REPLAY_FIXTURE` 与 `MOON_REPLAY_PROTOCOL`。`acp`/`zcode` 模式按 method 应答 stdin 请求、回放录制的通知并替换响应 id；`codex` 模式把录制的 stdout 事件原样输出。夹具位于 `server-rs/tests/fixtures/frames/`，其中 `real-zcode-basic.jsonl` 来自一次真实 zcode app-server 运行，已清除凭据、供应商端点与本机路径。
+
+重新生成协议夹具，或采集新的真实夹具：
+
+```bash
+cargo test -j 2 --manifest-path server-rs/Cargo.toml --test frame_recording -- --ignored write_protocol_fixtures
+cargo test -j 2 --manifest-path server-rs/Cargo.toml --test real_frame_capture -- --ignored --nocapture
+```
+
+真实采集需要已登录且额度可用的 zcode 或 codex CLI，使用临时工作区与固定短提示词。
 
 ### 本机访问令牌
 

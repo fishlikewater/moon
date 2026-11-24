@@ -1,0 +1,10 @@
+{"seq":1,"dir":"out","frame":{"id":1,"method":"session/create","params":{"workspace":{"workspacePath":"<fixture-root>\\zcode-workspace","workspaceKey":"<fixture-root>\\zcode-workspace"},"additionalDirectories":[],"mode":"plan"}}}
+{"seq":2,"dir":"in","frame":{"id":"server-1","method":"session/requestRuntimePreferences","params":{"sessionId":"sess-frame-1","scope":"runtime-materialization"}}}
+{"seq":3,"dir":"out","frame":{"id":"server-1","result":{"nativeSearchEnhancementsEnabled":false}}}
+{"seq":4,"dir":"in","frame":{"id":1,"result":{"session":{"sessionId":"sess-frame-1"}}}}
+{"seq":5,"dir":"out","frame":{"id":2,"method":"session/subscribe","params":{"sessionId":"sess-frame-1","deliveryKind":"desktop-continuous"}}}
+{"seq":6,"dir":"in","frame":{"id":2,"result":{"eventSeq":0,"events":[],"sessionId":"sess-frame-1"}}}
+{"seq":7,"dir":"out","frame":{"id":3,"method":"session/send","params":{"sessionId":"sess-frame-1","content":"请回复"}}}
+{"seq":8,"dir":"in","frame":{"id":3,"result":{"accepted":true,"sessionId":"sess-frame-1"}}}
+{"seq":9,"dir":"in","frame":{"method":"session/event","params":{"sessionId":"sess-frame-1","type":"model.streaming","payload":{"kind":"text_delta","delta":"你好"}}}}
+{"seq":10,"dir":"in","frame":{"method":"session/event","params":{"sessionId":"sess-frame-1","type":"turn.completed","payload":{"response":"你好，世界","tokenCount":12,"toolCallCount":0,"duration":5}}}}

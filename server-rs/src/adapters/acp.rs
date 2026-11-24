@@ -67,6 +67,7 @@ use crate::error::{AppError, AppResult};
 use crate::store::{ApiProviderStore, CustomHarnessStore};
 
 use super::acp_provider::{detect_bridge_kind, BridgeKind, ProviderBridgePlan};
+use super::frame_recording::{FrameRecorder, RecordingReader, RecordingWriter};
 
 use super::types::EventStream;
 
@@ -370,7 +371,12 @@ pub async fn probe_capabilities(
         Client
             .v1()
             .connect_with(
-                ByteStreams::new(stdin.compat_write(), stdout.compat()),
+                {
+                    let recorder = FrameRecorder::from_env("acp-probe");
+                    let stdin = RecordingWriter::new(stdin, recorder.clone());
+                    let stdout = RecordingReader::new(stdout, recorder);
+                    ByteStreams::new(stdin.compat_write(), stdout.compat())
+                },
                 |connection: ConnectionTo<Agent>| async move {
                     let init_response = connection
                         .send_request(initialize_request())
@@ -543,7 +549,12 @@ async fn run_protocol(
             agent_client_protocol::on_receive_request!(),
         )
         .connect_with(
-            ByteStreams::new(stdin.compat_write(), stdout.compat()),
+            {
+                let recorder = FrameRecorder::from_env("acp");
+                let stdin = RecordingWriter::new(stdin, recorder.clone());
+                let stdout = RecordingReader::new(stdout, recorder);
+                ByteStreams::new(stdin.compat_write(), stdout.compat())
+            },
             |connection: ConnectionTo<Agent>| async move {
                 run_session(
                     connection,

@@ -7,6 +7,7 @@ pub mod acp_provider;
 pub mod codex;
 pub mod codex_config;
 pub mod fake;
+pub mod frame_recording;
 pub mod harness_config_error;
 pub mod kimi_config;
 pub mod locate;

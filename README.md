@@ -53,7 +53,30 @@ The following environment variables are available for source builds and advanced
 | `MOON_RUN_TIMEOUT_SECS` | `1800` | Per-run limit; `0` disables it. A value saved in Settings takes precedence. |
 | `MOON_ZCODE_TRANSPORT` | `app-server` | zcode transport. Set to `cli` to fall back to the CLI. |
 | `MOON_ACP_REGISTRY_URL` | Official registry | Override the ACP registry address. |
+| `MOON_FRAME_RECORD_DIR` | unset | Directory for recorded harness protocol frames; recording is off when unset. |
 | `MOON_FAKE_HARNESS` | unset | Desktop only. Set to `1` to route fake agents through the built-in fake adapter. |
+
+### Frame recording and replay
+
+Recording is off by default. Point `MOON_FRAME_RECORD_DIR` at a directory and every ACP (probe and run), zcode app-server and codex run writes UTF-8 NDJSON frames there. Each line is `{"seq":<n>,"dir":"out"|"in","frame":{...}}`: `out` is Moon → harness, `in` is harness → Moon. Recording is a side channel; write failures only log at debug level and never change a run.
+
+`moon-replay` replays a fixture as the harness, so protocol tests need neither Node nor the real CLI:
+
+```bash
+cargo run --manifest-path server-rs/Cargo.toml --bin moon-replay -- \
+  --fixture server-rs/tests/fixtures/frames/acp-basic.jsonl --protocol acp
+```
+
+It also reads `MOON_REPLAY_FIXTURE` and `MOON_REPLAY_PROTOCOL`. In `acp`/`zcode` mode it answers stdin requests by method, replays the recorded notifications, and rewrites response ids; in `codex` mode it prints the recorded stdout events. Fixtures live in `server-rs/tests/fixtures/frames/`, including `real-zcode-basic.jsonl` captured from a real zcode app-server run with credentials, provider endpoints, and local paths removed.
+
+Regenerate the protocol fixtures, or capture a new real one:
+
+```bash
+cargo test -j 2 --manifest-path server-rs/Cargo.toml --test frame_recording -- --ignored write_protocol_fixtures
+cargo test -j 2 --manifest-path server-rs/Cargo.toml --test real_frame_capture -- --ignored --nocapture
+```
+
+Real capture needs a signed-in zcode or codex CLI with available model quota; it uses a temporary workspace and a fixed short prompt.
 
 ### Local access token
 

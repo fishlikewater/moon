@@ -20,6 +20,7 @@ use crate::domain::room::RoomPermissionMode;
 use crate::domain::run_event::RunEvent;
 use crate::error::{AppError, AppResult};
 
+use super::frame_recording::FrameRecorder;
 use super::zcode::parse_zcode_event;
 use super::zcode_config::ZcodeModelSelection;
 
@@ -465,6 +466,9 @@ async fn respond_to_server_request(
 }
 
 async fn write_message(stdin: &mut ChildStdin, message: &Value) -> AppResult<()> {
+    if let Some(recorder) = FrameRecorder::shared("zcode-app-server") {
+        recorder.record("out", message);
+    }
     let mut line = serde_json::to_string(message)
         .map_err(|error| AppError::with_source(
             crate::error::ErrorCode::InternalError,
@@ -508,6 +512,9 @@ async fn next_message(
         }
         match serde_json::from_str::<Value>(trimmed) {
             Ok(message) => {
+                if let Some(recorder) = FrameRecorder::shared("zcode-app-server") {
+                    recorder.record("in", &message);
+                }
                 tracing::debug!(
                     method = message.get("method").and_then(|value| value.as_str()).unwrap_or(""),
                     id = ?message.get("id"),
