@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 import type { Task } from "@moon/shared";
 import TaskTimeline from "./TaskTimeline";
+import TaskWorktreeSection from "./TaskWorktreeSection";
 import { TASK_PRIORITY_LABELS, TASK_STATUS_LABELS, formatDue } from "./taskView";
 
 function formatTime(ms: number): string {
@@ -160,6 +161,8 @@ export default function TaskDetailPanel({
               <div className="detail-actions-row">{actions}</div>
             </section>
           )}
+
+          <TaskWorktreeSection task={task} />
 
           {task.plan !== null && (
             <section className="detail-plan" aria-label="任务计划">

@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -42,6 +43,7 @@ use crate::error::{AppError, AppResult};
 use crate::queue::{PersistJobSpec, QueueJobInfo, QueueJobKind, RoomRunQueue};
 use crate::services::attachments::AttachmentService;
 use crate::services::checkpoints::CheckpointService;
+use crate::services::worktrees::WorktreeService;
 use crate::services::collaborations::{
     build_round_review_instruction, parse_round_review, CollaborationService, ParsedRoundReview,
     RoundReviewMemberResult,
@@ -188,6 +190,7 @@ pub struct ChatServiceOptions {
     pub settings: Arc<SettingsService>,
     pub interactions: Arc<InteractionHub>,
     pub checkpoints: Arc<CheckpointService>,
+    pub worktrees: Arc<WorktreeService>,
 }
 
 #[derive(Clone)]
@@ -204,6 +207,7 @@ pub struct ChatService {
     settings: Arc<SettingsService>,
     interactions: Arc<InteractionHub>,
     checkpoints: Arc<CheckpointService>,
+    worktrees: Arc<WorktreeService>,
     activity: Arc<RunActivityRegistry>,
     /// 由 AppState 在构造后注入；避免 ChatService ↔ DiscussionService 的初始化环。
     discussion_service: Arc<RwLock<Option<Weak<DiscussionService>>>>,
@@ -229,6 +233,7 @@ impl ChatService {
             settings: options.settings,
             interactions: options.interactions,
             checkpoints: options.checkpoints,
+            worktrees: options.worktrees,
             activity: Arc::new(RunActivityRegistry::default()),
             discussion_service: Arc::new(RwLock::new(None)),
             task_service: Arc::new(RwLock::new(None)),
@@ -327,7 +332,10 @@ impl ChatService {
                 "该运行没有检查点：工作区不是 Git 仓库，或运行早于检查点功能",
             ));
         };
-        let workspace = self.run_workspace(&run).await?;
+        let workspace = match self.run_checkpoint_workspace(&run).await {
+            Ok(workspace) => workspace,
+            Err(error) => return Ok(RunChanges::unavailable(error.message)),
+        };
         match self.checkpoints.diff(&workspace, &before, &after).await {
             Ok(files) => Ok(RunChanges {
                 availability: "available".to_string(),
@@ -356,8 +364,32 @@ impl ChatService {
         ) else {
             return Err(AppError::constraint("该运行没有可回退的检查点"));
         };
-        let workspace = self.run_workspace(&run).await?;
+        let workspace = self.run_checkpoint_workspace(&run).await?;
         self.checkpoints.revert(&workspace, &before, &after).await
+    }
+
+    /// 检查点所属工作区：优先使用运行当时记录的工作区。
+    ///
+    /// 任务 worktree 被清理后目录已不存在，此时必须 fail closed，
+    /// 不能降级到房间主工作区套用历史快照（会删除/覆盖用户文件）。
+    /// v29 之前的运行没有该字段，但那时还没有任务级 worktree，
+    /// 因此回退到当前工作区推断是安全的。
+    async fn run_checkpoint_workspace(&self, run: &AgentRun) -> AppResult<PathBuf> {
+        let Some(path) = run.checkpoint_workspace.as_deref() else {
+            return self.run_workspace(run).await;
+        };
+        let workspace = PathBuf::from(path);
+        if tokio::fs::metadata(&workspace)
+            .await
+            .map(|metadata| metadata.is_dir())
+            .unwrap_or(false)
+        {
+            Ok(workspace)
+        } else {
+            Err(AppError::constraint(
+                "运行工作区已不可用（任务 worktree 可能已清理），无法读取或回退改动",
+            ))
+        }
     }
 
     /// 创建运行检查点并写回运行记录；失败只 warn，不影响运行本身。
@@ -397,6 +429,20 @@ impl ChatService {
                 "写入运行检查点失败"
             );
         }
+        // 记录快照所属工作区：worktree 清理后回退必须 fail closed，
+        // 不能把 worktree 的快照套到房间主工作区。
+        if let Err(error) = self
+            .runs
+            .set_checkpoint_workspace(run_id, &workspace.to_string_lossy())
+            .await
+        {
+            tracing::warn!(
+                run_id,
+                phase,
+                error = error.message,
+                "写入检查点工作区失败"
+            );
+        }
         Some(sha)
     }
 
@@ -414,9 +460,14 @@ impl ChatService {
         Ok(run)
     }
 
-    /// 运行实际使用的主工作区：智能体独立目录优先，否则房间主工作区。
+    /// 运行实际使用的主工作区：任务 worktree 优先，其次智能体独立目录，最后房间主工作区。
     async fn run_workspace(&self, run: &AgentRun) -> AppResult<std::path::PathBuf> {
         let room = self.require_room(run.room_id).await?;
+        if let Some(task_id) = run.task_id {
+            if let Some(worktree) = self.task_worktree(&room, task_id).await {
+                return Ok(worktree);
+            }
+        }
         let agent_workspace = match self.agents.get_by_id(run.agent_id).await? {
             Some(agent) => match agent.workspace_dir.as_deref() {
                 Some(dir)
@@ -434,6 +485,40 @@ impl ChatService {
         Ok(std::path::PathBuf::from(
             agent_workspace.unwrap_or_else(|| room.workspace_dir.clone()),
         ))
+    }
+
+    /// 任务 worktree 仅当目录存在且仍注册在房间仓库时可用。
+    ///
+    /// 目录残留但未注册（创建中断、注册被手工移除）时返回 `None`，
+    /// 调用方降级到智能体/房间工作区，避免运行写进无法合并的孤儿目录。
+    async fn task_worktree(&self, room: &Room, task_id: i64) -> Option<PathBuf> {
+        let path = self.worktrees.path_for(task_id);
+        let exists = tokio::fs::metadata(&path)
+            .await
+            .map(|metadata| metadata.is_dir())
+            .unwrap_or(false);
+        if !exists {
+            return None;
+        }
+        match self
+            .worktrees
+            .is_registered(Path::new(&room.workspace_dir), task_id)
+            .await
+        {
+            Ok(true) => Some(path),
+            Ok(false) => {
+                tracing::warn!(task_id, "任务 worktree 目录存在但未注册，回退原工作区");
+                None
+            }
+            Err(error) => {
+                tracing::warn!(
+                    task_id,
+                    error = error.message,
+                    "任务 worktree 注册状态不可用，回退原工作区"
+                );
+                None
+            }
+        }
     }
 
     /// 处理用户发言：落库 → 广播 → 解析 @提及 → 依次排入房间队列。
@@ -981,8 +1066,16 @@ impl ChatService {
                     },
                     None => None,
                 };
-                let workspace_dir =
-                    agent_workspace.unwrap_or_else(|| room.workspace_dir.clone());
+                let task_workspace = match task_id {
+                    Some(task_id) => self
+                        .task_worktree(&room, task_id)
+                        .await
+                        .map(|path| path.to_string_lossy().into_owned()),
+                    None => None,
+                };
+                let workspace_dir = task_workspace
+                    .or(agent_workspace)
+                    .unwrap_or_else(|| room.workspace_dir.clone());
                 let mut additional_directories: Vec<String> = Vec::new();
                 let mut candidates: Vec<&String> = room.workspace_dirs.iter().collect();
                 candidates.extend(

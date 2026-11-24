@@ -9,7 +9,8 @@ use crate::domain::task::{Task, TaskEvent, TaskPlan, TaskPriority, TaskStatus};
 use crate::error::{AppError, AppResult};
 
 const TASK_COLUMNS: &str = "id, room_id, title, description, status, priority, \
-     assignee_agent_id, due_at, scheduled_at, plan_json, created_by_agent_id, created_at, updated_at";
+     assignee_agent_id, due_at, scheduled_at, plan_json, created_by_agent_id, created_at, updated_at, \
+     worktree_path, worktree_branch";
 
 #[derive(Debug, Clone)]
 pub struct CreateTaskInput {
@@ -139,6 +140,8 @@ impl TaskStore {
             created_by_agent_id: input.created_by_agent_id,
             created_at,
             updated_at: created_at,
+            worktree_path: None,
+            worktree_branch: None,
         })
     }
 
@@ -300,6 +303,25 @@ impl TaskStore {
         Ok(result.rows_affected() > 0)
     }
 
+    /// 写入或清空任务 worktree 字段；路径与分支必须同时有值或同时为空。
+    pub async fn set_worktree(
+        &self,
+        id: i64,
+        path: Option<&str>,
+        branch: Option<&str>,
+    ) -> AppResult<()> {
+        sqlx::query(
+            "UPDATE tasks SET worktree_path = ?, worktree_branch = ?, updated_at = ? WHERE id = ?",
+        )
+        .bind(path)
+        .bind(branch)
+        .bind(now_ms())
+        .bind(id)
+        .execute(self.pool())
+        .await?;
+        Ok(())
+    }
+
     /// 事务内完成「读当前状态 → 校验 → 更新 → 追加 status_changed 事件」。
     pub async fn transition(
         &self,
@@ -413,6 +435,8 @@ struct TaskRow {
     created_by_agent_id: Option<i64>,
     created_at: i64,
     updated_at: i64,
+    worktree_path: Option<String>,
+    worktree_branch: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -452,6 +476,8 @@ fn map_task_row(row: TaskRow) -> AppResult<Task> {
         scheduled_at: row.scheduled_at,
         plan,
         created_by_agent_id: row.created_by_agent_id,
+        worktree_path: row.worktree_path,
+        worktree_branch: row.worktree_branch,
         created_at: row.created_at,
         updated_at: row.updated_at,
     })

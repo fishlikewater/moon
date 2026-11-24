@@ -812,6 +812,19 @@ export interface Task {
   createdAt: number;
   /** epoch 毫秒 */
   updatedAt: number;
+  /** 任务专属 Git worktree 路径；未启用时为 null。 */
+  worktreePath: string | null;
+  /** 任务专属分支（`moon/task-<id>`）；与 worktreePath 同时有值。 */
+  worktreeBranch: string | null;
+}
+
+/** 任务 worktree 状态；`exists=false` 表示未创建或已清理。 */
+export interface WorktreeStatus {
+  path: string;
+  branch: string;
+  exists: boolean;
+  /** worktree 内有未提交改动。 */
+  dirty: boolean;
 }
 
 export interface TaskEvent {

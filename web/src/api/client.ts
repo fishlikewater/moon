@@ -41,6 +41,7 @@ import type {
   TaskPriority,
   TaskStatus,
   TaskTimelineResponse,
+  WorktreeStatus,
   WsTicketResponse,
 } from "@moon/shared";
 import type { AcpRegistryPayload } from "../acpRegistryCatalog";
@@ -579,6 +580,19 @@ export const api = {
     /** 完整历史时间线：任务事件 + 任务关联消息 + 运行记录，按时间升序。 */
     timeline: (taskId: number): Promise<TaskTimelineResponse> =>
       requestJson<TaskTimelineResponse>(`/api/tasks/${taskId}/timeline`),
+    /** 任务 worktree 状态；未启用时 exists=false。 */
+    worktree: (taskId: number): Promise<WorktreeStatus> =>
+      requestJson<WorktreeStatus>(`/api/tasks/${taskId}/worktree`),
+    /** 合并任务分支；冲突/运行中/未启用返回 409。 */
+    mergeWorktree: (taskId: number): Promise<{ merged: boolean }> =>
+      requestJson<{ merged: boolean }>(`/api/tasks/${taskId}/worktree/merge`, {
+        method: "POST",
+      }),
+    /** 清理任务 worktree 与分支；运行中返回 409。 */
+    removeWorktree: (taskId: number): Promise<{ removed: boolean }> =>
+      requestJson<{ removed: boolean }>(`/api/tasks/${taskId}/worktree`, {
+        method: "DELETE",
+      }),
   },
   orchestration: {
     /** 读取房间级暂停状态；页面加载时用它水合，避免刷新后显示错误。 */

@@ -302,6 +302,8 @@ describe("roomChatReducer / 房间与同步", () => {
         scheduledAt: null,
         plan: null,
         createdByAgentId: 1,
+        worktreePath: null,
+        worktreeBranch: null,
         createdAt: 1,
         updatedAt: 2,
       },

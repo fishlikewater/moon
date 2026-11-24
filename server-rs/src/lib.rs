@@ -193,6 +193,9 @@ impl AppState {
         let checkpoints = Arc::new(crate::services::checkpoints::CheckpointService::new(
             storage_root.clone(),
         ));
+        let worktrees = Arc::new(crate::services::worktrees::WorktreeService::new(
+            storage_root.clone(),
+        ));
         let chat = Arc::new(ChatService::new(ChatServiceOptions {
             rooms: room_store.clone(),
             messages: message_store.clone(),
@@ -206,6 +209,7 @@ impl AppState {
             settings: settings_service.clone(),
             interactions: interactions.clone(),
             checkpoints,
+            worktrees: worktrees.clone(),
         }));
 
         // 会话归档/删除与历史清理需要知道房间是否仍有排队或运行中的任务。
@@ -222,6 +226,7 @@ impl AppState {
         let task_service = Arc::new(TaskService::new(TaskServiceOptions {
             rooms: room_store.clone(),
             tasks: task_store.clone(),
+            worktrees,
             broadcast: broadcast.clone(),
         }));
         let collaboration_service = Arc::new(CollaborationService::new(

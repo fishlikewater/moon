@@ -31,6 +31,7 @@ pub mod task_plan;
 pub mod task_scheduler;
 pub mod tasks;
 pub mod timeline;
+pub mod worktrees;
 
 use serde_json::{Map, Value};
 

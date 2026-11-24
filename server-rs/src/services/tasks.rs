@@ -1,5 +1,8 @@
 //! 任务业务规则：发布、列表、受控状态流转与编排激活。
 
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
 use serde_json::Value;
 
 use crate::domain::event::{RoomEvent, RoomState};
@@ -10,6 +13,7 @@ use crate::services::parse_id;
 use crate::services::require_body;
 use crate::services::require_non_empty_string;
 use crate::services::task_plan::parse_task_plan;
+use crate::services::worktrees::{MergeOutcome, WorktreeService, WorktreeStatus};
 use crate::store::tasks::{CreateTaskInput, TransitionResult, UpdateTaskFields};
 use crate::store::{RoomStore, TaskStore};
 
@@ -53,12 +57,14 @@ pub struct ModeratorTaskInput {
 pub struct TaskServiceOptions {
     pub rooms: RoomStore,
     pub tasks: TaskStore,
+    pub worktrees: Arc<WorktreeService>,
     pub broadcast: BroadcastFn,
 }
 
 pub struct TaskService {
     rooms: RoomStore,
     tasks: TaskStore,
+    worktrees: Arc<WorktreeService>,
     broadcast: BroadcastFn,
 }
 
@@ -67,6 +73,7 @@ impl TaskService {
         Self {
             rooms: options.rooms,
             tasks: options.tasks,
+            worktrees: options.worktrees,
             broadcast: options.broadcast,
         }
     }
@@ -309,12 +316,102 @@ impl TaskService {
         }
 
         if task.status == TaskStatus::Backlog {
+            // 任务级隔离：主工作区是 Git 仓库时创建/复用 worktree；失败降级为 warn，
+            // 任务仍按原有工作区选择继续（AC-001 的降级语义）。
+            if let Err(error) = self.ensure_worktree(&task, &room).await {
+                tracing::warn!(
+                    task_id = task.id,
+                    error = error.message,
+                    "创建任务 worktree 失败，任务继续使用原工作区"
+                );
+            }
             let updated = self
                 .transition(&task_id.to_string(), serde_json::json!({ "status": "in_progress" }))
                 .await?;
             return Ok((updated, true));
         }
         Ok((task, false))
+    }
+
+    /// 确保任务 worktree 存在并把路径/分支写回任务；非 Git 时返回约束错误。
+    async fn ensure_worktree(&self, task: &Task, room: &crate::domain::room::Room) -> AppResult<()> {
+        let workspace = PathBuf::from(&room.workspace_dir);
+        let info = self.worktrees.create_or_reuse(&workspace, task.id).await?;
+        self.tasks
+            .set_worktree(task.id, Some(&info.path), Some(&info.branch))
+            .await
+    }
+
+    /// 查询任务 worktree 状态；未启用 worktree 的任务直接返回 `exists=false`。
+    pub async fn worktree_status(&self, raw_task_id: &str) -> AppResult<WorktreeStatus> {
+        let task = self.require_task(raw_task_id).await?;
+        let branch = WorktreeService::branch_for(task.id);
+        let path = self
+            .worktrees
+            .path_for(task.id)
+            .to_string_lossy()
+            .into_owned();
+        if task.worktree_path.is_none() {
+            return Ok(WorktreeStatus {
+                path,
+                branch,
+                exists: false,
+                dirty: false,
+            });
+        }
+        let room = self.require_room_of(&task).await?;
+        self.worktrees
+            .status(Path::new(&room.workspace_dir), task.id)
+            .await
+    }
+
+    /// 把任务分支合并回主工作区；运行中的任务拒绝合并。
+    pub async fn merge_worktree(&self, raw_task_id: &str) -> AppResult<MergeOutcome> {
+        let task = self.require_task(raw_task_id).await?;
+        if task.status == TaskStatus::InProgress {
+            return Err(AppError::constraint("任务运行中，不能合并任务分支"));
+        }
+        if task.worktree_branch.is_none() {
+            return Err(AppError::constraint("任务未启用 worktree，无法合并"));
+        }
+        let room = self.require_room_of(&task).await?;
+        let outcome = self
+            .worktrees
+            .merge(Path::new(&room.workspace_dir), task.id)
+            .await?;
+        if outcome == MergeOutcome::Conflict {
+            return Err(AppError::constraint("合并存在冲突，主工作区未改动"));
+        }
+        Ok(outcome)
+    }
+
+    /// 清理任务 worktree 与分支；运行中的任务拒绝清理。
+    pub async fn cleanup_worktree(&self, raw_task_id: &str) -> AppResult<()> {
+        let task = self.require_task(raw_task_id).await?;
+        if task.status == TaskStatus::InProgress {
+            return Err(AppError::constraint("任务运行中，不能清理任务 worktree"));
+        }
+        let room = self.require_room_of(&task).await?;
+        self.worktrees
+            .remove(Path::new(&room.workspace_dir), task.id)
+            .await?;
+        self.tasks.set_worktree(task.id, None, None).await?;
+        Ok(())
+    }
+
+    async fn require_task(&self, raw_task_id: &str) -> AppResult<Task> {
+        let task_id = parse_id(raw_task_id)?;
+        self.tasks
+            .get_by_id(task_id)
+            .await?
+            .ok_or_else(|| AppError::not_found(format!("任务不存在：{task_id}")))
+    }
+
+    async fn require_room_of(&self, task: &Task) -> AppResult<crate::domain::room::Room> {
+        self.rooms
+            .get_by_id(task.room_id)
+            .await?
+            .ok_or_else(|| AppError::not_found(format!("房间不存在：{}", task.room_id)))
     }
 
     async fn require_room(&self, room_id: i64) -> AppResult<()> {

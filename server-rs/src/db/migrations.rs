@@ -11,7 +11,7 @@ use sqlx::{Row, SqlitePool, Transaction};
 
 use crate::error::AppResult;
 
-pub const LATEST_VERSION: i64 = 27;
+pub const LATEST_VERSION: i64 = 29;
 
 enum Step {
     /// 一段可包含多条语句的 DDL/DML。
@@ -378,6 +378,32 @@ const MIGRATIONS: &[Migration] = &[
                 definition: "TEXT",
             },
         ],
+    },
+    Migration {
+        // v28：任务级 worktree 路径与分支；未启用 worktree 的任务保持空值。
+        version: 28,
+        steps: &[
+            Step::AddColumn {
+                table: "tasks",
+                column: "worktree_path",
+                definition: "TEXT",
+            },
+            Step::AddColumn {
+                table: "tasks",
+                column: "worktree_branch",
+                definition: "TEXT",
+            },
+        ],
+    },
+    Migration {
+        // v29：记录运行检查点所属工作区；任务 worktree 清理后回退必须 fail closed，
+        // 不能把历史快照套到房间主工作区。
+        version: 29,
+        steps: &[Step::AddColumn {
+            table: "agent_runs",
+            column: "checkpoint_workspace",
+            definition: "TEXT",
+        }],
     },
 ];
 

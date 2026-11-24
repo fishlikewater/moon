@@ -9,7 +9,7 @@ use crate::error::{AppError, AppResult};
 
 const RUN_COLUMNS: &str = "id, room_id, agent_id, task_id, status, prompt, result, error, \
      token_count, context_size, harness_session_id, created_at, finished_at, \
-     checkpoint_before, checkpoint_after";
+     checkpoint_before, checkpoint_after, checkpoint_workspace";
 
 #[derive(Debug, Clone)]
 pub struct CreateRunInput {
@@ -74,6 +74,7 @@ impl RunStore {
             finished_at: None,
             checkpoint_before: None,
             checkpoint_after: None,
+            checkpoint_workspace: None,
         })
     }
 
@@ -102,6 +103,18 @@ impl RunStore {
         )
         .bind(token_count)
         .bind(context_size)
+        .bind(id)
+        .execute(self.pool())
+        .await?;
+        Ok(())
+    }
+
+    /// 记录检查点所属工作区；任务 worktree 清理后回退据此 fail closed。
+    pub async fn set_checkpoint_workspace(&self, id: i64, workspace: &str) -> AppResult<()> {
+        sqlx::query(
+            "UPDATE agent_runs SET checkpoint_workspace = ? WHERE id = ?",
+        )
+        .bind(workspace)
         .bind(id)
         .execute(self.pool())
         .await?;
@@ -242,6 +255,7 @@ struct RunRow {
     finished_at: Option<i64>,
     checkpoint_before: Option<String>,
     checkpoint_after: Option<String>,
+    checkpoint_workspace: Option<String>,
 }
 
 fn map_run_row(row: RunRow) -> AppResult<AgentRun> {
@@ -263,5 +277,6 @@ fn map_run_row(row: RunRow) -> AppResult<AgentRun> {
         finished_at: row.finished_at,
         checkpoint_before: row.checkpoint_before,
         checkpoint_after: row.checkpoint_after,
+        checkpoint_workspace: row.checkpoint_workspace,
     })
 }

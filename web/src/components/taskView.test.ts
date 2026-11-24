@@ -30,6 +30,8 @@ function task(overrides: Partial<Task>): Task {
     scheduledAt: null,
     plan: null,
     createdByAgentId: null,
+    worktreePath: null,
+    worktreeBranch: null,
     createdAt: 1,
     updatedAt: 1,
     ...overrides,

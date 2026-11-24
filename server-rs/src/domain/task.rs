@@ -111,6 +111,10 @@ pub struct Task {
     pub created_by_agent_id: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
+    /// 任务专属 Git worktree 路径；未启用或非 Git 工作区为空。
+    pub worktree_path: Option<String>,
+    /// 任务专属分支（`moon/task-<id>`）；与 `worktree_path` 同时有值。
+    pub worktree_branch: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

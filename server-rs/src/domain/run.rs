@@ -56,6 +56,8 @@ pub struct AgentRun {
     pub checkpoint_before: Option<String>,
     /// 运行后工作区快照；用于计算本次运行的改动。
     pub checkpoint_after: Option<String>,
+    /// 检查点所属工作区（任务 worktree 或房间/智能体工作区）；旧数据为空。
+    pub checkpoint_workspace: Option<String>,
 }
 
 /// 单个文件在运行前后的改动；行数统计对二进制文件为空。

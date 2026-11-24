@@ -17,7 +17,14 @@ vi.mock("../api/client", () => ({
   api: {
     rooms: { list: vi.fn() },
     agents: { list: vi.fn() },
-    tasks: { list: vi.fn(), activate: vi.fn(), timeline: vi.fn() },
+    tasks: {
+      list: vi.fn(),
+      activate: vi.fn(),
+      timeline: vi.fn(),
+      worktree: vi.fn(),
+      mergeWorktree: vi.fn(),
+      removeWorktree: vi.fn(),
+    },
     orchestration: { getState: vi.fn() },
   },
   errorMessage: (cause: unknown) =>
@@ -55,6 +62,8 @@ function task(overrides: Partial<Task> = {}): Task {
     scheduledAt: null,
     plan: null,
     createdByAgentId: null,
+    worktreePath: null,
+    worktreeBranch: null,
     createdAt: 1,
     updatedAt: 1,
     ...overrides,
@@ -187,7 +196,9 @@ describe("TasksPage 右键菜单", () => {
 
     let menu = await openRowMenu("整理发布清单", "tr");
     fireEvent.click(within(menu).getByRole("menuitem", { name: "详情" }));
-    await screen.findByRole("dialog", { name: "任务详情" });
+    const detail = await screen.findByRole("dialog", { name: "任务详情" });
+    expect(within(detail).getByRole("region", { name: "任务隔离" })).toBeTruthy();
+    expect(within(detail).getByText(/未启用/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "关闭任务详情" }));
     await waitFor(() =>
