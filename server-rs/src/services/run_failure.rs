@@ -72,6 +72,10 @@ pub fn classify_failure(message: &str) -> RunFailureKind {
         || has("提示词分片上限")
         || has("未配置")
         || has("请编辑智能体")
+        // zcode 在模型不在自身 Provider Registry 时给出的原文；同一前缀下若
+        // 含 app-server 则是启动/写入失败的 harness 根因，留给 harness 分支。
+        || (has("设置 zcode 会话模型失败") && !has("app-server"))
+        || has("provider registry 中不存在")
     {
         return RunFailureKind::Config;
     }
@@ -170,6 +174,30 @@ mod tests {
             RunFailureKind::Output
         );
         assert_eq!(kind("输出解析失败：缺少 JSON"), RunFailureKind::Output);
+    }
+
+    #[test]
+    fn classifies_zcode_model_registry_errors_as_config() {
+        // 真机走查得到的 zcode 原文：模型不在它自己的 Provider Registry 里。
+        assert_eq!(
+            kind("设置 zcode 会话模型失败：Provider Registry 中不存在 Model: [object Object]"),
+            RunFailureKind::Config
+        );
+        assert_eq!(
+            kind("provider registry 中不存在 model: gpt-x"),
+            RunFailureKind::Config
+        );
+        assert_eq!(kind("设置 zcode 会话模型失败"), RunFailureKind::Config);
+        // 同一调用前缀下的 harness 根因不能被配置类吞掉。
+        assert_eq!(
+            kind("设置 zcode 会话模型失败：zcode app-server 在响应前退出"),
+            RunFailureKind::Harness
+        );
+        assert_eq!(
+            kind("设置 zcode 会话模型失败：写入 zcode app-server 失败"),
+            RunFailureKind::Harness
+        );
+        assert_eq!(kind("something odd happened"), RunFailureKind::Unknown);
     }
 
     #[test]
