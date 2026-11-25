@@ -954,6 +954,8 @@ export interface QueueJob {
   position: number;
   enqueuedAt: number;
   startedAt: number | null;
+  /** 触发本次运行的用户消息 id；chat/moderator 之外的任务为 null。 */
+  messageId: number | null;
 }
 
 export interface QueueSnapshot {

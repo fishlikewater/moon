@@ -17,6 +17,8 @@ pub struct NewQueueJob {
     pub kind: String,
     pub instruction: String,
     pub moderator_trigger_message_id: Option<i64>,
+    /// 触发本次运行的用户消息 id；非聊天/主持人任务为 None。
+    pub message_id: Option<i64>,
     pub enqueued_at: i64,
 }
 
@@ -30,6 +32,7 @@ pub struct PersistedQueueJob {
     pub kind: String,
     pub instruction: String,
     pub moderator_trigger_message_id: Option<i64>,
+    pub message_id: Option<i64>,
     pub enqueued_at: i64,
 }
 
@@ -42,6 +45,7 @@ struct QueueJobRow {
     kind: String,
     instruction: String,
     moderator_trigger_message_id: Option<i64>,
+    message_id: Option<i64>,
     enqueued_at: i64,
 }
 
@@ -55,6 +59,7 @@ impl From<QueueJobRow> for PersistedQueueJob {
             kind: row.kind,
             instruction: row.instruction,
             moderator_trigger_message_id: row.moderator_trigger_message_id,
+            message_id: row.message_id,
             enqueued_at: row.enqueued_at,
         }
     }
@@ -79,9 +84,9 @@ impl QueueStore {
         let result = sqlx::query(
             "INSERT INTO room_queue_jobs (
                room_id, agent_id, label, kind, instruction,
-               moderator_trigger_message_id, enqueued_at
+               moderator_trigger_message_id, message_id, enqueued_at
              )
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(job.room_id)
         .bind(job.agent_id)
@@ -89,6 +94,7 @@ impl QueueStore {
         .bind(job.kind)
         .bind(job.instruction)
         .bind(job.moderator_trigger_message_id)
+        .bind(job.message_id)
         .bind(job.enqueued_at)
         .execute(self.pool())
         .await?;
@@ -98,6 +104,16 @@ impl QueueStore {
     /// 任务已开跑或已取消：删除待执行行。
     pub async fn delete(&self, id: i64) -> AppResult<()> {
         sqlx::query("DELETE FROM room_queue_jobs WHERE id = ?")
+            .bind(id)
+            .execute(self.pool())
+            .await?;
+        Ok(())
+    }
+
+    /// 编辑排队消息：同步更新待执行行的指令文本。
+    pub async fn update_instruction(&self, id: i64, instruction: &str) -> AppResult<()> {
+        sqlx::query("UPDATE room_queue_jobs SET instruction = ? WHERE id = ?")
+            .bind(instruction)
             .bind(id)
             .execute(self.pool())
             .await?;
@@ -118,7 +134,7 @@ impl QueueStore {
     pub async fn list_pending(&self) -> AppResult<Vec<PersistedQueueJob>> {
         let rows = sqlx::query_as::<_, QueueJobRow>(
             "SELECT id, room_id, agent_id, label, kind, instruction,
-                    moderator_trigger_message_id, enqueued_at
+                    moderator_trigger_message_id, message_id, enqueued_at
                FROM room_queue_jobs
               ORDER BY id",
         )

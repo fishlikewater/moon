@@ -5,17 +5,214 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Agent, Message, Room } from "@moon/shared";
-import {
+import DirectChatPage, {
   canSendDirectMessage,
   DirectChatSideFacts,
   DirectDeleteDialog,
   DirectEmptyState,
   DirectMessage,
 } from "./DirectChatPage";
+
+// 整页渲染只替换网络与聊天状态机；边聊预填、路由 state 清理与历史键盘保持真实接线。
+const directEnv = vi.hoisted(() => {
+  const navigate = vi.fn();
+  const setChrome = vi.fn();
+  const location: {
+    pathname: string;
+    state: { sideChat?: { roomId?: number; messageId?: number; excerpt?: string } } | null;
+  } = { pathname: "/chat/room/20", state: null };
+  const messages = [
+    {
+      id: 1,
+      roomId: 20,
+      seq: 1,
+      senderType: "user",
+      senderAgentId: null,
+      status: "final",
+      kind: "reply",
+      runId: null,
+      content: "更早的直聊提示",
+      taskId: null,
+      createdAt: 1,
+    },
+    {
+      id: 2,
+      roomId: 20,
+      seq: 2,
+      senderType: "user",
+      senderAgentId: null,
+      status: "final",
+      kind: "reply",
+      runId: null,
+      content: "上一条直聊提示",
+      taskId: null,
+      createdAt: 2,
+    },
+  ];
+  const chat = {
+    messages,
+    runningCount: 0,
+    announcement: null,
+    unseenCount: 0,
+    stickToBottom: true,
+    historyLoading: false,
+    connected: true,
+    runIdByMessageId: {},
+    pendingInteractions: [],
+    resolveInteraction: vi.fn(),
+    listRef: { current: null },
+    onListScroll: vi.fn(),
+    onMessageLayout: vi.fn(),
+    jumpToLatest: vi.fn(),
+    mergeMessage: vi.fn(),
+    reloadMessages: vi.fn(async () => {}),
+  };
+  const room = {
+    id: 20,
+    name: "与 小助手 对话",
+    roomType: "direct",
+    workspaceDir: "C:/Users/test/.moon/harness-sessions/direct-workspaces/direct-1",
+    workspaceDirs: [
+      "C:/Users/test/.moon/harness-sessions/direct-workspaces/direct-1",
+    ],
+    moderatorAgentId: null,
+    memberIds: [1],
+    replyMode: "mentions",
+    discussionMaxRounds: 1,
+    permissionMode: "auto",
+    createdAt: 1,
+    lastActivityAt: null,
+  };
+  const agent = {
+    id: 1,
+    name: "小助手",
+    persona: "负责回答问题并给出可验收的结论。",
+    harness: "fake",
+    customHarnessId: null,
+    workspaceDir: null,
+    modelConfig: null,
+    builtinRole: null,
+    createdAt: 1,
+  };
+  return { navigate, setChrome, location, messages, chat, room, agent };
+});
+
+vi.mock("react-router-dom", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react-router-dom")>();
+  const { createElement } = await import("react");
+  return {
+    ...actual,
+    Link: (props: { to?: unknown; children?: unknown }) =>
+      createElement(
+        "a",
+        { href: typeof props.to === "string" ? props.to : "/" },
+        props.children as never,
+      ),
+    useParams: () => ({ roomId: "20" }),
+    useNavigate: () => directEnv.navigate,
+    useLocation: () => directEnv.location,
+  };
+});
+
+vi.mock("../hooks/useRoomChat", () => ({
+  isEventForRoom: () => true,
+  mergeMessages: (value: unknown) => value,
+  useRoomChat: () => directEnv.chat,
+}));
+
+vi.mock("../components/layout/roomChrome", () => ({
+  buildRoomChrome: () => null,
+  useRoomChrome: () => ({ setChrome: directEnv.setChrome }),
+}));
+
+vi.mock("../api/client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api/client")>();
+  return {
+    ...actual,
+    api: {
+      ...actual.api,
+      rooms: {
+        ...actual.api.rooms,
+        list: async () => [directEnv.room as Room],
+      },
+      agents: {
+        ...actual.api.agents,
+        list: async () => [directEnv.agent as Agent],
+      },
+    },
+  };
+});
+
+describe("DirectChatPage 边聊预填与历史接线", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+    vi.unstubAllGlobals();
+    directEnv.location.state = null;
+  });
+
+  async function renderDirectPage(): Promise<HTMLTextAreaElement> {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    render(<DirectChatPage />);
+    return (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+  }
+
+  it("房间边聊入口的引用预填 composer，并立刻清掉路由 state", async () => {
+    directEnv.location.state = {
+      sideChat: { roomId: 20, messageId: 7, excerpt: "  被引用的\n结论  " },
+    };
+
+    const textarea = await renderDirectPage();
+
+    await waitFor(() => expect(textarea.value).toBe("> 被引用的 结论\n\n"));
+    expect(directEnv.navigate).toHaveBeenCalledWith("/chat/room/20", {
+      replace: true,
+      state: null,
+    });
+  });
+
+  it("来自其他房间的边聊 state 只清理不预填", async () => {
+    directEnv.location.state = {
+      sideChat: { roomId: 99, excerpt: "别人的引用" },
+    };
+
+    const textarea = await renderDirectPage();
+
+    expect(textarea.value).toBe("");
+    expect(directEnv.navigate).toHaveBeenCalledWith("/chat/room/20", {
+      replace: true,
+      state: null,
+    });
+  });
+
+  it("空输入时连续 ArrowUp 调回更早提示，ArrowDown 逐条前进", async () => {
+    const textarea = await renderDirectPage();
+
+    fireEvent.keyDown(textarea, { key: "ArrowUp" });
+    expect(textarea.value).toBe("上一条直聊提示");
+
+    fireEvent.keyDown(textarea, { key: "ArrowUp" });
+    expect(textarea.value).toBe("更早的直聊提示");
+
+    fireEvent.keyDown(textarea, { key: "ArrowDown" });
+    expect(textarea.value).toBe("上一条直聊提示");
+
+    fireEvent.keyDown(textarea, { key: "ArrowDown" });
+    expect(textarea.value).toBe("");
+  });
+});
 
 const AGENT: Agent = {
   id: 1,

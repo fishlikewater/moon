@@ -491,6 +491,7 @@ impl DiscussionService {
                             finalize: Some(finalize),
                             ..RunAgentOptions::default()
                         },
+                        None,
                         move || {
                             let discussions = discussions.clone();
                             async move {
@@ -700,6 +701,7 @@ impl DiscussionService {
                         finalize: Some(finalize),
                         ..RunAgentOptions::default()
                     },
+                    None,
                     move || {
                         let discussions = discussions.clone();
                         async move {

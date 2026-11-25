@@ -476,3 +476,33 @@ async fn v25_adds_room_type_with_group_default_for_legacy_rows() {
     assert_eq!(index_count, 1, "room_members.agent_id 查询应有索引");
     db.close().await;
 }
+
+#[tokio::test]
+async fn v34_adds_queue_message_id_and_replays() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v34.db");
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+
+    let columns: Vec<String> = sqlx::query("PRAGMA table_info(room_queue_jobs)")
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String, _>("name"))
+        .collect();
+    assert!(
+        columns.contains(&"message_id".to_string()),
+        "v34 应给 room_queue_jobs 加 message_id 列：{columns:?}"
+    );
+
+    // 幂等：回退到 v33 后重新打开，同一迁移可重放。
+    sqlx::raw_sql("PRAGMA user_version = 33;")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    db.close().await;
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+    db.close().await;
+}

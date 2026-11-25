@@ -22,6 +22,7 @@ import type {
   Discussion,
   Message,
   MessageAttachment,
+  QueueJob,
   QueueSnapshot,
   Room,
   RoomFiles,
@@ -30,6 +31,10 @@ import { api, errorMessage } from "../api/client";
 import { AgentAvatar } from "../components/AgentAvatar";
 import ApprovalCard from "../components/ApprovalCard";
 import { composerKeyAction } from "../components/composerKeys";
+import {
+  buildPromptHistory,
+  stepPromptHistory,
+} from "../components/composerHistory";
 import { fileDownloadUrl } from "../components/filesView";
 import {
   nextRoomSideTab,
@@ -44,8 +49,11 @@ import {
 } from "../components/contextView";
 import {
   canCancelQueueJob,
+  canEditQueueJob,
+  canPromoteQueueJob,
   formatWait,
   queueHeadline,
+  queueJobExcerpt,
   queueKindLabel,
   queueStateLabel,
   sortQueueJobs,
@@ -359,6 +367,8 @@ interface MessageCardProps {
   runId: number | null;
   onInspectRun: (runId: number) => void;
   onReply: (message: Message) => void;
+  /** 智能体消息一键开边聊；用户与系统消息不显示入口。 */
+  onSideChat: (message: Message) => void;
   onCopy: (message: Message) => void;
   onCopyLink: (message: Message) => void;
   onToggleReaction: (messageId: number, emoji: string) => void;
@@ -477,6 +487,111 @@ function MessageAttachments({
   );
 }
 
+export interface RoomQueueListProps {
+  queue: QueueSnapshot;
+  messages: Message[];
+  now: number;
+  cancellingJobId: number | null;
+  promotingJobId: number | null;
+  editingJobId: number | null;
+  editingBusy: boolean;
+  onCancel: (jobId: number) => void;
+  onPromote: (jobId: number) => void;
+  onEdit: (job: QueueJob) => void;
+}
+
+/** 队列列表：关联消息摘要与编辑/插队/取消的可用性。 */
+export function RoomQueueList({
+  queue,
+  messages,
+  now,
+  cancellingJobId,
+  promotingJobId,
+  editingJobId,
+  editingBusy,
+  onCancel,
+  onPromote,
+  onEdit,
+}: RoomQueueListProps) {
+  if (queue.jobs.length === 0) {
+    return (
+      <p className="muted small">
+        {queue.paused ? "队列已暂停，暂无任务" : "队列空闲"}
+      </p>
+    );
+  }
+  return (
+    <ul className="queue-list">
+      {sortQueueJobs(queue.jobs).map((job) => {
+        const message = job.messageId === null
+          ? undefined
+          : messages.find((item) => item.id === job.messageId);
+        const excerpt = queueJobExcerpt(job, messages);
+        return (
+          <li key={job.id} className={`queue-item is-${job.state}`}>
+            <div className="queue-item-main">
+              <span className={`queue-state is-${job.state}`}>
+                {queueStateLabel(job.state)}
+              </span>
+              <span className="queue-agent" title={job.label}>
+                {job.label}
+              </span>
+              <span className="queue-kind">{queueKindLabel(job.kind)}</span>
+            </div>
+            {excerpt !== null && (
+              <p className="queue-item-excerpt" title={excerpt}>
+                {excerpt}
+              </p>
+            )}
+            <div className="queue-item-meta">
+              <span>
+                {job.state === "running"
+                  ? `已运行 ${formatWait(now - (job.startedAt ?? job.enqueuedAt))}`
+                  : `#${job.position} · 等待 ${formatWait(now - job.enqueuedAt)}`}
+              </span>
+              <span className="queue-item-actions">
+                {canPromoteQueueJob(job, queue.jobs) && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm queue-promote"
+                    onClick={() => onPromote(job.id)}
+                    disabled={promotingJobId !== null || editingJobId !== null}
+                  >
+                    {promotingJobId === job.id ? "插队中…" : "插队"}
+                  </button>
+                )}
+                {canEditQueueJob(job, message) && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm queue-edit"
+                    onClick={() => onEdit(job)}
+                    disabled={
+                      editingBusy ||
+                      (editingJobId !== null && editingJobId !== job.id)
+                    }
+                  >
+                    {editingJobId === job.id ? "编辑中" : "编辑"}
+                  </button>
+                )}
+                {canCancelQueueJob(job) && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm queue-cancel"
+                    onClick={() => onCancel(job.id)}
+                    disabled={cancellingJobId !== null}
+                  >
+                    {cancellingJobId === job.id ? "取消中…" : "取消"}
+                  </button>
+                )}
+              </span>
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export const MessageCard = memo(function MessageCard({
   message,
   name,
@@ -492,6 +607,7 @@ export const MessageCard = memo(function MessageCard({
   runId,
   onInspectRun,
   onReply,
+  onSideChat,
   onCopy,
   onCopyLink,
   onToggleReaction,
@@ -577,9 +693,15 @@ export const MessageCard = memo(function MessageCard({
   const interactive = isInteractiveMessage(message);
   const messageMenuItems = interactive
     ? buildMessageMenuItems(
-        { canReply: true, canReact: true, runId },
+        {
+          canReply: true,
+          canReact: true,
+          runId,
+          sideChatLabel: message.senderType === "agent" ? name : null,
+        },
         {
           onReply: () => onReply(message),
+          onSideChat: () => onSideChat(message),
           onCopy: () => onCopy(message),
           onCopyLink: () => onCopyLink(message),
           onToggleReaction: (emoji) => onToggleReaction(message.id, emoji),
@@ -735,6 +857,17 @@ export const MessageCard = memo(function MessageCard({
               >
                 回复
               </button>
+              {message.senderType === "agent" && (
+                <button
+                  type="button"
+                  className="msg-action"
+                  aria-label={`与 ${name} 边聊`}
+                  title={`与 ${name} 边聊`}
+                  onClick={() => onSideChat(message)}
+                >
+                  边聊
+                </button>
+              )}
               <button
                 type="button"
                 className="msg-action"
@@ -954,6 +1087,7 @@ export default function RoomPage() {
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [cursor, setCursor] = useState(0);
+  const [historyCursor, setHistoryCursor] = useState(-1);
   const [completionIndex, setCompletionIndex] = useState(0);
   const [completionDismissed, setCompletionDismissed] = useState(false);
   const [sending, setSending] = useState(false);
@@ -996,6 +1130,13 @@ export default function RoomPage() {
   const [cancellingQueueJobId, setCancellingQueueJobId] = useState<
     number | null
   >(null);
+  const [editingQueueJobId, setEditingQueueJobId] = useState<number | null>(
+    null,
+  );
+  const [queueEditSaving, setQueueEditSaving] = useState(false);
+  const [promotingQueueJobId, setPromotingQueueJobId] = useState<number | null>(
+    null,
+  );
   const [queuePauseBusy, setQueuePauseBusy] = useState(false);
   const [files, setFiles] = useState<RoomFiles | null>(null);
   const [filesError, setFilesError] = useState<string | null>(null);
@@ -1018,6 +1159,8 @@ export default function RoomPage() {
   const attachmentKeyRef = useRef(0);
   const pendingAttachmentsRef = useRef<PendingAttachment[]>([]);
   const reactionBusyRef = useRef<number | null>(null);
+  const queueEditDraftBackup = useRef("");
+  const historyDraftRef = useRef("");
 
   // 重同步后只重拉讨论/委派快照，避免整页 loading 闪烁；两者都按 updatedAt 单调接受。
   const refreshRoomState = useCallback(async () => {
@@ -1207,6 +1350,9 @@ export default function RoomPage() {
     setQueueError(false);
     setQueueNotice(null);
     setCancellingQueueJobId(null);
+    setEditingQueueJobId(null);
+    setQueueEditSaving(false);
+    setPromotingQueueJobId(null);
     setQueuePauseBusy(false);
     setReplyTo(null);
     setCopiedMessageId(null);
@@ -1702,6 +1848,61 @@ export default function RoomPage() {
     }
   };
 
+  const messageForQueueJob = (job: QueueJob): Message | undefined => {
+    if (job.messageId === null) {
+      return undefined;
+    }
+    return messages.find((message) => message.id === job.messageId);
+  };
+
+  const startQueueJobEdit = (job: QueueJob) => {
+    const message = messageForQueueJob(job);
+    if (!canEditQueueJob(job, message) || message === undefined) {
+      return;
+    }
+    queueEditDraftBackup.current = draft;
+    setEditingQueueJobId(job.id);
+    setDraft(message.content);
+    setHistoryCursor(-1);
+    historyDraftRef.current = "";
+    setReplyTo(null);
+    setComposerError(null);
+    setCompletionDismissed(true);
+    clearPendingAttachments();
+    window.requestAnimationFrame(() => {
+      const textarea = textareaRef.current;
+      if (textarea !== null) {
+        textarea.focus();
+        textarea.setSelectionRange(message.content.length, message.content.length);
+      }
+    });
+  };
+
+  const cancelQueueJobEdit = () => {
+    setEditingQueueJobId(null);
+    setDraft(queueEditDraftBackup.current);
+    setHistoryCursor(-1);
+    historyDraftRef.current = "";
+    setComposerError(null);
+  };
+
+  const promoteQueueJob = async (jobId: number) => {
+    if (roomId === null || promotingQueueJobId !== null) {
+      return;
+    }
+    setPromotingQueueJobId(jobId);
+    setQueueNotice(null);
+    try {
+      const snapshot = await api.rooms.promoteQueueJob(roomId, jobId);
+      setQueue(snapshot);
+      setQueueError(false);
+    } catch (cause) {
+      setQueueNotice(errorMessage(cause));
+    } finally {
+      setPromotingQueueJobId(null);
+    }
+  };
+
   const focusSideTab = (tab: RoomSideTab) => {
     setSideTab(tab);
     window.requestAnimationFrame(() => {
@@ -1722,6 +1923,34 @@ export default function RoomPage() {
     setMessageNotice(null);
     textareaRef.current?.focus();
   }, []);
+
+  // 边聊：复用或创建成员直聊，把引用原文交给直聊 composer 预填。
+  const startSideChat = useCallback(
+    async (message: Message) => {
+      if (message.senderAgentId === null) {
+        return;
+      }
+      setMessageNotice(null);
+      try {
+        const directRoom = await api.agents.directChat.create(
+          message.senderAgentId,
+        );
+        const excerpt = summarizeReply(message.content, 500);
+        navigate(`/chat/room/${directRoom.id}`, {
+          state: {
+            sideChat: {
+              roomId: directRoom.id,
+              messageId: message.id,
+              excerpt,
+            },
+          },
+        });
+      } catch (cause) {
+        setMessageNotice(errorMessage(cause));
+      }
+    },
+    [navigate],
+  );
 
   const copyMessage = useCallback(async (message: Message) => {
     try {
@@ -1807,6 +2036,11 @@ export default function RoomPage() {
     target.scrollIntoView({ behavior: "smooth", block: "center" });
     setFlashMessageId(messageId);
   }, []);
+
+  const promptHistory = useMemo(
+    () => buildPromptHistory(messages),
+    [messages],
+  );
 
   const runningRuns = useMemo(
     () =>
@@ -1912,11 +2146,56 @@ export default function RoomPage() {
     setCursor(event.target.selectionStart);
     setCompletionDismissed(false);
     setCompletionIndex(0);
+    setHistoryCursor(-1);
   };
 
   const handleComposerKeyDown = (
     event: KeyboardEvent<HTMLTextAreaElement>,
   ): void => {
+    const historyAllowed =
+      !event.shiftKey &&
+      !event.nativeEvent.isComposing &&
+      !completionOpen &&
+      editingQueueJobId === null;
+    if (historyAllowed && event.key === "ArrowUp") {
+      // 首次进入要求输入为空；已在历史中时继续向上，不受回填文本影响。
+      const canStartHistory = draft === "" && pendingAttachments.length === 0;
+      if (historyCursor >= 0 || canStartHistory) {
+        if (historyCursor < 0) {
+          historyDraftRef.current = draft;
+        }
+        const step = stepPromptHistory(
+          promptHistory,
+          historyCursor,
+          historyDraftRef.current,
+          "up",
+        );
+        if (step !== null) {
+          event.preventDefault();
+          setHistoryCursor(step.cursor);
+          commitDraft(step.text, step.text.length);
+          return;
+        }
+      }
+    }
+    if (
+      historyAllowed &&
+      event.key === "ArrowDown" &&
+      historyCursor >= 0
+    ) {
+      const step = stepPromptHistory(
+        promptHistory,
+        historyCursor,
+        historyDraftRef.current,
+        "down",
+      );
+      if (step !== null) {
+        event.preventDefault();
+        setHistoryCursor(step.cursor);
+        commitDraft(step.text, step.text.length);
+        return;
+      }
+    }
     const keyAction = composerKeyAction({
       key: event.key,
       shiftKey: event.shiftKey,
@@ -1975,6 +2254,28 @@ export default function RoomPage() {
     if (roomId === null || sending || discussionRunning) {
       return;
     }
+    if (editingQueueJobId !== null) {
+      const content = draft.trim();
+      if (content === "" || queueEditSaving) {
+        return;
+      }
+      setQueueEditSaving(true);
+      setComposerError(null);
+      try {
+        await api.rooms.patchQueueJob(roomId, editingQueueJobId, content);
+        setEditingQueueJobId(null);
+        setDraft("");
+        setHistoryCursor(-1);
+        historyDraftRef.current = "";
+        refreshQueue();
+        await reloadMessages();
+      } catch (cause) {
+        setComposerError(errorMessage(cause));
+      } finally {
+        setQueueEditSaving(false);
+      }
+      return;
+    }
     const content = draft.trim();
     const attachments = pendingAttachmentsRef.current;
     if (content === "" && attachments.length === 0) {
@@ -2002,6 +2303,8 @@ export default function RoomPage() {
       mergeMessage(userMessage);
       refreshQueue();
       setDraft("");
+      setHistoryCursor(-1);
+      historyDraftRef.current = "";
       setReplyTo(null);
       clearPendingAttachments();
     } catch (cause) {
@@ -2218,6 +2521,7 @@ export default function RoomPage() {
                       runId={runIdByMessageId[message.id] ?? null}
                       onInspectRun={openRunPage}
                       onReply={startReply}
+                      onSideChat={startSideChat}
                       onCopy={copyMessage}
                       onCopyLink={copyMessageLink}
                       onToggleReaction={toggleReaction}
@@ -2278,6 +2582,21 @@ export default function RoomPage() {
             onDragOver={(event) => event.preventDefault()}
             onDrop={handleComposerDrop}
           >
+            {editingQueueJobId !== null && (
+              <div className="composer-editing" role="status">
+                <span>
+                  正在编辑排队消息 #{editingQueueJobId}；保存后下一条运行使用新内容。
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={cancelQueueJobEdit}
+                  disabled={queueEditSaving}
+                >
+                  取消编辑
+                </button>
+              </div>
+            )}
             <input
               ref={attachmentInputRef}
               type="file"
@@ -2351,7 +2670,12 @@ export default function RoomPage() {
                 title="添加附件"
                 aria-label="添加附件"
                 onClick={() => attachmentInputRef.current?.click()}
-                disabled={sending || discussionRunning}
+                disabled={
+                  sending ||
+                  queueEditSaving ||
+                  discussionRunning ||
+                  editingQueueJobId !== null
+                }
               >
                 <PaperclipIcon />
               </button>
@@ -2375,7 +2699,7 @@ export default function RoomPage() {
                       : "输入消息并用 @ 指定成员；输入 / 打开主持人命令"
                 }
                 rows={1}
-                disabled={sending || discussionRunning}
+                disabled={sending || queueEditSaving || discussionRunning}
                 aria-autocomplete="list"
                 aria-expanded={completionOpen}
                 aria-controls={
@@ -2417,15 +2741,38 @@ export default function RoomPage() {
               <button
                 type="submit"
                 className="composer-send"
-                title={uploading ? "上传中…" : sending ? "发送中…" : "发送"}
-                aria-label={uploading ? "上传中" : sending ? "发送中" : "发送"}
+                title={
+                  editingQueueJobId !== null
+                    ? queueEditSaving
+                      ? "保存中…"
+                      : "保存"
+                    : uploading
+                      ? "上传中…"
+                      : sending
+                        ? "发送中…"
+                        : "发送"
+                }
+                aria-label={
+                  editingQueueJobId !== null
+                    ? queueEditSaving
+                      ? "保存中"
+                      : "保存"
+                    : uploading
+                      ? "上传中"
+                      : sending
+                        ? "发送中"
+                        : "发送"
+                }
                 disabled={
                   sending ||
+                  queueEditSaving ||
                   discussionRunning ||
-                  (draft.trim() === "" && pendingAttachments.length === 0)
+                  draft.trim() === "" ||
+                  (editingQueueJobId === null &&
+                    pendingAttachments.length === 0)
                 }
               >
-                <ArrowUpIcon />
+                {editingQueueJobId !== null ? "保存" : <ArrowUpIcon />}
               </button>
             </div>
             <div className="composer-actions">
@@ -2855,47 +3202,19 @@ export default function RoomPage() {
             )}
             {queue === null ? (
               <p className="muted small">正在读取队列…</p>
-            ) : queue.jobs.length === 0 ? (
-              <p className="muted small">
-                {queue.paused ? "队列已暂停，暂无任务" : "队列空闲"}
-              </p>
             ) : (
-              <ul className="queue-list">
-                {sortQueueJobs(queue.jobs).map((job) => (
-                  <li key={job.id} className={`queue-item is-${job.state}`}>
-                    <div className="queue-item-main">
-                      <span className={`queue-state is-${job.state}`}>
-                        {queueStateLabel(job.state)}
-                      </span>
-                      <span className="queue-agent" title={job.label}>
-                        {job.label}
-                      </span>
-                      <span className="queue-kind">
-                        {queueKindLabel(job.kind)}
-                      </span>
-                    </div>
-                    <div className="queue-item-meta">
-                      <span>
-                        {job.state === "running"
-                          ? `已运行 ${formatWait(now - (job.startedAt ?? job.enqueuedAt))}`
-                          : `#${job.position} · 等待 ${formatWait(now - job.enqueuedAt)}`}
-                      </span>
-                      {canCancelQueueJob(job) && (
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm queue-cancel"
-                          onClick={() => void cancelQueueJob(job.id)}
-                          disabled={cancellingQueueJobId !== null}
-                        >
-                          {cancellingQueueJobId === job.id
-                            ? "取消中…"
-                            : "取消"}
-                        </button>
-                      )}
-                    </div>
-                  </li>
-                ))}
-              </ul>
+              <RoomQueueList
+                queue={queue}
+                messages={messages}
+                now={now}
+                cancellingJobId={cancellingQueueJobId}
+                promotingJobId={promotingQueueJobId}
+                editingJobId={editingQueueJobId}
+                editingBusy={queueEditSaving}
+                onCancel={(jobId) => void cancelQueueJob(jobId)}
+                onPromote={(jobId) => void promoteQueueJob(jobId)}
+                onEdit={startQueueJobEdit}
+              />
             )}
           </section>
 

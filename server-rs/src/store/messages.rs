@@ -392,6 +392,19 @@ impl MessageStore {
         }))
     }
 
+    /// 只更新正文；用于编辑排队中的用户消息，不触碰状态与用途字段。
+    pub async fn update_content(&self, id: i64, content: &str) -> AppResult<Option<Message>> {
+        let result = sqlx::query("UPDATE messages SET content = ? WHERE id = ?")
+            .bind(content)
+            .bind(id)
+            .execute(self.pool())
+            .await?;
+        if result.rows_affected() == 0 {
+            return Ok(None);
+        }
+        self.get_by_id(id).await
+    }
+
     /// 写入讨论轮次的结构化字段；非讨论消息不会被临时升级为讨论消息。
     pub async fn update_discussion(
         &self,

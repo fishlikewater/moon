@@ -5,6 +5,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ChangeEvent,
@@ -13,7 +14,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import type { Agent, Message, MessageAttachment, Room } from "@moon/shared";
 import { api, errorMessage } from "../api/client";
 import { AgentAvatar } from "../components/AgentAvatar";
@@ -25,6 +26,11 @@ import {
   isImageAttachment,
 } from "../components/attachmentView";
 import { composerKeyAction } from "../components/composerKeys";
+import {
+  buildPromptHistory,
+  sideChatDraft,
+  stepPromptHistory,
+} from "../components/composerHistory";
 import { ContextMenu, useContextMenu } from "../components/ContextMenu";
 import {
   buildMessageLink,
@@ -674,6 +680,7 @@ export default function DirectChatPage() {
   const { roomId: rawRoomId } = useParams<{ roomId: string }>();
   const roomId = parseRoomId(rawRoomId);
   const navigate = useNavigate();
+  const location = useLocation();
   const { setChrome } = useRoomChrome();
 
   const [room, setRoom] = useState<Room | null>(null);
@@ -681,6 +688,7 @@ export default function DirectChatPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const [historyCursor, setHistoryCursor] = useState(-1);
   const [sending, setSending] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [composerError, setComposerError] = useState<string | null>(null);
@@ -709,6 +717,8 @@ export default function DirectChatPage() {
 
   const attachmentInputRef = useRef<HTMLInputElement | null>(null);
   const attachmentKeyRef = useRef(0);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const historyDraftRef = useRef("");
   const sideToggleRef = useRef<HTMLButtonElement | null>(null);
   const sideCloseRef = useRef<HTMLButtonElement | null>(null);
   const sidebarWasOpenRef = useRef(false);
@@ -731,9 +741,38 @@ export default function DirectChatPage() {
     reloadMessages,
   } = chat;
 
+  const promptHistory = useMemo(
+    () => buildPromptHistory(messages),
+    [messages],
+  );
+
   useEffect(() => {
     pendingAttachmentsRef.current = pendingAttachments;
   }, [pendingAttachments]);
+
+  // 来自房间消息的边聊入口：预填引用后立即清掉路由 state，刷新不会重复。
+  useEffect(() => {
+    const state = location.state as
+      | { sideChat?: { roomId?: number; messageId?: number; excerpt?: string } }
+      | null;
+    const sideChat = state?.sideChat;
+    if (sideChat === undefined || typeof sideChat.excerpt !== "string") {
+      return;
+    }
+    if (
+      sideChat.roomId !== undefined &&
+      roomId !== null &&
+      sideChat.roomId !== roomId
+    ) {
+      navigate(location.pathname, { replace: true, state: null });
+      return;
+    }
+    setDraft(sideChatDraft(sideChat.excerpt));
+    setHistoryCursor(-1);
+    historyDraftRef.current = "";
+    navigate(location.pathname, { replace: true, state: null });
+    requestAnimationFrame(() => textareaRef.current?.focus());
+  }, [location.pathname, location.state, navigate, roomId]);
 
   // 离开页面时释放仍未发送的图片预览 URL。
   useEffect(() => {
@@ -929,11 +968,67 @@ export default function DirectChatPage() {
 
   const handleComposerChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
     setDraft(event.target.value);
+    setHistoryCursor(-1);
+  };
+
+  const commitHistoryDraft = (text: string) => {
+    setDraft(text);
+    requestAnimationFrame(() => {
+      const textarea = textareaRef.current;
+      if (textarea !== null) {
+        textarea.focus();
+        textarea.setSelectionRange(text.length, text.length);
+      }
+    });
   };
 
   const handleComposerKeyDown = (
     event: KeyboardEvent<HTMLTextAreaElement>,
   ) => {
+    // 首次进入要求输入为空；已在历史中时继续向上，不受回填文本影响。
+    const canStartHistory =
+      draft === "" && pendingAttachments.length === 0;
+    if (
+      !event.shiftKey &&
+      !event.nativeEvent.isComposing &&
+      event.key === "ArrowUp" &&
+      (historyCursor >= 0 || canStartHistory)
+    ) {
+      if (historyCursor < 0) {
+        historyDraftRef.current = draft;
+      }
+      const step = stepPromptHistory(
+        promptHistory,
+        historyCursor,
+        historyDraftRef.current,
+        "up",
+      );
+      if (step !== null) {
+        event.preventDefault();
+        setHistoryCursor(step.cursor);
+        commitHistoryDraft(step.text);
+        return;
+      }
+    }
+    if (
+      !event.shiftKey &&
+      !event.nativeEvent.isComposing &&
+      event.key === "ArrowDown" &&
+      historyCursor >= 0
+    ) {
+      const step = stepPromptHistory(
+        promptHistory,
+        historyCursor,
+        historyDraftRef.current,
+        "down",
+      );
+      if (step !== null) {
+        event.preventDefault();
+        setHistoryCursor(step.cursor);
+        commitHistoryDraft(step.text);
+        return;
+      }
+    }
     const action = composerKeyAction({
       key: event.key,
       shiftKey: event.shiftKey,
@@ -973,6 +1068,8 @@ export default function DirectChatPage() {
       );
       mergeMessage(userMessage);
       setDraft("");
+      setHistoryCursor(-1);
+      historyDraftRef.current = "";
       clearPendingAttachments();
     } catch (cause) {
       setComposerError(errorMessage(cause));
@@ -1221,6 +1318,7 @@ export default function DirectChatPage() {
                 <PaperclipIcon />
               </button>
               <textarea
+                ref={textareaRef}
                 value={draft}
                 onChange={handleComposerChange}
                 onKeyDown={handleComposerKeyDown}

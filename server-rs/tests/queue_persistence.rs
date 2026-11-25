@@ -254,6 +254,7 @@ async fn queued_rows_restore_in_order_after_restart() {
             kind: "chat".to_string(),
             instruction: "@甲 第一条".to_string(),
             moderator_trigger_message_id: None,
+            message_id: None,
             enqueued_at: 1,
         })
         .await
@@ -266,6 +267,7 @@ async fn queued_rows_restore_in_order_after_restart() {
             kind: "chat".to_string(),
             instruction: "@乙 第二条".to_string(),
             moderator_trigger_message_id: None,
+            message_id: None,
             enqueued_at: 2,
         })
         .await
@@ -387,6 +389,7 @@ async fn rows_for_removed_members_are_cleaned_without_running() {
             kind: "chat".to_string(),
             instruction: "@离场 不该执行".to_string(),
             moderator_trigger_message_id: None,
+            message_id: None,
             enqueued_at: 1,
         })
         .await
@@ -432,10 +435,13 @@ async fn paused_room_restores_multiple_rows_in_order() {
     assert_eq!(paused.status, StatusCode::OK, "{:?}", paused.body);
 
     let store = store_of(&app);
-    for (agent_id, label, instruction) in [
+    for (index, (agent_id, label, instruction)) in [
         (first_id, "甲", "@甲 第一条"),
         (second_id, "乙", "@乙 第二条"),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         store
             .insert(NewQueueJob {
                 room_id,
@@ -444,6 +450,7 @@ async fn paused_room_restores_multiple_rows_in_order() {
                 kind: "chat".to_string(),
                 instruction: instruction.to_string(),
                 moderator_trigger_message_id: None,
+                message_id: Some(100 + index as i64),
                 enqueued_at: 1,
             })
             .await
@@ -457,6 +464,18 @@ async fn paused_room_restores_multiple_rows_in_order() {
     assert!(
         body["jobs"].as_array().unwrap().iter().all(|job| job["state"] == "queued"),
         "暂停房间的两条恢复任务都应保持排队：{body:?}"
+    );
+    let jobs = body["jobs"].as_array().unwrap();
+    assert_eq!(
+        jobs[0]["messageId"].as_i64(),
+        Some(100),
+        "恢复后的队首必须保留 messageId：{body:?}"
+    );
+    assert_eq!(jobs[1]["messageId"].as_i64(), Some(101));
+    assert_eq!(
+        (jobs[0]["position"].as_u64(), jobs[1]["position"].as_u64()),
+        (Some(1), Some(2)),
+        "暂停时真正下一条仍应编号为 #1：{body:?}"
     );
     assert!(
         room_runs(&app, room_id).await.is_empty(),

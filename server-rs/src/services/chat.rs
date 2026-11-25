@@ -40,7 +40,10 @@ use crate::domain::run::{
 };
 use crate::domain::run_event::{RunEvent, RunInput};
 use crate::error::{AppError, AppResult};
-use crate::queue::{PersistJobSpec, QueueJobInfo, QueueJobKind, RoomRunQueue};
+use crate::queue::{
+    PersistJobSpec, QueueCancelError, QueueJob, QueueJobInfo, QueueJobKind, QueueJobState,
+    QueueSnapshot, RoomRunQueue,
+};
 use crate::services::attachments::AttachmentService;
 use crate::services::checkpoints::CheckpointService;
 use crate::services::worktrees::WorktreeService;
@@ -103,6 +106,7 @@ fn moderator_chat_options(_room: &Room, trigger_message_id: i64) -> RunAgentOpti
         stream: Some(false),
         moderator_chat: true,
         moderator_trigger_message_id: Some(trigger_message_id),
+        source_message_id: Some(trigger_message_id),
         ..RunAgentOptions::default()
     }
 }
@@ -140,6 +144,8 @@ pub struct RunAgentOptions {
     pub moderator_chat: bool,
     /// 触发本次主持人运行的用户消息 id；委派批次据此关联。
     pub moderator_trigger_message_id: Option<i64>,
+    /// 触发本次运行的任意用户消息 id（聊天与主持人任务写入队列快照）。
+    pub source_message_id: Option<i64>,
     /// instruction 已自带完整上下文，避免外层再包房间历史。
     pub skip_room_context: bool,
     /// 是否把工具阶段之间的可见文本拆成 progress 消息；默认 true。
@@ -602,7 +608,10 @@ impl ChatService {
                 let options = if agent.builtin_role == Some(BuiltinAgentRole::Moderator) {
                     moderator_chat_options(&room, user_message.id)
                 } else {
-                    RunAgentOptions::default()
+                    RunAgentOptions {
+                        source_message_id: Some(user_message.id),
+                        ..RunAgentOptions::default()
+                    }
                 };
                 self.enqueue_run(room.clone(), agent, instruction.clone(), options);
             }
@@ -616,7 +625,10 @@ impl ChatService {
                     room.clone(),
                     agent.clone(),
                     instruction.clone(),
-                    RunAgentOptions::default(),
+                    RunAgentOptions {
+                        source_message_id: Some(user_message.id),
+                        ..RunAgentOptions::default()
+                    },
                 );
             }
             return Ok(HandleUserMessageResult { user_message });
@@ -688,10 +700,20 @@ impl ChatService {
         instruction: String,
         options: RunAgentOptions,
     ) {
+        // 在 spawn 前同步预留 ticket：同一消息处理函数内多次入队、以及
+        // 连续的 HTTP 发言都按观察顺序排队，不受 tokio 调度顺序影响。
+        let ticket = self.queue.reserve(room.id);
         let service = Arc::clone(self);
         tokio::spawn(async move {
             match service
-                .run_agent_queued(room.id, &agent, &instruction, None, options)
+                .run_agent_queued(
+                    room.id,
+                    &agent,
+                    &instruction,
+                    None,
+                    options,
+                    Some(ticket),
+                )
                 .await
             {
                 Ok(_) => {}
@@ -716,8 +738,13 @@ impl ChatService {
         instruction: &str,
         task_id: Option<i64>,
         options: RunAgentOptions,
+        ticket: Option<u64>,
     ) -> AppResult<Option<AgentRun>> {
-        let info = queue_job_info(agent, task_id, &options);
+        // 指令槽允许排队期间编辑；运行闭包在真正开跑时读取最新值。
+        let instruction_slot = Arc::new(Mutex::new(instruction.to_string()));
+        let mut info = queue_job_info(agent, task_id, &options, Some(instruction_slot.clone()));
+        info.ticket = ticket;
+        let message_id = info.message_id;
         // 只有用户消息触发的聊天/主持人任务可跨重启恢复；讨论/委派/任务
         // 由各自编排状态机的启动恢复负责。
         if info.kind.is_persistable() && self.queue.store().is_some() {
@@ -730,9 +757,14 @@ impl ChatService {
                         row_id: None,
                         instruction: instruction.to_string(),
                         moderator_trigger_message_id: options.moderator_trigger_message_id,
+                        message_id,
                     },
                     || async {
-                        self.run_agent(room_id, agent, instruction, task_id, &options)
+                        let instruction = instruction_slot
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner())
+                            .clone();
+                        self.run_agent(room_id, agent, &instruction, task_id, &options)
                             .await
                     },
                 )
@@ -742,7 +774,11 @@ impl ChatService {
         Ok(self
             .queue
             .enqueue_managed(room_id, info, || async {
-                self.run_agent(room_id, agent, instruction, task_id, &options)
+                let instruction = instruction_slot
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .clone();
+                self.run_agent(room_id, agent, &instruction, task_id, &options)
                     .await
             })
             .await
@@ -757,13 +793,16 @@ impl ChatService {
         instruction: &str,
         task_id: Option<i64>,
         options: RunAgentOptions,
+        ticket: Option<u64>,
         should_run: G,
     ) -> AppResult<Option<AgentRun>>
     where
         G: Fn() -> FutG,
         FutG: std::future::Future<Output = bool>,
     {
-        let info = queue_job_info(agent, task_id, &options);
+        let instruction_slot = Arc::new(Mutex::new(instruction.to_string()));
+        let mut info = queue_job_info(agent, task_id, &options, Some(instruction_slot.clone()));
+        info.ticket = ticket;
         Ok(self
             .queue
             .enqueue_managed_when(
@@ -771,12 +810,140 @@ impl ChatService {
                 info,
                 should_run,
                 || async {
-                    self.run_agent(room_id, agent, instruction, task_id, &options)
+                    let instruction = instruction_slot
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .clone();
+                    self.run_agent(room_id, agent, &instruction, task_id, &options)
                         .await
                 },
             )
             .await
             .transpose()?)
+    }
+
+    /// 编辑排队中的用户消息：同步消息正文、内存指令与持久化行。
+    ///
+    /// 只允许纯文本用户消息；带附件或回复引用的消息会让指令与上下文
+    /// 不再一致，因此直接拒绝。
+    pub async fn update_queued_message(
+        &self,
+        room_id: i64,
+        job_id: u64,
+        content: &str,
+    ) -> AppResult<QueueJob> {
+        if content.trim().is_empty() {
+            return Err(AppError::validation("content 不能为空"));
+        }
+        let job = self
+            .queue
+            .job(room_id, job_id)
+            .ok_or_else(|| AppError::not_found(format!("队列任务不存在：{job_id}")))?;
+        if job.state == QueueJobState::Running {
+            return Err(AppError::constraint("该任务已开始运行，不能编辑"));
+        }
+        if !matches!(job.kind, QueueJobKind::Chat | QueueJobKind::Moderator) {
+            return Err(AppError::validation("只有聊天/主持人任务支持编辑"));
+        }
+        let message_id = job
+            .message_id
+            .ok_or_else(|| AppError::validation("该队列任务没有关联的用户消息"))?;
+        let message = self
+            .messages
+            .get_by_id(message_id)
+            .await?
+            .ok_or_else(|| AppError::validation("关联的用户消息不存在"))?;
+        if message.room_id != room_id || message.sender_type != MessageSenderType::User {
+            return Err(AppError::validation("只能编辑当前房间的用户消息"));
+        }
+        if !message.attachments.is_empty() {
+            return Err(AppError::validation("带附件的消息不支持编辑"));
+        }
+        if message.reply_to_message_id.is_some() {
+            return Err(AppError::validation("回复引用消息不支持编辑"));
+        }
+        if message.status != MessageStatus::Final {
+            return Err(AppError::validation("消息尚未完成，不能编辑"));
+        }
+
+        let previous = message.content.clone();
+        if self
+            .messages
+            .update_content(message_id, content)
+            .await?
+            .is_none()
+        {
+            return Err(AppError::not_found("关联的用户消息不存在"));
+        }
+        let persist_row = match self.queue.update_instruction(room_id, job_id, content) {
+            Ok(row) => row,
+            Err(error) => {
+                // 校验后任务已开跑/被取消：把消息正文回滚，避免半更新。
+                if let Err(rollback) = self.messages.update_content(message_id, &previous).await {
+                    tracing::warn!(
+                        event = "queue_edit_rollback_failed",
+                        message_id,
+                        error = %rollback.message,
+                        "queue edit rollback failed"
+                    );
+                }
+                return Err(match error {
+                    QueueCancelError::NotFound => {
+                        AppError::not_found(format!("队列任务不存在：{job_id}"))
+                    }
+                    QueueCancelError::Running => {
+                        AppError::constraint("该任务已开始运行，不能编辑")
+                    }
+                    QueueCancelError::NotCancelable => {
+                        AppError::validation("只有聊天/主持人任务支持编辑")
+                    }
+                });
+            }
+        };
+        if let (Some(store), Some(row_id)) = (self.queue.store(), persist_row) {
+            if let Err(error) = store.update_instruction(row_id, content).await {
+                // 三层一致性优先：回滚内存指令与消息正文，避免重启后按旧指令恢复。
+                let _ = self.queue.update_instruction(room_id, job_id, &previous);
+                if let Err(rollback) = self.messages.update_content(message_id, &previous).await {
+                    tracing::warn!(
+                        event = "queue_edit_rollback_failed",
+                        message_id,
+                        error = %rollback.message,
+                        "queue edit rollback failed"
+                    );
+                }
+                tracing::warn!(
+                    event = "queue_persist_update_failed",
+                    row_id,
+                    error = %error.message,
+                    "queue instruction update failed"
+                );
+                return Err(AppError::internal("更新排队消息失败"));
+            }
+        }
+        self.queue
+            .job(room_id, job_id)
+            .ok_or_else(|| AppError::not_found(format!("队列任务不存在：{job_id}")))
+    }
+
+    /// 把排队中的聊天/主持人任务移到队首，返回最新队列快照。
+    pub async fn promote_queued_job(
+        &self,
+        room_id: i64,
+        job_id: u64,
+    ) -> AppResult<QueueSnapshot> {
+        match self.queue.promote(room_id, job_id).await {
+            Ok(()) => Ok(self.queue.snapshot(room_id)),
+            Err(QueueCancelError::NotFound) => {
+                Err(AppError::not_found(format!("队列任务不存在：{job_id}")))
+            }
+            Err(QueueCancelError::Running) => {
+                Err(AppError::constraint("该任务已开始运行，不能插队"))
+            }
+            Err(QueueCancelError::NotCancelable) => {
+                Err(AppError::validation("只有聊天/主持人任务支持插队"))
+            }
+        }
     }
 
     /// 启动恢复：把上次进程退出时仍未开跑的聊天/主持人任务重新入队。
@@ -853,17 +1020,25 @@ impl ChatService {
                 stream: Some(false),
                 moderator_chat: true,
                 moderator_trigger_message_id: row.moderator_trigger_message_id,
+                source_message_id: row.message_id,
                 ..RunAgentOptions::default()
             }
         } else {
-            RunAgentOptions::default()
+            RunAgentOptions {
+                source_message_id: row.message_id,
+                ..RunAgentOptions::default()
+            }
         };
         let info = QueueJobInfo {
             agent_id: Some(agent.id),
             label: row.label.clone(),
             kind,
             cancelable: true,
+            message_id: row.message_id,
+            instruction: Some(Arc::new(Mutex::new(row.instruction.clone()))),
+            ticket: None,
         };
+        let instruction_slot = info.instruction.clone().expect("恢复任务必须有指令槽");
         self.queue
             .enqueue_managed_restored(
                 row.room_id,
@@ -872,10 +1047,15 @@ impl ChatService {
                     row_id: Some(row.id),
                     instruction: row.instruction.clone(),
                     moderator_trigger_message_id: row.moderator_trigger_message_id,
+                    message_id: row.message_id,
                 },
                 waiting,
                 || async {
-                    self.run_agent(row.room_id, &agent, &row.instruction, None, &options)
+                    let instruction = instruction_slot
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .clone();
+                    self.run_agent(row.room_id, &agent, &instruction, None, &options)
                         .await
                 },
             )
@@ -1993,6 +2173,7 @@ impl ChatService {
                     &instruction,
                     None,
                     options,
+                    None,
                     move || {
                         let store = guard_store.clone();
                         async move {
@@ -2165,7 +2346,7 @@ impl ChatService {
         };
         let guard_store = service.store.clone();
         let run = self
-            .run_agent_queued_checked(room.id, &moderator, &instruction, None, options, move || {
+            .run_agent_queued_checked(room.id, &moderator, &instruction, None, options, None, move || {
                 let store = guard_store.clone();
                 async move {
                     matches!(
@@ -2938,6 +3119,7 @@ fn queue_job_info(
     agent: &Agent,
     task_id: Option<i64>,
     options: &RunAgentOptions,
+    instruction: Option<Arc<Mutex<String>>>,
 ) -> QueueJobInfo {
     let kind = if options.discussion.is_some() {
         QueueJobKind::Discussion
@@ -2950,11 +3132,15 @@ fn queue_job_info(
     } else {
         QueueJobKind::Chat
     };
+    let editable = matches!(kind, QueueJobKind::Chat | QueueJobKind::Moderator);
     QueueJobInfo {
         agent_id: Some(agent.id),
         label: agent.name.clone(),
         kind,
-        cancelable: matches!(kind, QueueJobKind::Chat | QueueJobKind::Moderator),
+        cancelable: editable,
+        message_id: editable.then_some(options.source_message_id).flatten(),
+        instruction: editable.then_some(instruction).flatten(),
+        ticket: None,
     }
 }
 

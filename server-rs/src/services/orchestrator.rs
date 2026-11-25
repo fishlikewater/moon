@@ -502,6 +502,7 @@ impl OrchestratorEngine {
                     instruction,
                     Some(task_id),
                     options.clone(),
+                    None,
                     move || {
                         let pause = pause.clone();
                         async move { !pause.is_paused(room_id) }

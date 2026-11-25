@@ -13,7 +13,7 @@ use crate::domain::room::Room;
 use crate::domain::run::ContextPreview;
 use crate::domain::session::{AgentSession, RoomMemberSessionSettings, RoomSessionsResponse};
 use crate::error::{AppError, AppResult};
-use crate::queue::{QueueCancelError, QueueSnapshot};
+use crate::queue::{QueueCancelError, QueueJob, QueueSnapshot};
 use crate::routes::parse_json_body;
 use crate::services::{parse_id_label, value_to_id_string};
 use crate::AppState;
@@ -36,7 +36,11 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/api/rooms/{id}/queue/{job_id}",
-            delete(cancel_queue_job),
+            delete(cancel_queue_job).patch(edit_queue_job),
+        )
+        .route(
+            "/api/rooms/{id}/queue/{job_id}/promote",
+            post(promote_queue_job),
         )
         .route(
             "/api/rooms/{id}/members/{agent_id}/session-settings",
@@ -202,6 +206,45 @@ async fn cancel_queue_job(
             "该任务类型不支持队列取消，请使用对应的停止入口",
         )),
     }
+}
+
+/// 编辑排队中的用户消息；只同步纯文本正文与队列指令。
+async fn edit_queue_job(
+    State(state): State<AppState>,
+    Path((id, job_id)): Path<(String, String)>,
+    body: Bytes,
+) -> AppResult<Json<QueueJob>> {
+    let room_id = parse_id_label(&id, "房间")?;
+    if state.room_store.get_by_id(room_id).await?.is_none() {
+        return Err(AppError::not_found(format!("房间不存在：{room_id}")));
+    }
+    let job_id = parse_id_label(&job_id, "队列任务")? as u64;
+    let body = parse_json_body(&body)?;
+    let content = body
+        .get("content")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| AppError::validation("content 必须是字符串"))?;
+    Ok(Json(
+        state
+            .chat
+            .update_queued_message(room_id, job_id, content)
+            .await?,
+    ))
+}
+
+/// 把排队中的聊天/主持人任务移到队首。
+async fn promote_queue_job(
+    State(state): State<AppState>,
+    Path((id, job_id)): Path<(String, String)>,
+) -> AppResult<Json<QueueSnapshot>> {
+    let room_id = parse_id_label(&id, "房间")?;
+    if state.room_store.get_by_id(room_id).await?.is_none() {
+        return Err(AppError::not_found(format!("房间不存在：{room_id}")));
+    }
+    let job_id = parse_id_label(&job_id, "队列任务")? as u64;
+    Ok(Json(
+        state.chat.promote_queued_job(room_id, job_id).await?,
+    ))
 }
 
 async fn set_reuse_session(

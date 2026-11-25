@@ -493,6 +493,7 @@ impl WorkflowService {
                         skip_room_context: true,
                         ..RunAgentOptions::default()
                     },
+                    None,
                 ))?
                 .ok_or_else(|| AppError::constraint("智能体运行在排队阶段被取消"))?;
             if run.status != RunStatus::Succeeded {

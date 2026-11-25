@@ -245,6 +245,9 @@ async fn non_cancelable_queued_job_conflict_and_queue_order() {
                         label: "编排任务".to_string(),
                         kind: QueueJobKind::Task,
                         cancelable: false,
+                        message_id: None,
+                        instruction: None,
+                        ticket: None,
                     },
                     || async move {
                         started.add_permits(1);
@@ -267,6 +270,9 @@ async fn non_cancelable_queued_job_conflict_and_queue_order() {
                         label: "讨论".to_string(),
                         kind: QueueJobKind::Discussion,
                         cancelable: false,
+                        message_id: None,
+                        instruction: None,
+                        ticket: None,
                     },
                     || async {},
                 )

@@ -1,13 +1,14 @@
 //! 房间级串行运行队列。
 //!
 //! 不变量：同一房间同一时刻最多一个 harness 运行；不同房间互不阻塞。
-//! 使用 `tokio::sync::Mutex` 的公平等待保证 FIFO；`pending` 计数覆盖
-//! 排队与运行中，供会话归档/历史清理做 busy 拦截。
+//! 调度顺序由每个房间的显式 ticket 队列（`RoomSlot::order`）决定，
+//! 队首才去抢占房间锁；`pending` 计数覆盖排队与运行中，供会话归档/
+//! 历史清理做 busy 拦截。
 //!
 //! 受管入口 `enqueue_managed` 额外登记可见任务快照，并允许在任务尚未
-//! 开跑前取消；取消只阻止 job 执行，不改变串行与公平等待语义。
+//! 开跑前取消；取消只阻止 job 执行，不改变串行与 FIFO 语义。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -74,6 +75,12 @@ pub struct QueueJobInfo {
     pub label: String,
     pub kind: QueueJobKind,
     pub cancelable: bool,
+    /// 触发本次运行的用户消息 id；只有 chat/moderator 任务携带。
+    pub message_id: Option<i64>,
+    /// 可编辑任务的最新指令槽；运行开始时读取，编辑排队消息时更新。
+    pub instruction: Option<Arc<Mutex<String>>>,
+    /// 调用方已通过 `reserve` 预登记的调度 ticket；用于保证消息处理顺序。
+    pub ticket: Option<u64>,
 }
 
 /// 队列快照中的单个任务；字段直接序列化为前端类型。
@@ -86,10 +93,12 @@ pub struct QueueJob {
     pub label: String,
     pub kind: QueueJobKind,
     pub state: QueueJobState,
-    /// 运行中为 0；排队任务从 1 开始，按入队顺序递增。
+    /// 运行中为 0；排队任务从 1 开始，按调度顺序递增。
     pub position: usize,
     pub enqueued_at: i64,
     pub started_at: Option<i64>,
+    /// 触发本次运行的用户消息 id；非聊天/主持人任务为 None。
+    pub message_id: Option<i64>,
 }
 
 /// 房间队列快照。
@@ -108,6 +117,7 @@ pub struct PersistJobSpec {
     pub row_id: Option<i64>,
     pub instruction: String,
     pub moderator_trigger_message_id: Option<i64>,
+    pub message_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,18 +137,132 @@ struct JobEntry {
     state: QueueJobState,
     enqueued_at: i64,
     started_at: Option<i64>,
+    message_id: Option<i64>,
+    /// 可编辑任务的最新指令；运行闭包通过该槽读取编辑结果。
+    instruction: Option<Arc<Mutex<String>>>,
     cancel: Arc<AtomicBool>,
     /// 对应 `room_queue_jobs.id`；未持久化任务为 None。
     persist_row: Option<i64>,
 }
 
 struct RoomSlot {
-    lock: tokio::sync::Mutex<()>,
+    lock: Arc<tokio::sync::Mutex<()>>,
     pending: AtomicUsize,
     jobs: Mutex<HashMap<u64, JobEntry>>,
+    /// 显式调度顺序：只有队首任务才会尝试抢占 `lock`。
+    order: Mutex<VecDeque<u64>>,
     next_id: AtomicU64,
     paused: AtomicBool,
+    /// 顺序、锁与暂停状态变化时唤醒所有等待者；等待者重新竞争。
     resume: tokio::sync::Notify,
+}
+
+/// 受管任务的启动判定：顺序位与运行中状态在同一临界区切换，避免
+/// 「快照显示 A 是下一条、实际先跑 B」。
+enum StartDecision {
+    Running,
+    Cancelled,
+    NotHead,
+}
+
+/// 房间锁租约：先释放锁再唤醒等待者，避免被唤醒者抢在析构前重试失败。
+struct Lease {
+    guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+    slot: Arc<RoomSlot>,
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        drop(self.guard.take());
+        self.slot.resume.notify_waiters();
+    }
+}
+
+impl RoomSlot {
+    /// 把任务登记进显式顺序队列；调用方随后等待自己成为队首。
+    fn register(&self, id: u64) {
+        self.order
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .push_back(id);
+        self.resume.notify_waiters();
+    }
+
+    /// 把任务移出顺序队列；已自行离开（或从未登记）时无操作。
+    fn remove_ticket(&self, id: u64) {
+        let mut order = self.order.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(position) = order.iter().position(|ticket| *ticket == id) {
+            order.remove(position);
+        }
+        drop(order);
+        self.resume.notify_waiters();
+    }
+
+    fn is_head(&self, id: u64) -> bool {
+        self.order
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .front()
+            == Some(&id)
+    }
+
+    /// 等待成为队首并拿到房间锁；无取消语义的入口使用。
+    async fn acquire(self: &Arc<Self>, id: u64) -> Lease {
+        loop {
+            // 先注册通知再检查条件，避免检查与 await 之间丢掉唤醒。
+            let notified = self.resume.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.is_head(id) {
+                if let Ok(guard) = self.lock.clone().try_lock_owned() {
+                    return Lease {
+                        guard: Some(guard),
+                        slot: self.clone(),
+                    };
+                }
+            }
+            notified.await;
+        }
+    }
+
+    /// 等待成为队首并拿到房间锁；等待期间被取消时返回 None。
+    async fn acquire_or_cancelled(
+        self: &Arc<Self>,
+        id: u64,
+        cancel: &AtomicBool,
+    ) -> Option<Lease> {
+        loop {
+            let notified = self.resume.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if cancel.load(Ordering::SeqCst) {
+                self.remove_ticket(id);
+                return None;
+            }
+            if self.is_head(id) {
+                if let Ok(guard) = self.lock.clone().try_lock_owned() {
+                    return Some(Lease {
+                        guard: Some(guard),
+                        slot: self.clone(),
+                    });
+                }
+            }
+            notified.await;
+        }
+    }
+
+    /// 等一次唤醒；返回后由调用方重新检查暂停/取消条件。
+    async fn wait_resume(&self, cancel: Option<&AtomicBool>) {
+        let notified = self.resume.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if !self.paused.load(Ordering::SeqCst)
+            || cancel.is_some_and(|cancel| cancel.load(Ordering::SeqCst))
+        {
+            return;
+        }
+        notified.await;
+    }
 }
 
 #[derive(Default)]
@@ -171,9 +295,10 @@ impl RoomRunQueue {
             .entry(room_id)
             .or_insert_with(|| {
                 Arc::new(RoomSlot {
-                    lock: tokio::sync::Mutex::new(()),
+                    lock: Arc::new(tokio::sync::Mutex::new(())),
                     pending: AtomicUsize::new(0),
                     jobs: Mutex::new(HashMap::new()),
+                    order: Mutex::new(VecDeque::new()),
                     next_id: AtomicU64::new(1),
                     paused: AtomicBool::new(false),
                     resume: tokio::sync::Notify::new(),
@@ -197,8 +322,8 @@ impl RoomRunQueue {
         let slot = self.slot(room_id);
         slot.paused.store(paused, Ordering::SeqCst);
         if !paused {
-            // 只允许一个任务持有房间锁等待闸门，notify_one 足够且不会丢唤醒。
-            slot.resume.notify_one();
+            // 获取锁与暂停闸门的等待者都在同一个通知上重新竞争。
+            slot.resume.notify_waiters();
         }
         Ok(self.snapshot(room_id))
     }
@@ -214,7 +339,14 @@ impl RoomRunQueue {
         let slot = self.slot(room_id);
         slot.pending.fetch_add(1, Ordering::SeqCst);
         let _pending = PendingGuard(slot.clone());
-        let _guard = slot.lock.lock().await;
+        let id = slot.next_id.fetch_add(1, Ordering::SeqCst);
+        slot.register(id);
+        let _ticket = TicketGuard {
+            slot: slot.clone(),
+            id,
+        };
+        let _lease = slot.acquire(id).await;
+        slot.remove_ticket(id);
         job().await
     }
 
@@ -236,7 +368,14 @@ impl RoomRunQueue {
         let slot = self.slot(room_id);
         slot.pending.fetch_add(1, Ordering::SeqCst);
         let _pending = PendingGuard(slot.clone());
-        let _guard = slot.lock.lock().await;
+        let id = slot.next_id.fetch_add(1, Ordering::SeqCst);
+        slot.register(id);
+        let _ticket = TicketGuard {
+            slot: slot.clone(),
+            id,
+        };
+        let _lease = slot.acquire(id).await;
+        slot.remove_ticket(id);
         if !should_run().await {
             return None;
         }
@@ -293,7 +432,16 @@ impl RoomRunQueue {
         F: FnOnce() -> Fut,
         Fut: Future<Output = T>,
     {
-        let row_id = self.persist_row(room_id, &info, spec).await?;
+        let row_id = match self.persist_row(room_id, &info, spec).await {
+            Ok(row_id) => row_id,
+            Err(error) => {
+                // 预留 ticket 后落库失败：释放顺序位，避免后续任务被卡住。
+                if let Some(ticket) = info.ticket {
+                    self.slot(room_id).remove_ticket(ticket);
+                }
+                return Err(error);
+            }
+        };
         let result = self
             .enqueue_managed_inner(room_id, info, Some(row_id), None, || async { true }, job)
             .await;
@@ -353,6 +501,7 @@ impl RoomRunQueue {
                         kind: info.kind.as_str().to_string(),
                         instruction: spec.instruction,
                         moderator_trigger_message_id: spec.moderator_trigger_message_id,
+                        message_id: spec.message_id,
                         enqueued_at: now_ms(),
                     })
                     .await?)
@@ -379,7 +528,14 @@ impl RoomRunQueue {
         Fut: Future<Output = T>,
     {
         let slot = self.slot(room_id);
-        let id = slot.next_id.fetch_add(1, Ordering::SeqCst);
+        let id = match info.ticket {
+            Some(id) => id,
+            None => {
+                let id = slot.next_id.fetch_add(1, Ordering::SeqCst);
+                slot.register(id);
+                id
+            }
+        };
         let cancel = Arc::new(AtomicBool::new(false));
         {
             let mut jobs = slot.jobs.lock().unwrap_or_else(|error| error.into_inner());
@@ -395,6 +551,8 @@ impl RoomRunQueue {
                     state: QueueJobState::Queued,
                     enqueued_at: now_ms(),
                     started_at: None,
+                    message_id: info.message_id,
+                    instruction: info.instruction,
                     cancel: cancel.clone(),
                     persist_row,
                 },
@@ -408,40 +566,68 @@ impl RoomRunQueue {
         slot.pending.fetch_add(1, Ordering::SeqCst);
         let _pending = PendingGuard(slot.clone());
 
-        // 公平 Mutex 在第一次 poll 时才把当前任务登记进等待队列；恢复任务
-        // 在这一步之后通知驱动，才能确定下一行一定排在自己后面。
-        let mut lock = std::pin::pin!(slot.lock.lock());
-        let _guard = if let Some(waiting) = waiting {
-            let mut waiting = Some(waiting);
-            std::future::poll_fn(|context| {
-                let poll = lock.as_mut().poll(context);
-                if let Some(sender) = waiting.take() {
-                    let _ = sender.send(());
-                }
-                poll
-            })
-            .await
-        } else {
-            lock.as_mut().await
+        // 顺序位已在入口预登记（reserve）或由上面的 None 分支登记；
+        // 这里只建立移除兜底。恢复驱动在本行登记后收到通知，因此下一行
+        // 一定排在本行之后，恢复顺序不受 tokio 调度影响。
+        let _ticket = TicketGuard {
+            slot: slot.clone(),
+            id,
         };
-        // 暂停期间由第一个排到的任务持有房间锁等待，后续任务在公平
-        // Mutex 上排队；取消也要能唤醒等待者，避免暂停时无法释放锁。
-        while slot.paused.load(Ordering::SeqCst) && !cancel.load(Ordering::SeqCst) {
-            slot.resume.notified().await;
+        if let Some(sender) = waiting {
+            let _ = sender.send(());
         }
-        let started = {
-            let mut jobs = slot.jobs.lock().unwrap_or_else(|error| error.into_inner());
-            match jobs.get_mut(&id) {
-                Some(entry) if !entry.cancel.load(Ordering::SeqCst) => {
-                    entry.state = QueueJobState::Running;
-                    entry.started_at = Some(now_ms());
-                    true
+        // 拿到锁不等于轮到自己：暂停期间 promote 可以把别的任务插到前面，
+        // 因此出队与切换运行中必须在同一临界区完成。
+        let _lease = loop {
+            let Some(lease) = slot.acquire_or_cancelled(id, &cancel).await else {
+                // 取消早于获得房间锁：cancel 已删除快照与持久化行。
+                self.delete_persisted(persist_row).await;
+                return None;
+            };
+            // 暂停期间由队首持有房间锁等待，后续任务都在 order 中排在其后；
+            // 取消也要能唤醒等待者，避免暂停时无法释放锁。
+            while slot.paused.load(Ordering::SeqCst) && !cancel.load(Ordering::SeqCst) {
+                slot.wait_resume(Some(&cancel)).await;
+            }
+            if cancel.load(Ordering::SeqCst) {
+                drop(lease);
+                self.delete_persisted(persist_row).await;
+                return None;
+            }
+            let decision = {
+                let mut jobs = slot.jobs.lock().unwrap_or_else(|error| error.into_inner());
+                match jobs.get_mut(&id) {
+                    Some(entry) if !entry.cancel.load(Ordering::SeqCst) => {
+                        let mut order = slot.order.lock().unwrap_or_else(|error| error.into_inner());
+                        if order.front() != Some(&id) {
+                            StartDecision::NotHead
+                        } else {
+                            order.pop_front();
+                            drop(order);
+                            entry.state = QueueJobState::Running;
+                            entry.started_at = Some(now_ms());
+                            StartDecision::Running
+                        }
+                    }
+                    // 已被取消：entry 已被 cancel 移除。
+                    _ => StartDecision::Cancelled,
                 }
-                // 已被取消：entry 已被 cancel 移除。
-                _ => false,
+            };
+            match decision {
+                StartDecision::Running => break lease,
+                StartDecision::NotHead => {
+                    // 暂停闸门期间被插队：让出房间锁，按新顺序重新竞争。
+                    drop(lease);
+                }
+                StartDecision::Cancelled => {
+                    drop(lease);
+                    self.delete_persisted(persist_row).await;
+                    remove_job(&slot, id);
+                    return None;
+                }
             }
         };
-        if !started || !should_run().await {
+        if !should_run().await {
             self.delete_persisted(persist_row).await;
             remove_job(&slot, id);
             return None;
@@ -479,11 +665,28 @@ impl RoomRunQueue {
                     position: 0,
                     enqueued_at: entry.enqueued_at,
                     started_at: entry.started_at,
+                    message_id: entry.message_id,
                 })
                 .collect()
         };
-        // id 与入队顺序一致；同一毫秒入队也能稳定排序。
-        entries.sort_by_key(|job| (job.state == QueueJobState::Queued, job.id));
+        // 排队顺序来自显式 ticket 队列；不在 order 中的排队任务只可能
+        // 处于「已拿到锁、即将切换运行中」的瞬间，按 id 排在最后。
+        let order_index: HashMap<u64, usize> = slot
+            .order
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .iter()
+            .enumerate()
+            .map(|(index, id)| (*id, index))
+            .collect();
+        entries.sort_by_key(|job| match job.state {
+            QueueJobState::Running => (0, 0, job.id),
+            QueueJobState::Queued => (
+                1,
+                order_index.get(&job.id).copied().unwrap_or(usize::MAX),
+                job.id,
+            ),
+        });
         let mut position = 0;
         for job in &mut entries {
             if job.state == QueueJobState::Queued {
@@ -496,6 +699,61 @@ impl RoomRunQueue {
             paused: slot.paused.load(Ordering::SeqCst),
             jobs: entries,
         }
+    }
+
+    /// 预登记一个调度 ticket；调用方随后把它交给受管入口，保证多个任务
+    /// 按调用方观察到的顺序启动（消息处理先到先排）。
+    pub fn reserve(&self, room_id: i64) -> u64 {
+        let slot = self.slot(room_id);
+        let id = slot.next_id.fetch_add(1, Ordering::SeqCst);
+        slot.register(id);
+        id
+    }
+
+    /// 单个排队/运行中任务的内存视图；不存在时返回 None。
+    ///
+    /// 复用快照以保证 `position` 与队列面板一致（排队从 1 开始）。
+    pub fn job(&self, room_id: i64, job_id: u64) -> Option<QueueJob> {
+        self.snapshot(room_id)
+            .jobs
+            .into_iter()
+            .find(|job| job.id == job_id)
+    }
+
+    /// 原子更新排队任务的最新指令，返回其持久化行 id。
+    ///
+    /// 与取消同一边界：运行中返回 `Running`，任务已离开排队返回
+    /// `NotFound`；指令槽缺失（非可编辑入口）返回 `NotCancelable`。
+    pub fn update_instruction(
+        &self,
+        room_id: i64,
+        job_id: u64,
+        instruction: &str,
+    ) -> Result<Option<i64>, QueueCancelError> {
+        let slot = {
+            let slots = self.slots.lock().unwrap_or_else(|error| error.into_inner());
+            slots.get(&room_id).cloned()
+        };
+        let Some(slot) = slot else {
+            return Err(QueueCancelError::NotFound);
+        };
+        let jobs = slot.jobs.lock().unwrap_or_else(|error| error.into_inner());
+        let Some(entry) = jobs.get(&job_id) else {
+            return Err(QueueCancelError::NotFound);
+        };
+        if entry.state == QueueJobState::Running {
+            return Err(QueueCancelError::Running);
+        }
+        if !entry.cancelable {
+            return Err(QueueCancelError::NotCancelable);
+        }
+        let Some(instruction_slot) = entry.instruction.as_ref() else {
+            return Err(QueueCancelError::NotCancelable);
+        };
+        *instruction_slot
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = instruction.to_string();
+        Ok(entry.persist_row)
     }
 
     /// 取消仍在排队的任务；运行中或不可取消时返回错误，未知任务也是错误。
@@ -524,8 +782,47 @@ impl RoomRunQueue {
             }
         };
         // 等待闸门的任务可能正持有房间锁：唤醒后它会看到取消标志并释放锁。
-        slot.resume.notify_one();
+        slot.remove_ticket(job_id);
+        slot.resume.notify_waiters();
         self.delete_persisted(persist_row).await;
+        Ok(())
+    }
+
+    /// 把排队中的任务移到队首；已是队首时幂等返回。
+    ///
+    /// 只调整下一条启动顺序，不中断运行中的任务。
+    pub async fn promote(&self, room_id: i64, job_id: u64) -> Result<(), QueueCancelError> {
+        let slot = {
+            let slots = self.slots.lock().unwrap_or_else(|error| error.into_inner());
+            slots.get(&room_id).cloned()
+        };
+        let Some(slot) = slot else {
+            return Err(QueueCancelError::NotFound);
+        };
+        {
+            let jobs = slot.jobs.lock().unwrap_or_else(|error| error.into_inner());
+            let Some(entry) = jobs.get(&job_id) else {
+                return Err(QueueCancelError::NotFound);
+            };
+            match entry.state {
+                QueueJobState::Running => return Err(QueueCancelError::Running),
+                QueueJobState::Queued if !entry.cancelable => {
+                    return Err(QueueCancelError::NotCancelable)
+                }
+                QueueJobState::Queued => {}
+            }
+        }
+        let mut order = slot.order.lock().unwrap_or_else(|error| error.into_inner());
+        let Some(position) = order.iter().position(|ticket| *ticket == job_id) else {
+            // 已拿到房间锁、即将切换运行中的任务不再接受排序调整。
+            return Err(QueueCancelError::Running);
+        };
+        if position > 0 {
+            order.remove(position);
+            order.push_front(job_id);
+        }
+        drop(order);
+        slot.resume.notify_waiters();
         Ok(())
     }
 
@@ -562,6 +859,17 @@ impl Drop for PendingGuard {
     }
 }
 
+struct TicketGuard {
+    slot: Arc<RoomSlot>,
+    id: u64,
+}
+
+impl Drop for TicketGuard {
+    fn drop(&mut self) {
+        self.slot.remove_ticket(self.id);
+    }
+}
+
 struct JobGuard {
     slot: Arc<RoomSlot>,
     id: u64,
@@ -593,6 +901,9 @@ mod tests {
             label: label.to_string(),
             kind: QueueJobKind::Chat,
             cancelable,
+            message_id: None,
+            instruction: None,
+            ticket: None,
         }
     }
 
@@ -929,5 +1240,106 @@ mod tests {
         second.await.unwrap().unwrap();
         assert!(second_ran.load(Ordering::SeqCst));
         assert!(job_snapshot(&queue, 7).is_empty());
+    }
+
+    #[tokio::test]
+    async fn promote_moves_job_to_front_and_reports_errors() {
+        let queue = Arc::new(RoomRunQueue::new());
+        let (release, wait) = tokio::sync::oneshot::channel::<()>();
+        let wait = Arc::new(tokio::sync::Mutex::new(Some(wait)));
+        let ran: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+
+        let first = {
+            let queue = queue.clone();
+            let wait = wait.clone();
+            tokio::spawn(async move {
+                queue
+                    .enqueue_managed(8, info("甲", true), || async move {
+                        let wait = wait.lock().await.take().unwrap();
+                        let _ = wait.await;
+                    })
+                    .await
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(10)).await;
+
+        let mut handles = Vec::new();
+        for label in ["乙", "丙"] {
+            let queue = queue.clone();
+            let ran = ran.clone();
+            handles.push(tokio::spawn(async move {
+                queue
+                    .enqueue_managed(8, info(label, true), || async move {
+                        ran.lock().unwrap().push(label);
+                    })
+                    .await
+            }));
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        let jobs = job_snapshot(&queue, 8);
+        let running_id = jobs.iter().find(|job| job.label == "甲").unwrap().id;
+        let third_id = jobs.iter().find(|job| job.label == "丙").unwrap().id;
+        assert_eq!(
+            queue.promote(8, running_id).await,
+            Err(QueueCancelError::Running),
+            "运行中任务不能插队"
+        );
+        assert_eq!(
+            queue.promote(8, 9999).await,
+            Err(QueueCancelError::NotFound)
+        );
+
+        queue.promote(8, third_id).await.unwrap();
+        let labels: Vec<String> = job_snapshot(&queue, 8)
+            .into_iter()
+            .filter(|job| job.state == QueueJobState::Queued)
+            .map(|job| job.label)
+            .collect();
+        assert_eq!(labels, ["丙", "乙"], "插队后应按新顺序排列");
+        assert_eq!(
+            queue.promote(8, third_id).await,
+            Ok(()),
+            "已是队首时插队幂等"
+        );
+
+        release.send(()).unwrap();
+        first.await.unwrap().unwrap();
+        for handle in handles {
+            handle.await.unwrap().unwrap();
+        }
+        assert_eq!(*ran.lock().unwrap(), ["丙", "乙"], "插队改变实际启动顺序");
+    }
+
+    #[tokio::test]
+    async fn snapshot_exposes_source_message_id() {
+        let queue = Arc::new(RoomRunQueue::new());
+        let (release, wait) = tokio::sync::oneshot::channel::<()>();
+        let wait = Arc::new(tokio::sync::Mutex::new(Some(wait)));
+
+        let job = {
+            let queue = queue.clone();
+            let wait = wait.clone();
+            tokio::spawn(async move {
+                queue
+                    .enqueue_managed(
+                        9,
+                        QueueJobInfo {
+                            message_id: Some(42),
+                            ..info("甲", true)
+                        },
+                        || async move {
+                            let wait = wait.lock().await.take().unwrap();
+                            let _ = wait.await;
+                        },
+                    )
+                    .await
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert_eq!(job_snapshot(&queue, 9)[0].message_id, Some(42));
+
+        release.send(()).unwrap();
+        job.await.unwrap().unwrap();
     }
 }

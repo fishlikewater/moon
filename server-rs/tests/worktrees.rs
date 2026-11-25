@@ -142,6 +142,7 @@ async fn activation_creates_worktree_and_runs_use_it() {
             "写文件",
             Some(task_id),
             RunAgentOptions::default(),
+            None,
         )
         .await
         .unwrap()
@@ -366,6 +367,7 @@ async fn checkpoints_and_revert_stay_inside_task_worktree() {
             "写文件",
             Some(task_id),
             RunAgentOptions::default(),
+            None,
         )
         .await
         .unwrap()
@@ -460,6 +462,7 @@ async fn leftover_unregistered_worktree_degrades_and_cleans_up() {
             "写文件",
             Some(task_id),
             RunAgentOptions::default(),
+            None,
         )
         .await
         .unwrap()
@@ -525,6 +528,7 @@ async fn revert_after_worktree_cleanup_fails_closed() {
             "写文件",
             Some(task_id),
             RunAgentOptions::default(),
+            None,
         )
         .await
         .unwrap()

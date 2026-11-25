@@ -2825,6 +2825,23 @@ svg {
   font-size: 12px;
 }
 
+.queue-item-excerpt {
+  margin: 0;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue-item-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
 .queue-agent {
   overflow: hidden;
   color: var(--color-text);
@@ -5137,6 +5154,20 @@ svg {
 .mention-chip.is-moderator {
   border-color: var(--color-primary-border);
   background: var(--color-primary-soft);
+}
+
+/* 编辑排队消息时的提示条：说明保存范围并提供取消。 */
+.composer-editing {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  background: var(--color-primary-soft);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
 }
 
 /* ZCode 风格输入框：附件、文本与发送按钮都在同一圆角边框内。 */

@@ -5,6 +5,8 @@ export type MessageMenuOptions = {
   canReply: boolean;
   canReact: boolean;
   runId: number | null;
+  /** 智能体消息的成员名；提供时菜单增加「与 <成员> 边聊」。 */
+  sideChatLabel?: string | null;
 };
 
 export type MessageMenuHandlers = {
@@ -13,6 +15,7 @@ export type MessageMenuHandlers = {
   onCopyLink: () => void;
   onToggleReaction: (emoji: string) => void;
   onInspectRun: () => void;
+  onSideChat?: () => void;
 };
 
 /** 消息锚点与消息 article 的 `id` 保持一致：`#message-<id>`。 */
@@ -40,6 +43,18 @@ export function buildMessageMenuItems(
       id: "reply",
       label: "回复",
       onSelect: handlers.onReply,
+    });
+  }
+  if (
+    options.sideChatLabel != null &&
+    options.sideChatLabel.trim() !== "" &&
+    handlers.onSideChat !== undefined
+  ) {
+    items.push({
+      kind: "item",
+      id: "side-chat",
+      label: `与 ${options.sideChatLabel} 边聊`,
+      onSelect: handlers.onSideChat,
     });
   }
   items.push({

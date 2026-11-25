@@ -11,7 +11,7 @@ use sqlx::{Row, SqlitePool, Transaction};
 
 use crate::error::AppResult;
 
-pub const LATEST_VERSION: i64 = 33;
+pub const LATEST_VERSION: i64 = 34;
 
 enum Step {
     /// 一段可包含多条语句的 DDL/DML。
@@ -424,6 +424,15 @@ const MIGRATIONS: &[Migration] = &[
         // v33：工作流触发器凭据与投递幂等；凭据只存哈希，房间删除级联清理。
         version: 33,
         steps: &[Step::Sql(V33_WORKFLOW_TRIGGERS)],
+    },
+    Migration {
+        // v34：队列任务关联触发它的用户消息；编辑排队消息需要稳定定位。
+        version: 34,
+        steps: &[Step::AddColumn {
+            table: "room_queue_jobs",
+            column: "message_id",
+            definition: "INTEGER",
+        }],
     },
 ];
 

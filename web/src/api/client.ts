@@ -28,6 +28,7 @@ import type {
   ModelConfig,
   PairingCode,
   PairingResponse,
+  QueueJob,
   QueueSnapshot,
   RemoteDevice,
   RemoteScope,
@@ -457,6 +458,22 @@ export const api = {
       requestJson<void>(`/api/rooms/${id}/queue/${jobId}`, {
         method: "DELETE",
       }),
+    /** 编辑排队中的纯文本用户消息；运行中 409，附件/回复引用 400。 */
+    patchQueueJob: (
+      id: number,
+      jobId: number,
+      content: string,
+    ): Promise<QueueJob> =>
+      requestJson<QueueJob>(`/api/rooms/${id}/queue/${jobId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ content }),
+      }),
+    /** 把排队中的聊天/主持人任务移到队首。 */
+    promoteQueueJob: (id: number, jobId: number): Promise<QueueSnapshot> =>
+      requestJson<QueueSnapshot>(
+        `/api/rooms/${id}/queue/${jobId}/promote`,
+        { method: "POST" },
+      ),
     /** 房间与成员智能体工作区的只读文件清单。 */
     files: (id: number): Promise<RoomFiles> =>
       requestJson<RoomFiles>(`/api/rooms/${id}/files`),

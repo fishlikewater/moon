@@ -8,8 +8,328 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Message } from "@moon/shared";
-import { MessageCard } from "./RoomPage";
+import type { Agent, Message, QueueJob, QueueSnapshot, Room } from "@moon/shared";
+import RoomPage, { MessageCard, RoomQueueList } from "./RoomPage";
+
+// 房间页整页渲染只替换网络与聊天状态机；队列、composer、路由行为保持真实接线。
+const pageEnv = vi.hoisted(() => {
+  const navigate = vi.fn();
+  const setChrome = vi.fn();
+  const messages = [
+    {
+      id: 10,
+      roomId: 1,
+      seq: 1,
+      senderType: "user",
+      senderAgentId: null,
+      status: "final",
+      kind: "reply",
+      runId: null,
+      content: "第一条待编辑",
+      taskId: null,
+      createdAt: 1,
+    },
+    {
+      id: 11,
+      roomId: 1,
+      seq: 2,
+      senderType: "user",
+      senderAgentId: null,
+      status: "final",
+      kind: "reply",
+      runId: null,
+      content: "第二条待插队",
+      taskId: null,
+      createdAt: 2,
+    },
+  ];
+  const initialQueue = {
+    roomId: 1,
+    paused: false,
+    jobs: [
+      {
+        id: 2,
+        roomId: 1,
+        agentId: 2,
+        label: "成员2",
+        kind: "chat",
+        state: "queued",
+        position: 1,
+        enqueuedAt: 1_000,
+        startedAt: null,
+        messageId: 10,
+      },
+      {
+        id: 3,
+        roomId: 1,
+        agentId: 2,
+        label: "成员2",
+        kind: "chat",
+        state: "queued",
+        position: 2,
+        enqueuedAt: 2_000,
+        startedAt: null,
+        messageId: 11,
+      },
+    ],
+  };
+  const chat = {
+    messages,
+    setMessages: vi.fn(),
+    messagesRef: { current: messages },
+    activeRuns: [],
+    runDurations: {},
+    runIdByMessageId: {},
+    announcement: null,
+    unseenCount: 0,
+    pendingInteractions: [],
+    resolveInteraction: vi.fn(),
+    stickToBottom: true,
+    runningCount: 0,
+    contextRefreshKey: 0,
+    queueRefreshKey: 0,
+    filesRefreshKey: 0,
+    historyLoading: false,
+    connected: true,
+    refreshQueue: vi.fn(),
+    refreshFiles: vi.fn(),
+    listRef: { current: null },
+    onListScroll: vi.fn(),
+    onMessageLayout: vi.fn(),
+    jumpToLatest: vi.fn(),
+    resetStick: vi.fn(),
+    mergeMessage: vi.fn(),
+    reloadMessages: vi.fn(async () => {}),
+  };
+  const room = {
+    id: 1,
+    name: "测试房间",
+    roomType: "group",
+    workspaceDir: "E:/workspace/room-1",
+    workspaceDirs: ["E:/workspace/room-1"],
+    moderatorAgentId: null,
+    memberIds: [2],
+    replyMode: "mentions",
+    discussionMaxRounds: 3,
+    permissionMode: "auto",
+    createdAt: 1,
+    lastActivityAt: null,
+  };
+  const agent = {
+    id: 2,
+    name: "成员2",
+    persona: "",
+    harness: "fake",
+    customHarnessId: null,
+    workspaceDir: null,
+    modelConfig: null,
+    builtinRole: null,
+    createdAt: 1,
+  };
+  const patchQueueJob = vi.fn(async () => initialQueue.jobs[0]);
+  const promoteQueueJob = vi.fn(async () => initialQueue);
+  const cancelQueueJob = vi.fn(async () => {});
+  const setQueuePaused = vi.fn(async () => initialQueue);
+  return {
+    navigate,
+    setChrome,
+    messages,
+    initialQueue,
+    chat,
+    room,
+    agent,
+    patchQueueJob,
+    promoteQueueJob,
+    cancelQueueJob,
+    setQueuePaused,
+  };
+});
+
+vi.mock("react-router-dom", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react-router-dom")>();
+  const { createElement } = await import("react");
+  return {
+    ...actual,
+    Link: (props: { to?: unknown; children?: unknown }) =>
+      createElement(
+        "a",
+        { href: typeof props.to === "string" ? props.to : "/" },
+        props.children as never,
+      ),
+    useParams: () => ({ id: "1" }),
+    useNavigate: () => pageEnv.navigate,
+  };
+});
+
+vi.mock("../hooks/useRoomChat", () => ({
+  isEventForRoom: () => true,
+  mergeMessages: (value: unknown) => value,
+  useRoomChat: () => pageEnv.chat,
+}));
+
+vi.mock("../components/layout/roomChrome", () => ({
+  buildRoomChrome: () => null,
+  useRoomChrome: () => ({ setChrome: pageEnv.setChrome }),
+}));
+
+vi.mock("../api/client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api/client")>();
+  return {
+    ...actual,
+    api: {
+      ...actual.api,
+      rooms: {
+        ...actual.api.rooms,
+        list: async () => [pageEnv.room as Room],
+        queue: async () => pageEnv.initialQueue,
+        files: async () => ({ roomId: 1, roots: [] }),
+        contextPreview: async () => ({
+          enabled: true,
+          budgetChars: 1_000,
+          rawChars: 10,
+          effectiveChars: 10,
+          estimatedTokens: 3,
+          includedMessages: 2,
+          compressedMessages: 0,
+          omittedMessages: 0,
+          sessionReused: false,
+        }),
+        patchQueueJob: pageEnv.patchQueueJob,
+        promoteQueueJob: pageEnv.promoteQueueJob,
+        cancelQueueJob: pageEnv.cancelQueueJob,
+        setQueuePaused: pageEnv.setQueuePaused,
+      },
+      agents: {
+        ...actual.api.agents,
+        list: async () => [pageEnv.agent as Agent],
+      },
+      discussions: {
+        ...actual.api.discussions,
+        latest: async () => null,
+      },
+      collaborations: {
+        ...actual.api.collaborations,
+        latest: async () => null,
+      },
+      settings: {
+        ...actual.api.settings,
+        get: async () => ({
+          settings: {
+            attachmentMaxFileBytes: 10_485_760,
+            attachmentMaxFilesPerMessage: 10,
+          },
+        }),
+      },
+    },
+  };
+});
+
+// 整页渲染需要队列面板里两条任务都能被识别为可编辑/可插队。
+describe("RoomPage 队列编辑与插队接线", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+    vi.unstubAllGlobals();
+    window.localStorage.clear();
+  });
+
+  async function renderRoomPage() {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    render(<RoomPage />);
+    fireEvent.click(await screen.findByRole("tab", { name: /队列/ }));
+    const panel = await screen.findByRole("tabpanel", { name: /队列/ });
+    await within(panel).findByText("第一条待编辑");
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    return { panel, textarea };
+  }
+
+  it("编辑回填消息内容，保存调用 PATCH 后退出编辑并刷新", async () => {
+    const { panel, textarea } = await renderRoomPage();
+    const first = within(panel).getAllByRole("listitem")[0];
+
+    fireEvent.click(within(first).getByRole("button", { name: "编辑" }));
+
+    expect(textarea.value).toBe("第一条待编辑");
+    expect(screen.getByText(/正在编辑排队消息 #2/)).toBeTruthy();
+    expect(within(first).getByRole("button", { name: "编辑中" })).toBeTruthy();
+
+    fireEvent.change(textarea, { target: { value: "  第一条改后  " } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() =>
+      expect(pageEnv.patchQueueJob).toHaveBeenCalledWith(1, 2, "第一条改后"),
+    );
+    expect(pageEnv.chat.refreshQueue).toHaveBeenCalled();
+    expect(pageEnv.chat.reloadMessages).toHaveBeenCalled();
+    await waitFor(() => expect(textarea.value).toBe(""));
+    expect(screen.queryByText(/正在编辑排队消息/)).toBeNull();
+  });
+
+  it("取消编辑恢复进入编辑前的草稿", async () => {
+    const { panel, textarea } = await renderRoomPage();
+    fireEvent.change(textarea, { target: { value: "未发送的草稿" } });
+
+    const second = within(panel).getAllByRole("listitem")[1];
+    fireEvent.click(within(second).getByRole("button", { name: "编辑" }));
+    expect(textarea.value).toBe("第二条待插队");
+
+    fireEvent.change(textarea, { target: { value: "临时改动" } });
+    fireEvent.click(screen.getByRole("button", { name: "取消编辑" }));
+
+    expect(textarea.value).toBe("未发送的草稿");
+    expect(screen.queryByText(/正在编辑排队消息/)).toBeNull();
+  });
+
+  it("插队按钮调用 promote 接口", async () => {
+    const { panel } = await renderRoomPage();
+    const second = within(panel).getAllByRole("listitem")[1];
+
+    fireEvent.click(within(second).getByRole("button", { name: "插队" }));
+
+    await waitFor(() =>
+      expect(pageEnv.promoteQueueJob).toHaveBeenCalledWith(1, 3),
+    );
+  });
+
+  it("保存失败保留编辑态并在 composer 上方显示错误", async () => {
+    pageEnv.patchQueueJob.mockRejectedValueOnce(
+      new Error("排队任务已开始运行，无法编辑"),
+    );
+    const { panel, textarea } = await renderRoomPage();
+    const first = within(panel).getAllByRole("listitem")[0];
+
+    fireEvent.click(within(first).getByRole("button", { name: "编辑" }));
+    fireEvent.change(textarea, { target: { value: "改后内容" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("排队任务已开始运行，无法编辑");
+    expect(screen.getByText(/正在编辑排队消息 #2/)).toBeTruthy();
+  });
+
+  it("空输入时连续 ArrowUp 调回更早提示，ArrowDown 逐条前进", async () => {
+    const { textarea } = await renderRoomPage();
+
+    fireEvent.keyDown(textarea, { key: "ArrowUp" });
+    expect(textarea.value).toBe("第二条待插队");
+
+    fireEvent.keyDown(textarea, { key: "ArrowUp" });
+    expect(textarea.value).toBe("第一条待编辑");
+
+    fireEvent.keyDown(textarea, { key: "ArrowDown" });
+    expect(textarea.value).toBe("第二条待插队");
+
+    fireEvent.keyDown(textarea, { key: "ArrowDown" });
+    expect(textarea.value).toBe("");
+  });
+});
 
 function message(overrides: Partial<Message> = {}): Message {
   return {
@@ -31,10 +351,12 @@ function message(overrides: Partial<Message> = {}): Message {
 function renderCard(
   overrides: Partial<Message> = {},
   runId: number | null = null,
+  name = "我",
 ) {
   const handlers = {
     onInspectRun: vi.fn(),
     onReply: vi.fn(),
+    onSideChat: vi.fn(),
     onCopy: vi.fn(),
     onCopyLink: vi.fn(),
     onToggleReaction: vi.fn(),
@@ -44,7 +366,7 @@ function renderCard(
   render(
     <MessageCard
       message={message(overrides)}
-      name="我"
+      name={name}
       isContinuation={false}
       isModerator={false}
       moderatorId={null}
@@ -57,6 +379,7 @@ function renderCard(
       runId={runId}
       onInspectRun={handlers.onInspectRun}
       onReply={handlers.onReply}
+      onSideChat={handlers.onSideChat}
       onCopy={handlers.onCopy}
       onCopyLink={handlers.onCopyLink}
       onToggleReaction={handlers.onToggleReaction}
@@ -83,6 +406,129 @@ async function openMenu(article: HTMLElement): Promise<HTMLElement> {
   expect(notPrevented).toBe(false);
   return screen.findByRole("menu", { name: "消息操作" });
 }
+
+describe("RoomQueueList", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  function queueJob(
+    overrides: Partial<QueueJob> & Pick<QueueJob, "id" | "kind" | "state">,
+  ): QueueJob {
+    const base = {
+      roomId: 1,
+      agentId: 2,
+      label: `成员${overrides.id}`,
+      position: overrides.state === "running" ? 0 : 1,
+      enqueuedAt: 1_000,
+      startedAt: overrides.state === "running" ? 2_000 : null,
+      messageId: null,
+    };
+    return { ...base, ...overrides };
+  }
+
+  function renderQueue(
+    queue: QueueSnapshot,
+    messages: Message[] = [],
+    editingJobId: number | null = null,
+  ) {
+    const handlers = {
+      onCancel: vi.fn(),
+      onPromote: vi.fn(),
+      onEdit: vi.fn(),
+    };
+    render(
+      <RoomQueueList
+        queue={queue}
+        messages={messages}
+        now={5_000}
+        cancellingJobId={null}
+        promotingJobId={null}
+        editingJobId={editingJobId}
+        editingBusy={false}
+        {...handlers}
+      />,
+    );
+    return handlers;
+  }
+
+  it("排队项显示摘要与编辑/插队，运行中不提供编辑/插队", () => {
+    const running = queueJob({ id: 1, kind: "chat", state: "running" });
+    const first = queueJob({
+      id: 2,
+      kind: "chat",
+      state: "queued",
+      position: 1,
+      messageId: 10,
+    });
+    const second = queueJob({
+      id: 3,
+      kind: "moderator",
+      state: "queued",
+      position: 2,
+      messageId: 11,
+    });
+    const handlers = renderQueue(
+      { roomId: 1, paused: false, jobs: [running, first, second] },
+      [
+        message({ id: 10, content: "第一条待编辑" }),
+        message({ id: 11, content: "第二条待插队" }),
+      ],
+    );
+
+    const items = screen.getAllByRole("listitem");
+    expect(items).toHaveLength(3);
+    expect(
+      within(items[0]).queryByRole("button", { name: "编辑" }),
+    ).toBeNull();
+    expect(
+      within(items[0]).queryByRole("button", { name: "插队" }),
+    ).toBeNull();
+    expect(within(items[1]).getByText("第一条待编辑")).toBeTruthy();
+    expect(
+      within(items[1]).getByRole("button", { name: "编辑" }),
+    ).toBeTruthy();
+    expect(
+      within(items[1]).queryByRole("button", { name: "插队" }),
+    ).toBeNull();
+    expect(
+      within(items[2]).getByRole("button", { name: "插队" }),
+    ).toBeTruthy();
+
+    fireEvent.click(within(items[1]).getByRole("button", { name: "编辑" }));
+    expect(handlers.onEdit).toHaveBeenCalledWith(first);
+    fireEvent.click(within(items[2]).getByRole("button", { name: "插队" }));
+    expect(handlers.onPromote).toHaveBeenCalledWith(3);
+  });
+
+  it("附件或回复引用消息不显示编辑按钮", () => {
+    const job = queueJob({
+      id: 2,
+      kind: "chat",
+      state: "queued",
+      messageId: 10,
+    });
+    renderQueue({ roomId: 1, paused: false, jobs: [job] }, [
+      message({
+        id: 10,
+        attachments: [
+          { id: 1, name: "a.txt", mimeType: "text/plain", size: 1, createdAt: 1 },
+        ],
+      }),
+    ]);
+
+    expect(screen.queryByRole("button", { name: "编辑" })).toBeNull();
+    expect(screen.getByRole("button", { name: "取消" })).toBeTruthy();
+  });
+
+  it("空队列按暂停状态显示不同文案", () => {
+    renderQueue({ roomId: 1, paused: false, jobs: [] });
+    expect(screen.getByText("队列空闲")).toBeTruthy();
+    cleanup();
+    renderQueue({ roomId: 1, paused: true, jobs: [] });
+    expect(screen.getByText("队列已暂停，暂无任务")).toBeTruthy();
+  });
+});
 
 describe("MessageCard 附件", () => {
   afterEach(() => {
@@ -130,6 +576,7 @@ describe("MessageCard 右键菜单", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("可交互消息暴露菜单语义并按 AC-002 顺序渲染菜单项", async () => {
@@ -233,5 +680,44 @@ describe("MessageCard 右键菜单", () => {
       within(menu).queryByRole("menuitem", { name: "执行详情" }),
     ).toBeNull();
     expect(within(menu).getAllByRole("separator")).toHaveLength(1);
+  });
+
+  it("智能体消息提供与成员边聊入口，用户消息不提供", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const agent = renderCard(
+      { senderType: "agent", senderAgentId: 7, content: "结论" },
+      7,
+      "小助手",
+    );
+    const actions = screen.getByRole("group", { name: "消息操作" });
+    expect(
+      within(actions).getByRole("button", { name: "与 小助手 边聊" }),
+    ).toBeTruthy();
+
+    const menu = await openMenu(agent.article);
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: "与 小助手 边聊" }),
+    );
+    expect(agent.onSideChat).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 301 }),
+    );
+
+    cleanup();
+    const user = renderCard({ senderType: "user" }, 7, "我");
+    const userActions = screen.getByRole("group", { name: "消息操作" });
+    expect(
+      within(userActions).queryByRole("button", { name: /边聊/ }),
+    ).toBeNull();
+    const userMenu = await openMenu(user.article);
+    expect(
+      within(userMenu).queryByRole("menuitem", { name: /边聊/ }),
+    ).toBeNull();
   });
 });

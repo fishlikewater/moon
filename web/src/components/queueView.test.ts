@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { QueueJob } from "@moon/shared";
+import type { Message, QueueJob } from "@moon/shared";
 import {
   canCancelQueueJob,
+  canEditQueueJob,
+  canPromoteQueueJob,
   formatWait,
   queueHeadline,
+  queueJobExcerpt,
   queueKindLabel,
   queueStateLabel,
   sortQueueJobs,
@@ -12,16 +15,30 @@ import {
 function job(
   overrides: Partial<QueueJob> & Pick<QueueJob, "id" | "kind" | "state">,
 ): QueueJob {
-  const base: QueueJob = {
-    id: overrides.id,
+  const base = {
     roomId: 1,
     agentId: 2,
     label: `任务${overrides.id}`,
-    kind: overrides.kind,
-    state: overrides.state,
     position: 1,
     enqueuedAt: 1_000,
     startedAt: overrides.state === "running" ? 2_000 : null,
+    messageId: null,
+  };
+  return { ...base, ...overrides };
+}
+
+function message(overrides: Partial<Message> & Pick<Message, "id">): Message {
+  const base = {
+    roomId: 1,
+    seq: overrides.id,
+    senderType: "user" as const,
+    senderAgentId: null,
+    status: "final" as const,
+    kind: "reply" as const,
+    runId: null,
+    content: `消息${overrides.id}`,
+    taskId: null,
+    createdAt: 1_000,
   };
   return { ...base, ...overrides };
 }
@@ -84,5 +101,90 @@ describe("queueView", () => {
     expect(canCancelQueueJob(queuedDiscussion)).toBe(false);
     expect(canCancelQueueJob(queuedTask)).toBe(false);
     expect(canCancelQueueJob(runningChat)).toBe(false);
+  });
+
+  it("只有排队中的纯文本用户消息可编辑", () => {
+    const chat = job({ id: 1, kind: "chat", state: "queued", messageId: 10 });
+    const moderator = job({
+      id: 2,
+      kind: "moderator",
+      state: "queued",
+      messageId: 11,
+    });
+
+    expect(canEditQueueJob(chat, message({ id: 10 }))).toBe(true);
+    expect(canEditQueueJob(moderator, message({ id: 11 }))).toBe(true);
+    expect(canEditQueueJob(chat, message({ id: 10, senderType: "agent" }))).toBe(
+      false,
+    );
+    expect(canEditQueueJob(chat, message({ id: 10, status: "streaming" }))).toBe(
+      false,
+    );
+    expect(
+      canEditQueueJob(
+        chat,
+        message({
+          id: 10,
+          attachments: [
+            { id: 1, name: "a.txt", mimeType: "text/plain", size: 1, createdAt: 1 },
+          ],
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      canEditQueueJob(chat, message({ id: 10, replyToMessageId: 3 })),
+    ).toBe(false);
+    expect(canEditQueueJob(chat, undefined)).toBe(false);
+    expect(
+      canEditQueueJob(job({ id: 3, kind: "chat", state: "queued" }), message({ id: 10 })),
+    ).toBe(false);
+    expect(
+      canEditQueueJob(
+        job({ id: 4, kind: "discussion", state: "queued", messageId: 10 }),
+        message({ id: 10 }),
+      ),
+    ).toBe(false);
+    expect(
+      canEditQueueJob(
+        job({ id: 5, kind: "chat", state: "running", messageId: 10 }),
+        message({ id: 10 }),
+      ),
+    ).toBe(false);
+  });
+
+  it("队首与不可取消任务不能插队", () => {
+    const first = job({ id: 1, kind: "chat", state: "queued", position: 1 });
+    const second = job({ id: 2, kind: "chat", state: "queued", position: 2 });
+    const third = job({ id: 3, kind: "moderator", state: "queued", position: 3 });
+    const discussion = job({
+      id: 4,
+      kind: "discussion",
+      state: "queued",
+      position: 4,
+    });
+
+    expect(canPromoteQueueJob(first, [first, second, third])).toBe(false);
+    expect(canPromoteQueueJob(second, [first, second, third])).toBe(true);
+    expect(canPromoteQueueJob(third, [first, second, third])).toBe(true);
+    expect(canPromoteQueueJob(discussion, [first, discussion])).toBe(false);
+  });
+
+  it("队列摘要按关联消息生成并截断", () => {
+    const chat = job({ id: 1, kind: "chat", state: "queued", messageId: 10 });
+    const longText = "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十";
+
+    expect(
+      queueJobExcerpt(chat, [message({ id: 10, content: "  第一行\n第二行  " })]),
+    ).toBe("第一行 第二行");
+    expect(queueJobExcerpt(chat, [message({ id: 10, content: longText })])).toBe(
+      `${longText.slice(0, 40)}…`,
+    );
+    expect(queueJobExcerpt(chat, [message({ id: 10, content: "   " })])).toBe(null);
+    expect(queueJobExcerpt(chat, [])).toBe(null);
+    expect(
+      queueJobExcerpt(job({ id: 2, kind: "chat", state: "queued" }), [
+        message({ id: 10 }),
+      ]),
+    ).toBe(null);
   });
 });
