@@ -105,6 +105,12 @@ pub fn tools() -> Vec<Value> {
                         "minLength": 1,
                         "description": "消息内容",
                     },
+                    "idempotencyKey": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "description": "可选的幂等键；同键重复提交不会重复启动运行",
+                    },
                 },
                 "required": ["roomId", "content"],
             },
@@ -249,11 +255,12 @@ async fn call_tool(params: &Value, client: &ApiClient) -> Result<Value, RpcError
         "moon_send_message" => {
             let room_id = required_room_id(arguments)?;
             let content = required_content(arguments)?;
+            let mut payload = json!({ "content": content });
+            if let Some(key) = optional_idempotency_key(arguments)? {
+                payload["idempotencyKey"] = json!(key);
+            }
             client
-                .post_json(
-                    &format!("/api/rooms/{room_id}/messages"),
-                    &json!({ "content": content }),
-                )
+                .post_json(&format!("/api/rooms/{room_id}/messages"), &payload)
                 .await
                 .map(|(status, body)| json!({ "status": status, "body": body }))
         }
@@ -287,6 +294,20 @@ fn optional_kind(arguments: &Map<String, Value>) -> Result<Option<&'static str>,
         Some(Value::String(kind)) if kind == "direct" => Ok(Some("direct")),
         Some(other) => Err(RpcError::invalid_params(format!(
             "kind 必须是 group 或 direct：{other}"
+        ))),
+    }
+}
+
+fn optional_idempotency_key(
+    arguments: &Map<String, Value>,
+) -> Result<Option<&str>, RpcError> {
+    match arguments.get("idempotencyKey") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(key)) if !key.trim().is_empty() && key.chars().count() <= 128 => {
+            Ok(Some(key))
+        }
+        Some(other) => Err(RpcError::invalid_params(format!(
+            "idempotencyKey 必须是 1–128 字符的字符串：{other}"
         ))),
     }
 }

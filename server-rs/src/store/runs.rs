@@ -4,11 +4,11 @@ use sqlx::SqlitePool;
 
 use crate::db::Db;
 use crate::domain::now_ms;
-use crate::domain::run::{AgentRun, RunStatus};
+use crate::domain::run::{AgentRun, RunFailureKind, RunStatus};
 use crate::error::{AppError, AppResult};
 
 const RUN_COLUMNS: &str = "id, room_id, agent_id, task_id, status, prompt, result, error, \
-     token_count, context_size, harness_session_id, created_at, finished_at, \
+     failure_kind, token_count, context_size, harness_session_id, created_at, finished_at, \
      checkpoint_before, checkpoint_after, checkpoint_workspace";
 
 #[derive(Debug, Clone)]
@@ -25,6 +25,8 @@ pub struct FinishRunInput {
     pub status: RunStatus,
     pub result: Option<String>,
     pub error: Option<String>,
+    /// 失败分类；成功运行传 None。
+    pub failure_kind: Option<RunFailureKind>,
 }
 
 #[derive(Debug, Clone)]
@@ -67,6 +69,7 @@ impl RunStore {
             prompt: input.prompt,
             result: None,
             error: None,
+            failure_kind: None,
             token_count: None,
             context_size: None,
             harness_session_id: None,
@@ -217,12 +220,13 @@ impl RunStore {
 
         sqlx::query(
             "UPDATE agent_runs
-                SET status = ?, result = ?, error = ?, finished_at = ?
+                SET status = ?, result = ?, error = ?, failure_kind = ?, finished_at = ?
               WHERE id = ?",
         )
         .bind(input.status.as_str())
         .bind(&result)
         .bind(&error)
+        .bind(input.failure_kind.map(RunFailureKind::as_str))
         .bind(finished_at)
         .bind(id)
         .execute(self.pool())
@@ -232,6 +236,7 @@ impl RunStore {
             status: input.status,
             result,
             error,
+            failure_kind: input.failure_kind,
             finished_at: Some(finished_at),
             ..existing
         }))
@@ -248,6 +253,7 @@ struct RunRow {
     prompt: String,
     result: Option<String>,
     error: Option<String>,
+    failure_kind: Option<String>,
     token_count: Option<i64>,
     context_size: Option<i64>,
     harness_session_id: Option<String>,
@@ -270,6 +276,10 @@ fn map_run_row(row: RunRow) -> AppResult<AgentRun> {
         prompt: row.prompt,
         result: row.result,
         error: row.error,
+        failure_kind: row
+            .failure_kind
+            .as_deref()
+            .and_then(RunFailureKind::parse),
         token_count: row.token_count,
         context_size: row.context_size,
         harness_session_id: row.harness_session_id,

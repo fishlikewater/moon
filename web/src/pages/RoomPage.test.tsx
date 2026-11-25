@@ -130,6 +130,32 @@ const pageEnv = vi.hoisted(() => {
   const promoteQueueJob = vi.fn(async () => initialQueue);
   const cancelQueueJob = vi.fn(async () => {});
   const setQueuePaused = vi.fn(async () => initialQueue);
+  const sendMessage = vi.fn(
+    async (
+      _roomId: number,
+      content: string,
+      _attachmentIds?: number[],
+      _replyToId?: number | null,
+      _idempotencyKey?: string | null,
+    ) => ({
+      userMessage: {
+        id: 90,
+        roomId: 1,
+        seq: 3,
+        senderType: "user",
+        senderAgentId: null,
+        status: "final",
+        kind: "reply",
+        runId: null,
+        content,
+        taskId: null,
+        createdAt: 3,
+      },
+      idempotentReplay: false,
+    }),
+  );
+  const uploadAttachment = vi.fn(async () => ({ id: 501 }));
+  const removeAttachment = vi.fn(async () => {});
   return {
     navigate,
     setChrome,
@@ -142,6 +168,9 @@ const pageEnv = vi.hoisted(() => {
     promoteQueueJob,
     cancelQueueJob,
     setQueuePaused,
+    sendMessage,
+    uploadAttachment,
+    removeAttachment,
   };
 });
 
@@ -202,6 +231,15 @@ vi.mock("../api/client", async (importOriginal) => {
       agents: {
         ...actual.api.agents,
         list: async () => [pageEnv.agent as Agent],
+      },
+      messages: {
+        ...actual.api.messages,
+        send: pageEnv.sendMessage,
+      },
+      attachments: {
+        ...actual.api.attachments,
+        upload: pageEnv.uploadAttachment,
+        remove: pageEnv.removeAttachment,
       },
       discussions: {
         ...actual.api.discussions,
@@ -328,6 +366,30 @@ describe("RoomPage 队列编辑与插队接线", () => {
 
     fireEvent.keyDown(textarea, { key: "ArrowDown" });
     expect(textarea.value).toBe("");
+  });
+
+  it("发送失败后重试复用同一幂等键，成功后换新键", async () => {
+    pageEnv.sendMessage.mockRejectedValueOnce(new Error("网络错误"));
+    const { textarea } = await renderRoomPage();
+
+    fireEvent.change(textarea, { target: { value: "重试消息" } });
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    await waitFor(() => expect(pageEnv.sendMessage).toHaveBeenCalledTimes(1));
+    const firstKey = pageEnv.sendMessage.mock.calls[0][4];
+    expect(typeof firstKey).toBe("string");
+    expect((await screen.findByRole("alert")).textContent).toContain("网络错误");
+
+    // 同一内容再次点击发送等同重试，必须复用同一个键。
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    await waitFor(() => expect(pageEnv.sendMessage).toHaveBeenCalledTimes(2));
+    expect(pageEnv.sendMessage.mock.calls[1][4]).toBe(firstKey);
+    await waitFor(() => expect(textarea.value).toBe(""));
+
+    // 成功发送后重新输入同样内容属于新请求，使用新键。
+    fireEvent.change(textarea, { target: { value: "重试消息" } });
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    await waitFor(() => expect(pageEnv.sendMessage).toHaveBeenCalledTimes(3));
+    expect(pageEnv.sendMessage.mock.calls[2][4]).not.toBe(firstKey);
   });
 });
 

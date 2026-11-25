@@ -226,7 +226,7 @@ async fn migrations_reach_workflow_schema() {
     let path = dir.path().join("moon.db");
     let db = Db::open(&path).await.unwrap();
     assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
-    assert_eq!(LATEST_VERSION, 34);
+    assert_eq!(LATEST_VERSION, 35);
 
     let tables: Vec<String> = sqlx::query_scalar(
         "SELECT name FROM sqlite_master

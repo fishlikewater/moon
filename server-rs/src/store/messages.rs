@@ -121,7 +121,7 @@ impl MessageStore {
     /// `seq` 由「同房间当前最大 seq + 1」得出，取值与插入在同一事务内完成，
     /// 因此同房间严格递增、跨房间各自从 1 开始计数。
     pub async fn append(&self, input: AppendMessageInput) -> AppResult<Message> {
-        self.append_internal(input, &[]).await
+        Ok(self.append_internal(input, &[], None).await?.0)
     }
 
     /// 用户消息与附件在同一事务内提交；任一条附件无法绑定则整体回滚。
@@ -130,16 +130,69 @@ impl MessageStore {
         input: AppendMessageInput,
         attachment_ids: &[i64],
     ) -> AppResult<Message> {
-        self.append_internal(input, attachment_ids).await
+        Ok(self.append_internal(input, attachment_ids, None).await?.0)
+    }
+
+    /// 带幂等键的追加：返回 `(message, created)`。
+    ///
+    /// 同一房间同一键已存在时返回原消息且 `created=false`；查重与插入共享
+    /// 同一个 `BEGIN IMMEDIATE` 事务，并发同键请求不会双写。
+    pub async fn append_with_attachments_once(
+        &self,
+        input: AppendMessageInput,
+        attachment_ids: &[i64],
+        idempotency_key: Option<&str>,
+    ) -> AppResult<(Message, bool)> {
+        self.append_internal(input, attachment_ids, idempotency_key)
+            .await
+    }
+
+    /// 按房间与幂等键查询已落库的用户消息。
+    pub async fn find_by_idempotency_key(
+        &self,
+        room_id: i64,
+        key: &str,
+    ) -> AppResult<Option<Message>> {
+        let id: Option<i64> = sqlx::query_scalar(
+            "SELECT id FROM messages WHERE room_id = ? AND idempotency_key = ?",
+        )
+        .bind(room_id)
+        .bind(key)
+        .fetch_optional(self.pool())
+        .await?;
+        match id {
+            Some(id) => self.get_by_id(id).await,
+            None => Ok(None),
+        }
     }
 
     async fn append_internal(
         &self,
         input: AppendMessageInput,
         attachment_ids: &[i64],
-    ) -> AppResult<Message> {
+        idempotency_key: Option<&str>,
+    ) -> AppResult<(Message, bool)> {
         let mut tx = self.pool().begin_with("BEGIN IMMEDIATE").await?;
-        let (message_id, seq, created_at) = insert_message(&mut tx, &input).await?;
+        if let Some(key) = idempotency_key {
+            let existing: Option<i64> = sqlx::query_scalar(
+                "SELECT id FROM messages WHERE room_id = ? AND idempotency_key = ?",
+            )
+            .bind(input.room_id)
+            .bind(key)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if let Some(existing_id) = existing {
+                // 先提交再回读会引入一个极窄窗口：历史清理可能在这两步之间
+                // 删除消息。命中键但消息已消失时按新消息继续插入。
+                tx.commit().await?;
+                if let Some(message) = self.get_by_id(existing_id).await? {
+                    return Ok((message, false));
+                }
+                tx = self.pool().begin_with("BEGIN IMMEDIATE").await?;
+            }
+        }
+        let (message_id, seq, created_at) =
+            insert_message(&mut tx, &input, idempotency_key).await?;
         if !attachment_ids.is_empty() {
             self.attachments
                 .link_in_transaction(&mut tx, input.room_id, message_id, attachment_ids)
@@ -148,11 +201,12 @@ impl MessageStore {
         tx.commit().await?;
 
         if attachment_ids.is_empty() {
-            return Ok(message_from(input, message_id, seq, created_at));
+            return Ok((message_from(input, message_id, seq, created_at), true));
         }
-        self.get_by_id(message_id).await?.ok_or_else(|| {
+        let message = self.get_by_id(message_id).await?.ok_or_else(|| {
             AppError::internal(format!("附件绑定后消息不存在：{message_id}"))
-        })
+        })?;
+        Ok((message, true))
     }
 
     pub async fn get_by_id(&self, id: i64) -> AppResult<Option<Message>> {
@@ -558,6 +612,7 @@ impl MessageStore {
 async fn insert_message(
     tx: &mut Transaction<'_, Sqlite>,
     input: &AppendMessageInput,
+    idempotency_key: Option<&str>,
 ) -> AppResult<(i64, i64, i64)> {
     let seq: i64 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE room_id = ?",
@@ -601,9 +656,10 @@ async fn insert_message(
            discussion_id, discussion_round, discussion_stance,
            discussion_reply_to_message_id, discussion_stop_vote,
            discussion_stop_reason, collaboration_batch_id,
-           collaboration_round, collaboration_role, created_at
+           collaboration_round, collaboration_role, created_at,
+           idempotency_key
          )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(input.room_id)
     .bind(seq)
@@ -625,6 +681,7 @@ async fn insert_message(
     .bind(collaboration_round)
     .bind(collaboration_role)
     .bind(created_at)
+    .bind(idempotency_key)
     .execute(&mut **tx)
     .await?;
     Ok((result.last_insert_rowid(), seq, created_at))

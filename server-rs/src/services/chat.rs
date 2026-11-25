@@ -36,7 +36,7 @@ use crate::domain::message::{
 use crate::domain::room::{Room, RoomReplyMode};
 use crate::domain::run::{
     AgentRun, ContextPreview, RunActivity, RunActivityKind, RunChanges, RunDetailResponse,
-    RunStatus,
+    RunFailureKind, RunStatus,
 };
 use crate::domain::run_event::{RunEvent, RunInput};
 use crate::error::{AppError, AppResult};
@@ -76,6 +76,7 @@ use crate::services::sessions::SessionService;
 use crate::services::settings::SettingsService;
 use crate::services::tasks::TaskService;
 use crate::services::parse_id_label;
+use crate::services::run_failure::{classify_app_error, classify_failure};
 use crate::store::collaborations::{
     AddCollaborationAssignmentInput, CreateCollaborationBatchInput, FinishCollaborationBatchInput,
     UpdateCollaborationAssignmentInput,
@@ -97,6 +98,8 @@ const MENTION_TERMINATORS: &str = ",，.。!！?？;；:：、)\\]】}\"'”’"
 
 const RUN_LIST_DEFAULT_LIMIT: usize = 20;
 const RUN_LIST_MAX_LIMIT: usize = 100;
+/// 发送幂等键的长度上限；键是调用方生成的不透明字符串。
+const IDEMPOTENCY_KEY_MAX_CHARS: usize = 128;
 
 pub type BroadcastFn = Arc<dyn Fn(i64, &RoomEvent) + Send + Sync>;
 
@@ -181,6 +184,8 @@ struct LoadedHistory {
 #[serde(rename_all = "camelCase")]
 pub struct HandleUserMessageResult {
     pub user_message: Message,
+    /// 同一房间同一幂等键已落库时为 true；此时没有新建消息，也没有重新入队。
+    pub idempotent_replay: bool,
 }
 
 pub struct ChatServiceOptions {
@@ -547,6 +552,18 @@ impl ChatService {
             ));
         }
         let reply_to_id = parse_reply_to_id(body.get("replyToId"))?;
+        let idempotency_key = parse_idempotency_key(body.get("idempotencyKey"))?;
+        // 命中已有键时直接重放：不再校验回复目标与附件，避免重试因中间
+        // 状态变化（目标消息被清理等）被误判为新请求。
+        if let Some(key) = idempotency_key.as_deref() {
+            if let Some(existing) = self
+                .messages
+                .find_by_idempotency_key(room_id, key)
+                .await?
+            {
+                return replayed_message_result(existing, &content, reply_to_id);
+            }
+        }
         let reply_target = if let Some(id) = reply_to_id {
             match self.messages.get_by_id(id).await? {
                 Some(message) if message.room_id == room_id => Some(message),
@@ -558,10 +575,13 @@ impl ChatService {
         self.attachments
             .validate_for_message(room_id, &attachment_ids)
             .await?;
+        // 成员查询前移到插入之前：插入成功后只剩广播与入队，缩小
+        // 「消息已落库但运行没排上」的失败窗口，也让幂等重放直接短路。
+        let members = self.rooms.list_members(room_id).await?;
 
-        let user_message = self
+        let (user_message, created) = self
             .messages
-            .append_with_attachments(
+            .append_with_attachments_once(
                 AppendMessageInput::final_message(
                     room_id,
                     MessageSenderType::User,
@@ -570,14 +590,18 @@ impl ChatService {
                 )
                 .with_reply_to(reply_to_id),
                 &attachment_ids,
+                idempotency_key.as_deref(),
             )
             .await?;
+        if !created {
+            // 并发同键时由事务内查重兜底；payload 变化属于客户端误用。
+            return replayed_message_result(user_message, &content, reply_to_id);
+        }
         self.broadcast(room_id, RoomEvent::MessageFinal {
             room_id,
             message: user_message.clone(),
         });
 
-        let members = self.rooms.list_members(room_id).await?;
         let mentions = parse_mentions(&content, &members);
         // 附件路径与回复引用进入本次指令，会话复用模式下同样携带。
         let instruction_content = match reply_target.as_ref() {
@@ -615,7 +639,10 @@ impl ChatService {
                 };
                 self.enqueue_run(room.clone(), agent, instruction.clone(), options);
             }
-            return Ok(HandleUserMessageResult { user_message });
+            return Ok(HandleUserMessageResult {
+                user_message,
+                idempotent_replay: false,
+            });
         }
 
         // 直聊房间只有一个成员：无 @ 消息直接路由给它，一个回复周期即结束。
@@ -631,11 +658,17 @@ impl ChatService {
                     },
                 );
             }
-            return Ok(HandleUserMessageResult { user_message });
+            return Ok(HandleUserMessageResult {
+                user_message,
+                idempotent_replay: false,
+            });
         }
 
         if room.reply_mode != RoomReplyMode::Moderator {
-            return Ok(HandleUserMessageResult { user_message });
+            return Ok(HandleUserMessageResult {
+                user_message,
+                idempotent_replay: false,
+            });
         }
 
         // 失败讨论的「继续」快路径：复用同一 discussion 从断点续跑，
@@ -649,7 +682,10 @@ impl ChatService {
                             .await
                         {
                             Ok(_) => {
-                                return Ok(HandleUserMessageResult { user_message });
+                                return Ok(HandleUserMessageResult {
+                                    user_message,
+                                    idempotent_replay: false,
+                                });
                             }
                             Err(error) => {
                                 self.post_system_message(
@@ -679,7 +715,10 @@ impl ChatService {
                 None,
             )
             .await?;
-            return Ok(HandleUserMessageResult { user_message });
+            return Ok(HandleUserMessageResult {
+                user_message,
+                idempotent_replay: false,
+            });
         };
 
         self.enqueue_run(
@@ -688,7 +727,10 @@ impl ChatService {
             instruction,
             moderator_chat_options(&room, user_message.id),
         );
-        Ok(HandleUserMessageResult { user_message })
+        Ok(HandleUserMessageResult {
+            user_message,
+            idempotent_replay: false,
+        })
     }
 
     /// 入队一次运行；运行创建前的异常也留痕，不静默丢弃。
@@ -1203,7 +1245,7 @@ impl ChatService {
         let mut progress_count = 0_usize;
         let mut shown_progress = String::new();
         let mut final_text: Option<String> = None;
-        let mut failure: Option<String> = None;
+        let mut failure: Option<(RunFailureKind, String)> = None;
         let mut reasoning_buffer = String::new();
         let mut tool_names: HashMap<String, String> = HashMap::new();
         let mut seen_tool_calls: HashSet<String> = HashSet::new();
@@ -1233,7 +1275,9 @@ impl ChatService {
         let mut checkpoint_before: Option<String> = None;
         let adapter = (self.adapter_factory)(agent);
         match adapter {
-            Err(error) => failure = Some(error.message),
+            Err(error) => {
+                failure = Some((classify_app_error(&error), error.message));
+            }
             Ok(adapter) => {
                 let members = self.rooms.list_members(room_id).await?;
                 let agent_workspace = match agent.workspace_dir.as_deref() {
@@ -1305,7 +1349,7 @@ impl ChatService {
                     let event = match item {
                         Ok(event) => event,
                         Err(error) => {
-                            failure = Some(error.message);
+                            failure = Some((classify_app_error(&error), error.message));
                             break;
                         }
                     };
@@ -1479,7 +1523,10 @@ impl ChatService {
                                         )
                                         .await
                                     {
-                                        failure = Some(error.message);
+                                        failure = Some((
+                                            classify_app_error(&error),
+                                            error.message,
+                                        ));
                                         break;
                                     }
                                     self.runs
@@ -1489,7 +1536,7 @@ impl ChatService {
                             }
                         }
                         RunEvent::Error(message) => {
-                            failure = Some(message);
+                            failure = Some((classify_failure(&message), message));
                             break;
                         }
                         RunEvent::Reasoning(_) => {}
@@ -1562,7 +1609,10 @@ impl ChatService {
         };
 
         if failure.is_none() && content.trim().is_empty() {
-            failure = Some("harness 未返回任何回复内容".to_string());
+            failure = Some((
+                RunFailureKind::Output,
+                "harness 未返回任何回复内容".to_string(),
+            ));
         }
 
         // 结构化输出在终态前转换：展示文本剥离协议块，后续动作等消息落地后执行。
@@ -1578,7 +1628,10 @@ impl ChatService {
                         discussion_patch = finalized.discussion;
                     }
                     Err(error) => {
-                        failure = Some(format!("输出解析失败：{}", error.message));
+                        failure = Some((
+                            RunFailureKind::Output,
+                            format!("输出解析失败：{}", error.message),
+                        ));
                     }
                 }
             } else if options.moderator_chat
@@ -1594,7 +1647,7 @@ impl ChatService {
                 moderator_extraction = Some(extraction);
             }
         }
-        if let Some(message) = failure {
+        if let Some((failure_kind, message)) = failure {
             let failed_content = if segment.trim().is_empty() {
                 String::new()
             } else {
@@ -1631,6 +1684,7 @@ impl ChatService {
                             Some(failed_content)
                         },
                         error: Some(message.clone()),
+                        failure_kind: Some(failure_kind),
                     },
                 )
                 .await?
@@ -1730,6 +1784,7 @@ impl ChatService {
                     status: RunStatus::Succeeded,
                     result: Some(content.clone()),
                     error: None,
+                    failure_kind: None,
                 },
             )
             .await?
@@ -3167,6 +3222,46 @@ fn parse_reply_to_id(value: Option<&Value>) -> AppResult<Option<i64>> {
             .map(Some)
             .ok_or_else(|| AppError::validation("replyToId 必须是正整数")),
     }
+}
+
+/// 解析发送幂等键：缺省与 null 表示不启用；显式传入时必须是
+/// 去首尾空白后 1–128 字符的字符串。
+fn parse_idempotency_key(value: Option<&Value>) -> AppResult<Option<String>> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) => {
+            let key = raw.trim();
+            if key.is_empty() {
+                return Err(AppError::validation(
+                    "idempotencyKey 必须是非空字符串",
+                ));
+            }
+            if key.chars().count() > IDEMPOTENCY_KEY_MAX_CHARS {
+                return Err(AppError::validation(format!(
+                    "idempotencyKey 不能超过 {IDEMPOTENCY_KEY_MAX_CHARS} 字符"
+                )));
+            }
+            Ok(Some(key.to_string()))
+        }
+        Some(_) => Err(AppError::validation("idempotencyKey 必须是非空字符串")),
+    }
+}
+
+/// 幂等重放的统一返回：同键必须对应同一条消息，payload 变化返回 409。
+fn replayed_message_result(
+    existing: Message,
+    content: &str,
+    reply_to_id: Option<i64>,
+) -> AppResult<HandleUserMessageResult> {
+    if existing.content != content || existing.reply_to_message_id != reply_to_id {
+        return Err(AppError::constraint(
+            "idempotencyKey 已用于另一条不同的消息",
+        ));
+    }
+    Ok(HandleUserMessageResult {
+        user_message: existing,
+        idempotent_replay: true,
+    })
 }
 
 /// 审批结果的展示文案：优先使用所选选项的标签。

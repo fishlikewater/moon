@@ -27,6 +27,7 @@ pub mod remote_server;
 pub mod room_history;
 pub mod rooms;
 pub mod run_activity;
+pub mod run_failure;
 pub mod sessions;
 pub mod settings;
 pub mod task_plan;

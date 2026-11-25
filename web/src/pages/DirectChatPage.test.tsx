@@ -99,7 +99,44 @@ const directEnv = vi.hoisted(() => {
     builtinRole: null,
     createdAt: 1,
   };
-  return { navigate, setChrome, location, messages, chat, room, agent };
+  const sendMessage = vi.fn(
+    async (
+      _roomId: number,
+      content: string,
+      _attachmentIds?: number[],
+      _replyToId?: number | null,
+      _idempotencyKey?: string | null,
+    ) => ({
+      userMessage: {
+        id: 30,
+        roomId: 20,
+        seq: 3,
+        senderType: "user",
+        senderAgentId: null,
+        status: "final",
+        kind: "reply",
+        runId: null,
+        content,
+        taskId: null,
+        createdAt: 3,
+      },
+      idempotentReplay: false,
+    }),
+  );
+  const uploadAttachment = vi.fn(async () => ({ id: 601 }));
+  const removeAttachment = vi.fn(async () => {});
+  return {
+    navigate,
+    setChrome,
+    location,
+    messages,
+    chat,
+    room,
+    agent,
+    sendMessage,
+    uploadAttachment,
+    removeAttachment,
+  };
 });
 
 vi.mock("react-router-dom", async (importOriginal) => {
@@ -143,6 +180,15 @@ vi.mock("../api/client", async (importOriginal) => {
       agents: {
         ...actual.api.agents,
         list: async () => [directEnv.agent as Agent],
+      },
+      messages: {
+        ...actual.api.messages,
+        send: directEnv.sendMessage,
+      },
+      attachments: {
+        ...actual.api.attachments,
+        upload: directEnv.uploadAttachment,
+        remove: directEnv.removeAttachment,
       },
     },
   };
@@ -211,6 +257,22 @@ describe("DirectChatPage 边聊预填与历史接线", () => {
 
     fireEvent.keyDown(textarea, { key: "ArrowDown" });
     expect(textarea.value).toBe("");
+  });
+
+  it("发送失败后重试复用同一幂等键", async () => {
+    directEnv.sendMessage.mockRejectedValueOnce(new Error("网络错误"));
+    const textarea = await renderDirectPage();
+
+    fireEvent.change(textarea, { target: { value: "直聊重试" } });
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    await waitFor(() => expect(directEnv.sendMessage).toHaveBeenCalledTimes(1));
+    const firstKey = directEnv.sendMessage.mock.calls[0][4];
+    expect(typeof firstKey).toBe("string");
+    expect((await screen.findByRole("alert")).textContent).toContain("网络错误");
+
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    await waitFor(() => expect(directEnv.sendMessage).toHaveBeenCalledTimes(2));
+    expect(directEnv.sendMessage.mock.calls[1][4]).toBe(firstKey);
   });
 });
 

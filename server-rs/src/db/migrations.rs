@@ -11,7 +11,7 @@ use sqlx::{Row, SqlitePool, Transaction};
 
 use crate::error::AppResult;
 
-pub const LATEST_VERSION: i64 = 34;
+pub const LATEST_VERSION: i64 = 35;
 
 enum Step {
     /// 一段可包含多条语句的 DDL/DML。
@@ -434,7 +434,32 @@ const MIGRATIONS: &[Migration] = &[
             definition: "INTEGER",
         }],
     },
+    Migration {
+        // v35：发送幂等键与运行失败分类。幂等键只在同一房间内唯一，
+        // 部分索引让未携带键的旧消息互不冲突。
+        version: 35,
+        steps: &[
+            Step::AddColumn {
+                table: "messages",
+                column: "idempotency_key",
+                definition: "TEXT",
+            },
+            Step::AddColumn {
+                table: "agent_runs",
+                column: "failure_kind",
+                definition: "TEXT",
+            },
+            Step::Sql(V35_MESSAGE_IDEMPOTENCY),
+        ],
+    },
 ];
+
+/// v35：发送幂等键的部分唯一索引；空键不参与唯一约束。
+const V35_MESSAGE_IDEMPOTENCY: &str = r#"
+CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_room_idempotency
+    ON messages(room_id, idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
+"#;
 
 /// v31：房间 webhook 与投递记录。
 ///

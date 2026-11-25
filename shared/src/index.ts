@@ -883,6 +883,20 @@ export interface TaskEvent {
 
 export type RunStatus = "running" | "succeeded" | "failed" | "interrupted";
 
+/** 运行失败分类；由服务端根据错误码与错误文本推断。 */
+export type RunFailureKind =
+  | "auth"
+  | "quota"
+  | "rate_limit"
+  | "network"
+  | "timeout"
+  | "provider"
+  | "config"
+  | "harness"
+  | "output"
+  | "interrupted"
+  | "unknown";
+
 export interface AgentRun {
   id: number;
   roomId: number;
@@ -893,6 +907,8 @@ export interface AgentRun {
   prompt: string;
   result: string | null;
   error: string | null;
+  /** 失败分类；成功运行与旧数据为 null。 */
+  failureKind?: RunFailureKind | null;
   /** 本次运行使用的 harness 会话 ID；会话复用或首次建立会话时有值。 */
   harnessSessionId: string | null;
   /** harness 上报的 token 数；未知或旧运行缺省。 */

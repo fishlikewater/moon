@@ -44,7 +44,11 @@ import {
 } from "../hooks/useAuthorizedResource";
 import { useRoomChat } from "../hooks/useRoomChat";
 import { changeDirectPermissionMode } from "./directChatPermission";
-import { uploadAndSendDirectMessage } from "./directChatSend";
+import {
+  SendKeyTracker,
+  sendSignature,
+  uploadAndSendMessage,
+} from "../api/sendMessage";
 
 // Markdown 依赖体积较大；与房间页一致按需加载。
 const MarkdownContent = lazy(() => import("../components/MarkdownContent"));
@@ -719,6 +723,7 @@ export default function DirectChatPage() {
   const attachmentKeyRef = useRef(0);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const historyDraftRef = useRef("");
+  const sendKeysRef = useRef(new SendKeyTracker());
   const sideToggleRef = useRef<HTMLButtonElement | null>(null);
   const sideCloseRef = useRef<HTMLButtonElement | null>(null);
   const sidebarWasOpenRef = useRef(false);
@@ -1055,8 +1060,12 @@ export default function DirectChatPage() {
     setSending(true);
     setUploading(attachments.length > 0);
     setComposerError(null);
+    const files = attachments.map((attachment) => attachment.file);
+    const idempotencyKey = sendKeysRef.current.keyFor(
+      sendSignature(content, files, null),
+    );
     try {
-      const userMessage = await uploadAndSendDirectMessage(
+      const userMessage = await uploadAndSendMessage(
         {
           upload: api.attachments.upload,
           send: api.messages.send,
@@ -1064,8 +1073,10 @@ export default function DirectChatPage() {
         },
         roomId,
         content,
-        attachments.map((attachment) => attachment.file),
+        files,
+        { idempotencyKey },
       );
+      sendKeysRef.current.clear();
       mergeMessage(userMessage);
       setDraft("");
       setHistoryCursor(-1);

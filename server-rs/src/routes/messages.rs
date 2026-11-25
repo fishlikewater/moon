@@ -51,7 +51,13 @@ async fn post_message(
         .chat
         .handle_user_message(&id, parse_json_body(&body)?)
         .await?;
-    Ok((StatusCode::ACCEPTED, Json(result)))
+    // 幂等重放没有新建消息，也没有重新入队，用 200 与 202 区分。
+    let status = if result.idempotent_replay {
+        StatusCode::OK
+    } else {
+        StatusCode::ACCEPTED
+    };
+    Ok((status, Json(result)))
 }
 
 async fn cleanup_history(

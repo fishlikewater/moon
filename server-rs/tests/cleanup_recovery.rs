@@ -521,6 +521,7 @@ async fn recovery_marks_residual_state_and_is_idempotent() {
         .find(|item| item["id"] == run.id)
         .unwrap();
     assert_eq!(recovered_run["status"], "interrupted");
+    assert_eq!(recovered_run["failureKind"], "interrupted");
     assert!(!recovered_run["finishedAt"].is_null());
 
     let stored_message = messages.get_by_id(streaming.id).await.unwrap().unwrap();

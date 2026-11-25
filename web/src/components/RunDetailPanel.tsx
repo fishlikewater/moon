@@ -22,6 +22,7 @@ import {
 } from "./runInspectorView";
 import { formatDiscussionConclusion } from "./discussionView";
 import { formatUsage } from "./contextView";
+import { runFailureHint, runFailureLabel } from "./runFailureView";
 
 // Markdown 依赖体积较大，按需加载，避免进入运行页主 chunk。
 const MarkdownContent = lazy(() => import("./MarkdownContent"));
@@ -325,6 +326,10 @@ export function RunDetailPanel({
   const timeline = buildRunTimeline(messages, activities);
   const blocks = groupTimelineBlocks(timeline);
   const hasConversation = messages.length > 0;
+  const failureHint =
+    selectedRun?.failureKind != null
+      ? runFailureHint(selectedRun.failureKind)
+      : null;
 
   return (
     <div className="run-detail-layout">
@@ -435,6 +440,19 @@ export function RunDetailPanel({
                 <dt>耗时</dt>
                 <dd>{formatRunDuration(selectedRun, now)}</dd>
               </div>
+              {selectedRun.failureKind != null && (
+                <div className="detail-row">
+                  <dt>失败分类</dt>
+                  <dd>
+                    <span className="status-pill blocked">
+                      {runFailureLabel(selectedRun.failureKind)}
+                    </span>
+                    {failureHint !== null && (
+                      <span className="muted small"> · {failureHint}</span>
+                    )}
+                  </dd>
+                </div>
+              )}
               {usage.tokens !== null && (
                 <div className="detail-row">
                   <dt>tokens</dt>

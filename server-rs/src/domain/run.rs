@@ -34,6 +34,68 @@ impl RunStatus {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunFailureKind {
+    /// 凭据无效、无权限。
+    Auth,
+    /// 额度或余额不足。
+    Quota,
+    /// 触发限流。
+    RateLimit,
+    /// 连接失败、DNS、连接被重置。
+    Network,
+    /// 运行总时长超时。
+    Timeout,
+    /// 上游服务 5xx 或不可用。
+    Provider,
+    /// 配置缺失：供应商停用、harness 未绑定、模型不可用。
+    Config,
+    /// harness 进程启动、读写或协议失败。
+    Harness,
+    /// 输出为空或无法解析。
+    Output,
+    /// 进程重启导致运行中断。
+    Interrupted,
+    /// 无法归类的错误。
+    Unknown,
+}
+
+impl RunFailureKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auth => "auth",
+            Self::Quota => "quota",
+            Self::RateLimit => "rate_limit",
+            Self::Network => "network",
+            Self::Timeout => "timeout",
+            Self::Provider => "provider",
+            Self::Config => "config",
+            Self::Harness => "harness",
+            Self::Output => "output",
+            Self::Interrupted => "interrupted",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "auth" => Some(Self::Auth),
+            "quota" => Some(Self::Quota),
+            "rate_limit" => Some(Self::RateLimit),
+            "network" => Some(Self::Network),
+            "timeout" => Some(Self::Timeout),
+            "provider" => Some(Self::Provider),
+            "config" => Some(Self::Config),
+            "harness" => Some(Self::Harness),
+            "output" => Some(Self::Output),
+            "interrupted" => Some(Self::Interrupted),
+            "unknown" => Some(Self::Unknown),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentRun {
@@ -45,6 +107,8 @@ pub struct AgentRun {
     pub prompt: String,
     pub result: Option<String>,
     pub error: Option<String>,
+    /// 失败分类；成功运行与旧数据为 None。
+    pub failure_kind: Option<RunFailureKind>,
     /// harness 上报的累计 token 数；未知时为 None。
     pub token_count: Option<i64>,
     /// harness 的上下文窗口/已用大小；仅 ACP 上报。

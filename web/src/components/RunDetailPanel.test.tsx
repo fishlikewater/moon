@@ -163,3 +163,52 @@ describe("RunDetailPanel 文件改动", () => {
     expect(screen.queryByText("回退到此运行前")).toBeNull();
   });
 });
+
+describe("RunDetailPanel 失败分类", () => {
+  it("失败运行展示分类标签与建议动作，并保留原始错误", () => {
+    vi.spyOn(api.runs, "changes").mockResolvedValue(
+      { availability: "unavailable", reason: null, before: null, after: null, files: [] },
+    );
+    renderPanel(
+      detail({
+        status: "failed",
+        error: "HTTP 402 Payment Required: insufficient quota",
+        failureKind: "quota",
+      }),
+      false,
+    );
+
+    expect(screen.getByText("失败分类")).toBeTruthy();
+    expect(screen.getByText("额度不足")).toBeTruthy();
+    expect(screen.getByText(/充值或更换供应商后重试/)).toBeTruthy();
+    expect(
+      screen.getByText(/HTTP 402 Payment Required: insufficient quota/),
+    ).toBeTruthy();
+  });
+
+  it("unknown 只显示标签，不展示建议", () => {
+    vi.spyOn(api.runs, "changes").mockResolvedValue(
+      { availability: "unavailable", reason: null, before: null, after: null, files: [] },
+    );
+    renderPanel(
+      detail({ status: "failed", error: "怪问题", failureKind: "unknown" }),
+      false,
+    );
+
+    expect(screen.getByText("未知失败")).toBeTruthy();
+    const row = screen.getByText("失败分类").closest(".detail-row");
+    expect(row).not.toBeNull();
+    // 建议动作统一渲染为 `.muted.small` 并带 ` · ` 分隔；unknown 不应出现。
+    expect(row!.querySelector(".muted.small")).toBeNull();
+    expect(row!.textContent).not.toContain("·");
+  });
+
+  it("没有失败分类时不渲染分类行", () => {
+    vi.spyOn(api.runs, "changes").mockResolvedValue(
+      { availability: "unavailable", reason: null, before: null, after: null, files: [] },
+    );
+    renderPanel(detail(), false);
+
+    expect(screen.queryByText("失败分类")).toBeNull();
+  });
+});

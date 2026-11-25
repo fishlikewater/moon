@@ -267,6 +267,60 @@ async fn send_posts_user_message() {
 }
 
 #[tokio::test]
+async fn send_with_idempotency_key_replays_without_duplicate() {
+    let server = TestServer::start().await;
+    let (_, room_id, _) = server.seed().await;
+    let room = room_id.to_string();
+    let args = [
+        "send",
+        room.as_str(),
+        "幂等",
+        "CLI",
+        "--idempotency-key",
+        "cli-key-1",
+    ];
+
+    let first = run_moon(server.dir.path(), &args).await;
+    assert!(first.status.success(), "{}", stderr_text(&first));
+    assert!(!stdout_text(&first).contains("（重放）"));
+
+    let replay = run_moon(server.dir.path(), &args).await;
+    assert!(replay.status.success(), "{}", stderr_text(&replay));
+    assert!(
+        stdout_text(&replay).contains("（重放）"),
+        "第二次应报告重放：{}",
+        stdout_text(&replay)
+    );
+
+    let (status, messages) = server
+        .api(
+            reqwest::Method::GET,
+            &format!("/api/rooms/{room_id}/messages"),
+            None,
+        )
+        .await;
+    assert_eq!(status, 200);
+    let matched = messages
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| {
+            message["senderType"] == "user" && message["content"] == "幂等 CLI"
+        })
+        .count();
+    assert_eq!(matched, 1, "同键重复提交只能落一条消息：{messages}");
+
+    // 参数只对 send 有效。
+    let rejected = run_moon(
+        server.dir.path(),
+        &["agents", "--idempotency-key", "x"],
+    )
+    .await;
+    assert_eq!(rejected.status.code(), Some(2));
+    assert!(stderr_text(&rejected).contains("只用于 send"));
+}
+
+#[tokio::test]
 async fn missing_endpoint_file_fails_with_readable_error() {
     let dir = tempfile::tempdir().unwrap();
     let output = run_moon(dir.path(), &["status"]).await;
@@ -564,6 +618,11 @@ async fn mcp_initialize_and_tools_list() {
         by_name("moon_send_message")["inputSchema"]["required"],
         json!(["roomId", "content"])
     );
+    assert_eq!(
+        by_name("moon_send_message")["inputSchema"]["properties"]["idempotencyKey"]
+            ["maxLength"],
+        128
+    );
 }
 
 #[tokio::test]
@@ -645,6 +704,75 @@ async fn mcp_tool_calls_return_real_data() {
         .unwrap()
         .iter()
         .any(|message| message["content"] == "来自 MCP"));
+}
+
+#[tokio::test]
+async fn mcp_send_message_replays_same_idempotency_key() {
+    let server = TestServer::start().await;
+    let (_, room_id, _) = server.seed().await;
+    let mut mcp = McpSession::start(server.dir.path()).await;
+    mcp.initialize().await;
+
+    let first = mcp
+        .call_tool(
+            2,
+            "moon_send_message",
+            json!({
+                "roomId": room_id,
+                "content": "MCP 幂等",
+                "idempotencyKey": "mcp-key-1",
+            }),
+        )
+        .await;
+    assert_eq!(first["result"]["isError"], false);
+    assert_eq!(tool_text(&first)["status"], 202);
+    assert_eq!(tool_text(&first)["body"]["idempotentReplay"], false);
+
+    let replay = mcp
+        .call_tool(
+            3,
+            "moon_send_message",
+            json!({
+                "roomId": room_id,
+                "content": "MCP 幂等",
+                "idempotencyKey": "mcp-key-1",
+            }),
+        )
+        .await;
+    assert_eq!(replay["result"]["isError"], false);
+    assert_eq!(tool_text(&replay)["status"], 200);
+    assert_eq!(tool_text(&replay)["body"]["idempotentReplay"], true);
+
+    let (status, messages) = server
+        .api(
+            reqwest::Method::GET,
+            &format!("/api/rooms/{room_id}/messages"),
+            None,
+        )
+        .await;
+    assert_eq!(status, 200);
+    let matched = messages
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| {
+            message["senderType"] == "user" && message["content"] == "MCP 幂等"
+        })
+        .count();
+    assert_eq!(matched, 1, "同键重复提交只能落一条消息：{messages}");
+
+    let invalid = mcp
+        .call_tool(
+            4,
+            "moon_send_message",
+            json!({
+                "roomId": room_id,
+                "content": "MCP 幂等",
+                "idempotencyKey": "",
+            }),
+        )
+        .await;
+    assert_eq!(invalid["error"]["code"], -32602);
 }
 
 #[tokio::test]

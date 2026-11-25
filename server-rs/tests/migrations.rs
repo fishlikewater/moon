@@ -506,3 +506,62 @@ async fn v34_adds_queue_message_id_and_replays() {
     assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
     db.close().await;
 }
+
+#[tokio::test]
+async fn v35_adds_idempotency_and_failure_columns_and_replays() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v35.db");
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+
+    let columns: Vec<String> = sqlx::query("PRAGMA table_info(messages)")
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String, _>("name"))
+        .collect();
+    assert!(
+        columns.contains(&"idempotency_key".to_string()),
+        "v35 应给 messages 加 idempotency_key 列：{columns:?}"
+    );
+
+    let run_columns: Vec<String> = sqlx::query("PRAGMA table_info(agent_runs)")
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String, _>("name"))
+        .collect();
+    assert!(
+        run_columns.contains(&"failure_kind".to_string()),
+        "v35 应给 agent_runs 加 failure_kind 列：{run_columns:?}"
+    );
+
+    let index_sql: Option<String> = sqlx::query_scalar(
+        "SELECT sql FROM sqlite_master
+          WHERE type = 'index' AND name = 'idx_messages_room_idempotency'",
+    )
+    .fetch_optional(db.pool())
+    .await
+    .unwrap();
+    let index_sql = index_sql.expect("v35 应创建幂等键唯一索引");
+    assert!(
+        index_sql.contains("unique") || index_sql.contains("UNIQUE"),
+        "幂等键索引必须唯一：{index_sql}"
+    );
+    assert!(
+        index_sql.contains("WHERE idempotency_key IS NOT NULL"),
+        "幂等键索引必须是部分索引，空键不参与唯一约束：{index_sql}"
+    );
+
+    // 幂等：回退到 v34 后重新打开，同一迁移可重放。
+    sqlx::raw_sql("PRAGMA user_version = 34;")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    db.close().await;
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+    db.close().await;
+}

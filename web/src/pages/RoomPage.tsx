@@ -28,6 +28,11 @@ import type {
   RoomFiles,
 } from "@moon/shared";
 import { api, errorMessage } from "../api/client";
+import {
+  SendKeyTracker,
+  sendSignature,
+  uploadAndSendMessage,
+} from "../api/sendMessage";
 import { AgentAvatar } from "../components/AgentAvatar";
 import ApprovalCard from "../components/ApprovalCard";
 import { composerKeyAction } from "../components/composerKeys";
@@ -1161,6 +1166,7 @@ export default function RoomPage() {
   const reactionBusyRef = useRef<number | null>(null);
   const queueEditDraftBackup = useRef("");
   const historyDraftRef = useRef("");
+  const sendKeysRef = useRef(new SendKeyTracker());
 
   // 重同步后只重拉讨论/委派快照，避免整页 loading 闪烁；两者都按 updatedAt 单调接受。
   const refreshRoomState = useCallback(async () => {
@@ -2285,21 +2291,24 @@ export default function RoomPage() {
     setSending(true);
     setUploading(attachments.length > 0);
     setComposerError(null);
-    const uploadedIds: number[] = [];
+    const files = attachments.map((attachment) => attachment.file);
+    const replyToId = replyTo?.id ?? null;
+    const idempotencyKey = sendKeysRef.current.keyFor(
+      sendSignature(content, files, replyToId),
+    );
     try {
-      for (const attachment of attachments) {
-        const uploaded = await api.attachments.upload(
-          roomId,
-          attachment.file,
-        );
-        uploadedIds.push(uploaded.id);
-      }
-      const { userMessage } = await api.messages.send(
+      const userMessage = await uploadAndSendMessage(
+        {
+          upload: api.attachments.upload,
+          send: api.messages.send,
+          remove: api.attachments.remove,
+        },
         roomId,
         content,
-        uploadedIds,
-        replyTo?.id ?? null,
+        files,
+        { replyToId, idempotencyKey },
       );
+      sendKeysRef.current.clear();
       mergeMessage(userMessage);
       refreshQueue();
       setDraft("");
@@ -2308,10 +2317,6 @@ export default function RoomPage() {
       setReplyTo(null);
       clearPendingAttachments();
     } catch (cause) {
-      // 消息未发送成功时，删除本次已上传但未绑定的附件，避免孤儿文件。
-      await Promise.allSettled(
-        uploadedIds.map((id) => api.attachments.remove(id)),
-      );
       setComposerError(errorMessage(cause));
     } finally {
       setUploading(false);
@@ -2767,9 +2772,10 @@ export default function RoomPage() {
                   sending ||
                   queueEditSaving ||
                   discussionRunning ||
-                  draft.trim() === "" ||
-                  (editingQueueJobId === null &&
-                    pendingAttachments.length === 0)
+                  (editingQueueJobId !== null
+                    ? draft.trim() === ""
+                    : draft.trim() === "" &&
+                      pendingAttachments.length === 0)
                 }
               >
                 {editingQueueJobId !== null ? "保存" : <ArrowUpIcon />}

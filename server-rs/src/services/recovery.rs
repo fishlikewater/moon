@@ -87,7 +87,9 @@ pub async fn recover_interrupted(
         0
     } else {
         let result = sqlx::query(
-            "UPDATE agent_runs SET status = 'interrupted', finished_at = ? WHERE status = 'running'",
+            "UPDATE agent_runs
+                SET status = 'interrupted', failure_kind = 'interrupted', finished_at = ?
+              WHERE status = 'running'",
         )
         .bind(now)
         .execute(&mut *tx)

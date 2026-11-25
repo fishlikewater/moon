@@ -18,10 +18,12 @@ const USAGE_BODY: &str = "\
   tasks <roomId>                 列出房间任务
   sessions                       列出跨房间会话
   send <roomId> <content...>     向房间发送用户消息
+                                  （可加 --idempotency-key <key> 安全重试）
   mcp                            以 stdio 运行 MCP 服务
 
 选项:
   --data-dir <DIR>  数据目录（默认 MOON_DATA_DIR 或 ~/.moon）
+  --idempotency-key <KEY>  send 的幂等键；同键重复提交不重复启动运行
   --json            输出 JSON
   -h, --help        显示帮助";
 
@@ -32,7 +34,11 @@ enum Command {
     Agents,
     Tasks { room_id: i64 },
     Sessions,
-    Send { room_id: i64, content: String },
+    Send {
+        room_id: i64,
+        content: String,
+        idempotency_key: Option<String>,
+    },
     Mcp,
     Help,
 }
@@ -70,9 +76,11 @@ async fn run(argv: Vec<String>) -> Result<(), CliError> {
         Command::Agents => agents(&client, options.json).await,
         Command::Tasks { room_id } => tasks(&client, room_id, options.json).await,
         Command::Sessions => sessions(&client, options.json).await,
-        Command::Send { room_id, content } => {
-            send(&client, room_id, &content, options.json).await
-        }
+        Command::Send {
+            room_id,
+            content,
+            idempotency_key,
+        } => send(&client, room_id, &content, idempotency_key, options.json).await,
         Command::Mcp => cli::mcp::serve(client).await,
         Command::Help => Ok(()),
     }
@@ -82,6 +90,7 @@ fn parse_args(argv: Vec<String>) -> Result<Options, CliError> {
     let mut data_dir = None;
     let mut json = false;
     let mut kind = None;
+    let mut idempotency_key = None;
     let mut positional = Vec::new();
     let mut iter = argv.into_iter();
     while let Some(argument) = iter.next() {
@@ -100,6 +109,15 @@ fn parse_args(argv: Vec<String>) -> Result<Options, CliError> {
                     command: Command::Help,
                 });
             }
+            "--idempotency-key" => {
+                let value = iter.next().ok_or_else(|| {
+                    CliError::usage("--idempotency-key 需要一个键值")
+                })?;
+                if value.trim().is_empty() {
+                    return Err(CliError::usage("--idempotency-key 不能为空"));
+                }
+                idempotency_key = Some(value);
+            }
             "--kind" => {
                 let value = iter
                     .next()
@@ -112,6 +130,7 @@ fn parse_args(argv: Vec<String>) -> Result<Options, CliError> {
             other => positional.push(other.to_string()),
         }
     }
+    let has_idempotency_key = idempotency_key.is_some();
     let Some(name) = positional.first().cloned() else {
         return Err(CliError::usage("缺少子命令，使用 --help 查看用法"));
     };
@@ -166,12 +185,16 @@ fn parse_args(argv: Vec<String>) -> Result<Options, CliError> {
             Command::Send {
                 room_id: parse_positive_id(&rest[0], "房间")?,
                 content: rest[1..].join(" "),
+                idempotency_key,
             }
         }
         other => return Err(CliError::usage(format!("未知子命令：{other}"))),
     };
     if kind.is_some() && !matches!(&command, Command::Rooms { .. }) {
         return Err(CliError::usage("--kind 只用于 rooms 子命令"));
+    }
+    if has_idempotency_key && !matches!(&command, Command::Send { .. }) {
+        return Err(CliError::usage("--idempotency-key 只用于 send 子命令"));
     }
     Ok(Options {
         data_dir,
@@ -308,19 +331,26 @@ async fn send(
     client: &ApiClient,
     room_id: i64,
     content: &str,
+    idempotency_key: Option<String>,
     json: bool,
 ) -> Result<(), CliError> {
+    let mut payload = json!({ "content": content });
+    if let Some(key) = idempotency_key.as_deref() {
+        payload["idempotencyKey"] = json!(key);
+    }
     let (status, body) = client
-        .post_json(
-            &format!("/api/rooms/{room_id}/messages"),
-            &json!({ "content": content }),
-        )
+        .post_json(&format!("/api/rooms/{room_id}/messages"), &payload)
         .await?;
-    if status != 202 {
+    // 202：新消息已接受；200：同一幂等键的重放。
+    if status != 202 && status != 200 {
         return Err(CliError::runtime(format!(
             "发送消息返回非预期状态：HTTP {status}"
         )));
     }
+    let replayed = body
+        .get("idempotentReplay")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     if json {
         println!(
             "{}",
@@ -333,6 +363,9 @@ async fn send(
         .and_then(Value::as_i64)
         .map(|id| id.to_string())
         .unwrap_or_else(|| "null".to_string());
-    println!("已发送：messageId={message_id} roomId={room_id}");
+    println!(
+        "已发送：messageId={message_id} roomId={room_id}{}",
+        if replayed { "（重放）" } else { "" }
+    );
     Ok(())
 }

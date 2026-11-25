@@ -513,21 +513,26 @@ export const api = {
   messages: {
     list: (roomId: number): Promise<Message[]> =>
       requestJson<Message[]>(`/api/rooms/${roomId}/messages`),
-    /** 202：用户消息已接受，智能体回复经 WebSocket 推送。 */
+    /** 202：用户消息已接受，智能体回复经 WebSocket 推送；200：幂等重放。 */
     send: (
       roomId: number,
       content: string,
       attachmentIds: number[] = [],
       replyToId: number | null = null,
-    ): Promise<{ userMessage: Message }> =>
-      requestJson<{ userMessage: Message }>(`/api/rooms/${roomId}/messages`, {
-        method: "POST",
-        body: JSON.stringify({
-          content,
-          ...(attachmentIds.length === 0 ? {} : { attachmentIds }),
-          ...(replyToId === null ? {} : { replyToId }),
-        }),
-      }),
+      idempotencyKey: string | null = null,
+    ): Promise<{ userMessage: Message; idempotentReplay?: boolean }> =>
+      requestJson<{ userMessage: Message; idempotentReplay?: boolean }>(
+        `/api/rooms/${roomId}/messages`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            content,
+            ...(attachmentIds.length === 0 ? {} : { attachmentIds }),
+            ...(replyToId === null ? {} : { replyToId }),
+            ...(idempotencyKey === null ? {} : { idempotencyKey }),
+          }),
+        },
+      ),
     /** 切换固定调色板内的表情反应，返回该消息的最新反应。 */
     toggleReaction: (
       roomId: number,
