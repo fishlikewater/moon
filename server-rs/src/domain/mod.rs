@@ -23,6 +23,7 @@ pub mod settings;
 pub mod task;
 pub mod timeline;
 pub mod webhook;
+pub mod workflow;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

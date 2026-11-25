@@ -197,6 +197,17 @@ async fn device_token_can_call_api_and_request_ticket_on_remote_entry() {
         .expect("agents");
     assert_eq!(agents.status(), StatusCode::OK);
 
+    // 只读设备不允许调用工作流启动这类写端点，守卫在进入业务前拒绝。
+    let workflow_start = client
+        .post(format!("{base}/api/workflows/demo/runs"))
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(r#"{"roomId":1}"#)
+        .send()
+        .await
+        .expect("workflow start");
+    assert_eq!(workflow_start.status(), StatusCode::FORBIDDEN);
+
     // Host-only 状态接口不接受设备令牌。
     let server_status = client
         .get(format!("{base}/api/remote/server"))

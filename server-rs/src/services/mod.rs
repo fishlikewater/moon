@@ -34,6 +34,8 @@ pub mod task_scheduler;
 pub mod tasks;
 pub mod timeline;
 pub mod webhooks;
+pub mod workflow_runtime;
+pub mod workflows;
 pub mod worktrees;
 
 use serde_json::{Map, Value};

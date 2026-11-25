@@ -11,7 +11,7 @@ use sqlx::{Row, SqlitePool, Transaction};
 
 use crate::error::AppResult;
 
-pub const LATEST_VERSION: i64 = 31;
+pub const LATEST_VERSION: i64 = 32;
 
 enum Step {
     /// 一段可包含多条语句的 DDL/DML。
@@ -415,6 +415,11 @@ const MIGRATIONS: &[Migration] = &[
         version: 31,
         steps: &[Step::Sql(V31_ROOM_WEBHOOKS)],
     },
+    Migration {
+        // v32：脚本化工作流运行与命名步骤；步骤结果用于重启后重放去重。
+        version: 32,
+        steps: &[Step::Sql(V32_WORKFLOW_RUNS)],
+    },
 ];
 
 /// v31：房间 webhook 与投递记录。
@@ -441,6 +446,45 @@ CREATE TABLE IF NOT EXISTS webhook_deliveries (
     created_at INTEGER NOT NULL,
     UNIQUE(webhook_id, delivery_id)
 );
+"#;
+
+/// v32：工作流运行与命名步骤。
+///
+/// `(run_id, name)` 唯一，运行重放时据此命已完成步骤；房间删除级联清理。
+const V32_WORKFLOW_RUNS: &str = r#"
+CREATE TABLE IF NOT EXISTS workflow_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    script_hash TEXT NOT NULL,
+    room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    status TEXT NOT NULL,
+    title TEXT,
+    payload_json TEXT,
+    result_json TEXT,
+    error TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    ended_at INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_room ON workflow_runs(room_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_status ON workflow_runs(status);
+
+CREATE TABLE IF NOT EXISTS workflow_steps (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id INTEGER NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    status TEXT NOT NULL,
+    input_json TEXT,
+    result_json TEXT,
+    error TEXT,
+    started_at INTEGER NOT NULL,
+    finished_at INTEGER
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_steps_run_name ON workflow_steps(run_id, name);
 "#;
 
 /// v30：远程访问设备白名单。`token_hash` 唯一，scope 限定为三个已知级别。

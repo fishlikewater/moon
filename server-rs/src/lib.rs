@@ -59,11 +59,13 @@ use crate::services::task_scheduler::{spawn_loop, TaskScheduler};
 use crate::services::tasks::{TaskService, TaskServiceOptions};
 use crate::services::timeline::TimelineService;
 use crate::services::webhooks::WebhookService;
+use crate::services::workflow_runtime::WorkflowRuntime;
+use crate::services::workflows::WorkflowService;
 use crate::static_web::StaticAssets;
 use crate::store::{
     AgentStore, ApiProviderStore, AttachmentStore, CollaborationStore, CustomHarnessStore,
     DiscussionStore, MessageStore, QueueStore, RemoteDeviceStore, RoomStore, RunStore,
-    SessionStore, SettingsStore, TaskStore, WebhookStore,
+    SessionStore, SettingsStore, TaskStore, WebhookStore, WorkflowStore,
 };
 use crate::ws::RoomSocketHub;
 
@@ -105,6 +107,8 @@ pub struct AppState {
     pub remote_server: Option<Arc<RemoteServer>>,
     /// 房间 webhook 凭据与外部触发。
     pub webhook_service: Arc<WebhookService>,
+    /// 脚本化工作流运行与恢复。
+    pub workflow_service: Arc<WorkflowService>,
     /// 内置前端静态资源；测试可在构造后替换为小表。
     pub web_assets: Arc<StaticAssets>,
     pub ws_hub: RoomSocketHub,
@@ -290,7 +294,7 @@ impl AppState {
         chat.set_task_service(Arc::downgrade(&task_service));
         let agent_builder_service =
             Arc::new(AgentBuilderService::new(AgentBuilderServiceOptions {
-                agents: agent_store,
+                agents: agent_store.clone(),
                 adapter_factory,
                 workspace_dir: storage_root.join("agent-builder"),
                 catalog_reader: None,
@@ -331,6 +335,20 @@ impl AppState {
         // 恢复标记为 interrupted，不会重复执行。
         chat.restore_persisted_queue().await?;
 
+        // 工作流运行：遗留 running 全部暂停，由显式 resume 继续。
+        let workflows_dir = storage_root
+            .parent()
+            .map(|parent| parent.join("workflows"))
+            .unwrap_or_else(|| storage_root.join("workflows"));
+        let workflow_service = Arc::new(WorkflowService::new(
+            WorkflowRuntime::new(workflows_dir),
+            WorkflowStore::new(db.clone()),
+            Arc::clone(&chat),
+            agent_store.clone(),
+            room_store.clone(),
+        ));
+        workflow_service.recover_after_restart().await?;
+
         // 定时任务调度：首轮延迟一个周期，避免与启动恢复抢跑。
         spawn_loop(task_scheduler.clone(), std::time::Duration::from_secs(15));
 
@@ -364,6 +382,7 @@ impl AppState {
             remote_access,
             remote_server: options.remote_server,
             webhook_service,
+            workflow_service,
             web_assets: Arc::new(StaticAssets::embedded()),
             ws_hub: hub,
             access_guard: options.access_guard,
@@ -397,6 +416,7 @@ pub fn build_app(state: AppState) -> Router {
         .merge(routes::collaborations::router())
         .merge(routes::orchestration::router())
         .merge(routes::webhooks::router())
+        .merge(routes::workflows::router())
         .merge(routes::remote::router())
         .merge(routes::agent_builder::router())
         .merge(routes::harnesses::router())

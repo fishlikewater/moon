@@ -20,6 +20,7 @@ pub mod settings;
 pub mod tasks;
 pub mod timeline;
 pub mod webhooks;
+pub mod workflows;
 
 use axum::body::Bytes;
 use serde_json::{Map, Value};
