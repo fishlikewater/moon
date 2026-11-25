@@ -19,6 +19,10 @@ path = "src/main.rs"
 name = "moon-replay"
 path = "src/bin/moon-replay.rs"
 
+[[bin]]
+name = "moon"
+path = "src/bin/moon.rs"
+
 [dependencies]
 agent-client-protocol = { version = "5.1.0", features = ["stdio"] }
 axum = { version = "0.8", features = ["ws", "multipart"] }
@@ -52,3 +56,17 @@ tower = { version = "0.5", features = ["util"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"
+
+# 本机物理内存与页面文件有限：51 个集成测试套件各自链接完整 lib，
+# full debuginfo 会把单个测试 rlib 推到 240MB，并让全量构建触发 os error 1455。
+# 测试目标不保留 full debuginfo（panic 位置仍由编译期常量提供）；
+# dev 与 release 产物不受影响。依赖继续复用 dev profile 缓存，避免重编 C 依赖。
+[profile.test]
+debug = 0
+incremental = false
+
+# 集成测试以 dev profile 链接本包 lib；只对本包关闭 debuginfo，
+# 依赖缓存保持不变（避免重编 libsqlite3-sys 的 C 源码）。
+[profile.dev.package."moon-server"]
+debug = 0
+

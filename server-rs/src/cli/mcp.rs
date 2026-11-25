@@ -1,0 +1,329 @@
+//! MCP stdio 服务：逐行 JSON-RPC 与六个只读/发消息工具。
+//!
+//! 传输只使用 stdin/stdout：stdout 每行一个 JSON-RPC 响应，诊断写 stderr。
+//! 工具执行只经 [`ApiClient`] 访问本机 Moon API，不直连数据库。
+
+use serde_json::{json, Map, Value};
+
+use super::{to_pretty_json, ApiClient};
+
+/// 客户端未声明协议版本时的回退值。
+pub const DEFAULT_PROTOCOL_VERSION: &str = "2024-11-05";
+
+/// `serverInfo.name`。
+pub const SERVER_NAME: &str = "moon";
+
+/// JSON-RPC 错误：协议层（未知方法/参数）与工具执行失败分层。
+struct RpcError {
+    code: i64,
+    message: String,
+}
+
+impl RpcError {
+    fn invalid_params(message: impl Into<String>) -> Self {
+        Self {
+            code: -32602,
+            message: message.into(),
+        }
+    }
+
+    fn internal(message: impl Into<String>) -> Self {
+        Self {
+            code: -32603,
+            message: message.into(),
+        }
+    }
+}
+
+/// 工具清单：名称、描述与 JSON Schema。
+pub fn tools() -> Vec<Value> {
+    vec![
+        json!({
+            "name": "moon_status",
+            "description": "查看 Moon 服务健康状态与版本",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+            },
+        }),
+        json!({
+            "name": "moon_list_rooms",
+            "description": "列出 Moon 房间；缺省只返回普通房间",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "kind": {
+                        "type": "string",
+                        "enum": ["group", "direct"],
+                        "description": "group 普通房间（默认），direct 直聊房间",
+                    },
+                },
+            },
+        }),
+        json!({
+            "name": "moon_list_agents",
+            "description": "列出 Moon 智能体",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+            },
+        }),
+        json!({
+            "name": "moon_list_tasks",
+            "description": "列出指定房间的任务",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "roomId": {
+                        "type": "integer",
+                        "description": "房间 ID",
+                    },
+                },
+                "required": ["roomId"],
+            },
+        }),
+        json!({
+            "name": "moon_list_sessions",
+            "description": "列出跨房间智能体会话",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+            },
+        }),
+        json!({
+            "name": "moon_send_message",
+            "description": "向房间发送一条用户消息并返回投递结果",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "roomId": {
+                        "type": "integer",
+                        "description": "房间 ID",
+                    },
+                    "content": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "消息内容",
+                    },
+                },
+                "required": ["roomId", "content"],
+            },
+        }),
+    ]
+}
+
+/// 逐行读取 stdin 并输出 JSON-RPC 响应，直到 stdin 关闭。
+///
+/// stdin/stdout 是阻塞句柄，整体放进 blocking 线程；每行解析与工具调用回到
+/// 当前 tokio runtime 执行，避免为 `io-std` 改动依赖 feature。
+pub async fn serve(client: ApiClient) -> Result<(), super::CliError> {
+    let runtime = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || serve_blocking(client, runtime))
+        .await
+        .map_err(|error| super::CliError::runtime(format!("MCP 服务异常退出：{error}")))?
+}
+
+fn serve_blocking(
+    client: ApiClient,
+    runtime: tokio::runtime::Handle,
+) -> Result<(), super::CliError> {
+    use std::io::{BufRead, Write};
+
+    let stdin = std::io::stdin();
+    let mut stdout = std::io::stdout();
+    for line in stdin.lock().lines() {
+        let line =
+            line.map_err(|error| super::CliError::runtime(format!("读取 stdin 失败：{error}")))?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Some(response) = runtime.block_on(handle_line(&line, &client)) else {
+            continue;
+        };
+        let text = serde_json::to_string(&response)
+            .map_err(|error| super::CliError::runtime(format!("生成响应失败：{error}")))?;
+        stdout
+            .write_all(text.as_bytes())
+            .and_then(|()| stdout.write_all(b"\n"))
+            .and_then(|()| stdout.flush())
+            .map_err(|error| super::CliError::runtime(format!("写入 stdout 失败：{error}")))?;
+    }
+    Ok(())
+}
+
+/// 处理一行 JSON-RPC 消息；通知（无 id）返回 `None` 且不产生响应。
+pub async fn handle_line(line: &str, client: &ApiClient) -> Option<Value> {
+    let value: Value = match serde_json::from_str(line) {
+        Ok(value) => value,
+        Err(error) => {
+            return Some(error_response(
+                Value::Null,
+                -32700,
+                format!("JSON 解析失败：{error}"),
+            ))
+        }
+    };
+    let Some(object) = value.as_object() else {
+        return Some(error_response(
+            Value::Null,
+            -32600,
+            "请求必须是 JSON 对象",
+        ));
+    };
+    let Some(id) = object.get("id").cloned() else {
+        // 通知（如 notifications/initialized）：不发响应。
+        return None;
+    };
+    let Some(method) = object.get("method").and_then(Value::as_str) else {
+        return Some(error_response(id, -32600, "缺少 method"));
+    };
+    let params = object.get("params").cloned().unwrap_or(Value::Null);
+    Some(dispatch(id, method, &params, client).await)
+}
+
+async fn dispatch(id: Value, method: &str, params: &Value, client: &ApiClient) -> Value {
+    match method {
+        "initialize" => {
+            let version = params
+                .get("protocolVersion")
+                .and_then(Value::as_str)
+                .unwrap_or(DEFAULT_PROTOCOL_VERSION);
+            response(
+                id,
+                json!({
+                    "protocolVersion": version,
+                    "capabilities": { "tools": {} },
+                    "serverInfo": {
+                        "name": SERVER_NAME,
+                        "version": env!("CARGO_PKG_VERSION"),
+                    },
+                }),
+            )
+        }
+        "ping" => response(id, json!({})),
+        "tools/list" => response(id, json!({ "tools": tools() })),
+        "tools/call" => match call_tool(params, client).await {
+            Ok(result) => response(id, result),
+            Err(error) => error_response(id, error.code, error.message),
+        },
+        other => error_response(id, -32601, format!("未知方法：{other}")),
+    }
+}
+
+/// 执行工具：参数/未知工具是协议错误；工具背后 HTTP 失败落在 `isError`。
+async fn call_tool(params: &Value, client: &ApiClient) -> Result<Value, RpcError> {
+    let name = params
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| RpcError::invalid_params("tools/call 缺少 name"))?;
+    let arguments = params
+        .get("arguments")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let arguments = arguments
+        .as_object()
+        .ok_or_else(|| RpcError::invalid_params("arguments 必须是对象"))?;
+
+    let outcome = match name {
+        "moon_status" => {
+            client.get_json("/api/health").await.map(|health| {
+                json!({
+                    "ok": health.get("ok").and_then(Value::as_bool).unwrap_or(false),
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "baseUrl": client.base_url(),
+                })
+            })
+        }
+        "moon_list_rooms" => match optional_kind(arguments)? {
+            Some(kind) => client.get_json(&format!("/api/rooms?kind={kind}")).await,
+            None => client.get_json("/api/rooms").await,
+        },
+        "moon_list_agents" => client.get_json("/api/agents").await,
+        "moon_list_tasks" => {
+            let room_id = required_room_id(arguments)?;
+            client
+                .get_json(&format!("/api/rooms/{room_id}/tasks"))
+                .await
+        }
+        "moon_list_sessions" => client.get_json("/api/sessions").await,
+        "moon_send_message" => {
+            let room_id = required_room_id(arguments)?;
+            let content = required_content(arguments)?;
+            client
+                .post_json(
+                    &format!("/api/rooms/{room_id}/messages"),
+                    &json!({ "content": content }),
+                )
+                .await
+                .map(|(status, body)| json!({ "status": status, "body": body }))
+        }
+        other => {
+            return Err(RpcError::invalid_params(format!(
+                "未知工具：{other}"
+            )));
+        }
+    };
+
+    match outcome {
+        Ok(value) => {
+            let text = to_pretty_json(&value)
+                .map_err(|error| RpcError::internal(error.message().to_string()))?;
+            Ok(json!({
+                "content": [{ "type": "text", "text": text }],
+                "isError": false,
+            }))
+        }
+        Err(error) => Ok(json!({
+            "content": [{ "type": "text", "text": error.message() }],
+            "isError": true,
+        })),
+    }
+}
+
+fn optional_kind(arguments: &Map<String, Value>) -> Result<Option<&'static str>, RpcError> {
+    match arguments.get("kind") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(kind)) if kind == "group" => Ok(Some("group")),
+        Some(Value::String(kind)) if kind == "direct" => Ok(Some("direct")),
+        Some(other) => Err(RpcError::invalid_params(format!(
+            "kind 必须是 group 或 direct：{other}"
+        ))),
+    }
+}
+
+fn required_room_id(arguments: &Map<String, Value>) -> Result<i64, RpcError> {
+    let value = arguments
+        .get("roomId")
+        .ok_or_else(|| RpcError::invalid_params("缺少 roomId"))?;
+    let parsed = match value {
+        Value::Number(number) => number.as_i64(),
+        Value::String(raw) => raw.parse::<i64>().ok(),
+        _ => None,
+    };
+    parsed
+        .filter(|id| *id > 0)
+        .ok_or_else(|| RpcError::invalid_params(format!("roomId 必须是正整数：{value}")))
+}
+
+fn required_content(arguments: &Map<String, Value>) -> Result<&str, RpcError> {
+    let content = arguments
+        .get("content")
+        .and_then(Value::as_str)
+        .ok_or_else(|| RpcError::invalid_params("缺少 content"))?;
+    if content.trim().is_empty() {
+        return Err(RpcError::invalid_params("content 不能为空"));
+    }
+    Ok(content)
+}
+
+fn response(id: Value, result: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "result": result })
+}
+
+fn error_response(id: Value, code: i64, message: impl Into<String>) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": { "code": code, "message": message.into() },
+    })
+}
