@@ -22,3 +22,10 @@ tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
 tokio-stream = "0.1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# 本机 mingw 8.1 的汇编器在 -O3 编译 quickjs.c 时生成非法 SEH 指令
+# （.seh_savexmm offset is negative）；降低该 crate 的 C 优化级别以复用 GNU 工具链。
+# 工作流脚本执行不是性能瓶颈，-O1 足够。
+[profile.release.package.rquickjs-sys]
+opt-level = 1
+
