@@ -11,7 +11,7 @@ use sqlx::{Row, SqlitePool, Transaction};
 
 use crate::error::AppResult;
 
-pub const LATEST_VERSION: i64 = 30;
+pub const LATEST_VERSION: i64 = 31;
 
 enum Step {
     /// 一段可包含多条语句的 DDL/DML。
@@ -410,7 +410,38 @@ const MIGRATIONS: &[Migration] = &[
         version: 30,
         steps: &[Step::Sql(V30_REMOTE_DEVICES)],
     },
+    Migration {
+        // v31：房间 webhook 凭据与投递幂等记录；凭据只存哈希，房间删除级联清理。
+        version: 31,
+        steps: &[Step::Sql(V31_ROOM_WEBHOOKS)],
+    },
 ];
+
+/// v31：房间 webhook 与投递记录。
+///
+/// `token_hash` 唯一并只存 SHA-256；`webhook_deliveries` 的
+/// `(webhook_id, delivery_id)` 唯一约束承担幂等占位。
+const V31_ROOM_WEBHOOKS: &str = r#"
+CREATE TABLE IF NOT EXISTS room_webhooks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL,
+    last_triggered_at INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_room_webhooks_room ON room_webhooks(room_id);
+
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    webhook_id INTEGER NOT NULL REFERENCES room_webhooks(id) ON DELETE CASCADE,
+    delivery_id TEXT NOT NULL,
+    task_id INTEGER,
+    created_at INTEGER NOT NULL,
+    UNIQUE(webhook_id, delivery_id)
+);
+"#;
 
 /// v30：远程访问设备白名单。`token_hash` 唯一，scope 限定为三个已知级别。
 const V30_REMOTE_DEVICES: &str = r#"

@@ -58,11 +58,12 @@ use crate::services::settings::SettingsService;
 use crate::services::task_scheduler::{spawn_loop, TaskScheduler};
 use crate::services::tasks::{TaskService, TaskServiceOptions};
 use crate::services::timeline::TimelineService;
+use crate::services::webhooks::WebhookService;
 use crate::static_web::StaticAssets;
 use crate::store::{
     AgentStore, ApiProviderStore, AttachmentStore, CollaborationStore, CustomHarnessStore,
     DiscussionStore, MessageStore, QueueStore, RemoteDeviceStore, RoomStore, RunStore,
-    SessionStore, SettingsStore, TaskStore,
+    SessionStore, SettingsStore, TaskStore, WebhookStore,
 };
 use crate::ws::RoomSocketHub;
 
@@ -102,6 +103,8 @@ pub struct AppState {
     pub remote_access: Arc<RemoteAccessService>,
     /// 远程 TLS 监听；`None` 表示当前装配不提供远程访问（CLI 与测试）。
     pub remote_server: Option<Arc<RemoteServer>>,
+    /// 房间 webhook 凭据与外部触发。
+    pub webhook_service: Arc<WebhookService>,
     /// 内置前端静态资源；测试可在构造后替换为小表。
     pub web_assets: Arc<StaticAssets>,
     pub ws_hub: RoomSocketHub,
@@ -269,6 +272,12 @@ impl AppState {
             orchestrator.clone(),
         ));
         chat.set_orchestrator(Arc::downgrade(&orchestrator));
+        let webhook_service = Arc::new(WebhookService::new(
+            WebhookStore::new(db.clone()),
+            room_store.clone(),
+            task_service.clone(),
+            task_store.clone(),
+        ));
         let discussion_service = Arc::new(DiscussionService::new(
             room_store.clone(),
             agent_store.clone(),
@@ -354,6 +363,7 @@ impl AppState {
             interactions,
             remote_access,
             remote_server: options.remote_server,
+            webhook_service,
             web_assets: Arc::new(StaticAssets::embedded()),
             ws_hub: hub,
             access_guard: options.access_guard,
@@ -386,6 +396,7 @@ pub fn build_app(state: AppState) -> Router {
         .merge(routes::discussions::router())
         .merge(routes::collaborations::router())
         .merge(routes::orchestration::router())
+        .merge(routes::webhooks::router())
         .merge(routes::remote::router())
         .merge(routes::agent_builder::router())
         .merge(routes::harnesses::router())

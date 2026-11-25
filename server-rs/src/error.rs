@@ -24,6 +24,8 @@ pub enum ErrorCode {
     ConstraintViolation,
     /// 任务状态机非法流转（409）
     InvalidTransition,
+    /// 请求过于频繁（429）
+    TooManyRequests,
     /// harness 类型尚未实现（500）
     HarnessUnsupported,
     /// harness 运行失败（500）
@@ -41,6 +43,7 @@ impl ErrorCode {
             Self::NotFound => "NOT_FOUND",
             Self::ConstraintViolation => "CONSTRAINT_VIOLATION",
             Self::InvalidTransition => "INVALID_TRANSITION",
+            Self::TooManyRequests => "TOO_MANY_REQUESTS",
             Self::HarnessUnsupported => "HARNESS_UNSUPPORTED",
             Self::HarnessRunFailed => "HARNESS_RUN_FAILED",
             Self::InternalError => "INTERNAL_ERROR",
@@ -54,6 +57,7 @@ impl ErrorCode {
             Self::Forbidden => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::ConstraintViolation | Self::InvalidTransition => StatusCode::CONFLICT,
+            Self::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
             Self::HarnessUnsupported | Self::HarnessRunFailed | Self::InternalError => {
                 StatusCode::INTERNAL_SERVER_ERROR
             }
@@ -127,6 +131,10 @@ impl AppError {
 
     pub fn invalid_transition(message: impl Into<String>) -> Self {
         Self::new(ErrorCode::InvalidTransition, message)
+    }
+
+    pub fn too_many_requests(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::TooManyRequests, message)
     }
 
     pub fn harness_unsupported(message: impl Into<String>) -> Self {
