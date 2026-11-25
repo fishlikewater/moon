@@ -68,6 +68,8 @@ impl WorkflowRunStatus {
 pub enum WorkflowStepKind {
     Step,
     Agent,
+    Ask,
+    Wait,
 }
 
 impl WorkflowStepKind {
@@ -75,6 +77,8 @@ impl WorkflowStepKind {
         match self {
             Self::Step => "step",
             Self::Agent => "agent",
+            Self::Ask => "ask",
+            Self::Wait => "wait",
         }
     }
 
@@ -82,6 +86,8 @@ impl WorkflowStepKind {
         match value {
             "step" => Some(Self::Step),
             "agent" => Some(Self::Agent),
+            "ask" => Some(Self::Ask),
+            "wait" => Some(Self::Wait),
             _ => None,
         }
     }
@@ -91,6 +97,7 @@ impl WorkflowStepKind {
 #[serde(rename_all = "snake_case")]
 pub enum WorkflowStepStatus {
     Running,
+    Waiting,
     Done,
     Failed,
 }
@@ -99,6 +106,7 @@ impl WorkflowStepStatus {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Running => "running",
+            Self::Waiting => "waiting",
             Self::Done => "done",
             Self::Failed => "failed",
         }
@@ -107,6 +115,7 @@ impl WorkflowStepStatus {
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "running" => Some(Self::Running),
+            "waiting" => Some(Self::Waiting),
             "done" => Some(Self::Done),
             "failed" => Some(Self::Failed),
             _ => None,
@@ -140,6 +149,8 @@ pub struct WorkflowStep {
     pub name: String,
     pub kind: WorkflowStepKind,
     pub status: WorkflowStepStatus,
+    /// `ask` 的问题/选项或 `agent` 的 brief；等待界面据此渲染。
+    pub input: Option<Value>,
     pub result: Option<Value>,
     pub error: Option<String>,
     pub started_at: i64,
@@ -160,4 +171,34 @@ pub struct NewWorkflowRun<'a> {
     pub script_hash: &'a str,
     pub room_id: i64,
     pub payload: &'a Value,
+}
+
+/// 工作流触发器元数据；不包含 token 或哈希。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowTrigger {
+    pub id: i64,
+    pub workflow_name: String,
+    /// 创建时固定的版本；脚本升级不改变既有触发器。
+    pub version: i64,
+    pub room_id: i64,
+    pub name: String,
+    pub created_at: i64,
+    pub last_triggered_at: Option<i64>,
+}
+
+/// 创建结果：明文 token 只在此响应出现一次。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowTriggerCreated {
+    pub trigger: WorkflowTrigger,
+    pub token: String,
+}
+
+/// 外部触发结果；`duplicate` 为真时返回原运行且不重复启动。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowTriggerResult {
+    pub run: WorkflowRun,
+    pub duplicate: bool,
 }

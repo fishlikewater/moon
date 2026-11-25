@@ -60,12 +60,13 @@ use crate::services::tasks::{TaskService, TaskServiceOptions};
 use crate::services::timeline::TimelineService;
 use crate::services::webhooks::WebhookService;
 use crate::services::workflow_runtime::WorkflowRuntime;
+use crate::services::workflow_triggers::WorkflowTriggerService;
 use crate::services::workflows::WorkflowService;
 use crate::static_web::StaticAssets;
 use crate::store::{
     AgentStore, ApiProviderStore, AttachmentStore, CollaborationStore, CustomHarnessStore,
     DiscussionStore, MessageStore, QueueStore, RemoteDeviceStore, RoomStore, RunStore,
-    SessionStore, SettingsStore, TaskStore, WebhookStore, WorkflowStore,
+    SessionStore, SettingsStore, TaskStore, WebhookStore, WorkflowStore, WorkflowTriggerStore,
 };
 use crate::ws::RoomSocketHub;
 
@@ -109,6 +110,8 @@ pub struct AppState {
     pub webhook_service: Arc<WebhookService>,
     /// 脚本化工作流运行与恢复。
     pub workflow_service: Arc<WorkflowService>,
+    /// 房间级工作流触发器凭据与公开触发。
+    pub workflow_trigger_service: Arc<WorkflowTriggerService>,
     /// 内置前端静态资源；测试可在构造后替换为小表。
     pub web_assets: Arc<StaticAssets>,
     pub ws_hub: RoomSocketHub,
@@ -348,6 +351,11 @@ impl AppState {
             room_store.clone(),
         ));
         workflow_service.recover_after_restart().await?;
+        let workflow_trigger_service = Arc::new(WorkflowTriggerService::new(
+            WorkflowTriggerStore::new(db.clone()),
+            room_store.clone(),
+            Arc::clone(&workflow_service),
+        ));
 
         // 定时任务调度：首轮延迟一个周期，避免与启动恢复抢跑。
         spawn_loop(task_scheduler.clone(), std::time::Duration::from_secs(15));
@@ -383,6 +391,7 @@ impl AppState {
             remote_server: options.remote_server,
             webhook_service,
             workflow_service,
+            workflow_trigger_service,
             web_assets: Arc::new(StaticAssets::embedded()),
             ws_hub: hub,
             access_guard: options.access_guard,

@@ -1110,3 +1110,89 @@ export interface RunSessionContext {
   /** 会话隔离存储目录（绝对路径，由服务层解析）。 */
   storageDir: string;
 }
+
+/** 脚本化工作流运行状态；`paused` 可恢复，其余为终态。 */
+export type WorkflowRunStatus =
+  | "running"
+  | "paused"
+  | "completed"
+  | "stopped"
+  | "failed"
+  | "cancelled";
+
+/** `GET /api/workflows` 元素；坏脚本仍出现，`valid=false` 且 `error` 说明原因。 */
+export interface WorkflowDefinition {
+  name: string;
+  version: number;
+  file: string;
+  scriptHash: string;
+  valid: boolean;
+  error: string | null;
+}
+
+/** 工作流步骤原语；`ask`/`wait` 为等待步骤。 */
+export type WorkflowStepKind = "step" | "agent" | "ask" | "wait";
+export type WorkflowStepStatus = "running" | "waiting" | "done" | "failed";
+
+/** 一次工作流运行中的命名步骤。 */
+export interface WorkflowStep {
+  id: number;
+  runId: number;
+  name: string;
+  kind: WorkflowStepKind;
+  status: WorkflowStepStatus;
+  /** `ask` 的 `{question, options}` 或 `agent` 的 brief；等待界面据此渲染。 */
+  input: unknown;
+  result: unknown;
+  error: string | null;
+  startedAt: number;
+  finishedAt: number | null;
+}
+
+/** 一次工作流运行。 */
+export interface WorkflowRun {
+  id: number;
+  name: string;
+  version: number;
+  scriptHash: string;
+  roomId: number;
+  status: WorkflowRunStatus;
+  title: string | null;
+  payload: unknown;
+  result: unknown;
+  error: string | null;
+  createdAt: number;
+  updatedAt: number;
+  endedAt: number | null;
+}
+
+/** `GET /api/workflows/runs/:id` 响应。 */
+export interface WorkflowRunDetail {
+  run: WorkflowRun;
+  steps: WorkflowStep[];
+}
+
+/** 房间级工作流触发器；不包含 token 或哈希。 */
+export interface WorkflowTrigger {
+  id: number;
+  workflowName: string;
+  /** 创建时固定的版本；脚本升级不改变既有触发器。 */
+  version: number;
+  roomId: number;
+  name: string;
+  createdAt: number;
+  lastTriggeredAt: number | null;
+}
+
+/** 创建触发器结果；明文 token 只在此响应出现一次。 */
+export interface WorkflowTriggerCreated {
+  trigger: WorkflowTrigger;
+  token: string;
+}
+
+/** 创建触发器请求体。 */
+export interface WorkflowTriggerCreateInput {
+  name: string;
+  workflowName: string;
+  version?: number;
+}

@@ -26,6 +26,7 @@ import RunPage from "./pages/RunPage";
 import SessionsPage from "./pages/SessionsPage";
 import SettingsPage from "./pages/SettingsPage";
 import TasksPage from "./pages/TasksPage";
+import WorkflowsPage from "./pages/WorkflowsPage";
 import { AppSidebar } from "./components/layout/AppSidebar";
 import {
   RoomChromeProvider,
@@ -567,6 +568,7 @@ function AppShell() {
             <Route path="/chat/room/:roomId" element={<DirectChatPage />} />
             <Route path="/chat/:agentId" element={<DirectChatEntryPage />} />
             <Route path="/tasks" element={<TasksPage />} />
+            <Route path="/workflows" element={<WorkflowsPage />} />
             <Route path="/sessions" element={<SessionsPage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/rooms/:id/runs" element={<RunPage />} />

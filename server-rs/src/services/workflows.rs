@@ -13,6 +13,7 @@ use tokio::runtime::Handle;
 use crate::domain::run::RunStatus;
 use crate::domain::workflow::{
     NewWorkflowRun, WorkflowDefinition, WorkflowRun, WorkflowRunDetail, WorkflowRunStatus,
+    WorkflowStep, WorkflowStepKind, WorkflowStepStatus,
 };
 use crate::error::{AppError, AppResult};
 use crate::services::chat::{ChatService, RunAgentOptions};
@@ -69,11 +70,41 @@ impl WorkflowService {
         raw_room_id: &str,
         payload: Value,
     ) -> AppResult<WorkflowRun> {
+        let script = self.runtime.load(name, None).await?;
+        self.start_script(script, raw_room_id, payload).await
+    }
+
+    /// 按指定版本启动；触发器用它固定创建时的脚本版本。
+    pub async fn start_version(
+        self: &Arc<Self>,
+        name: &str,
+        version: i64,
+        raw_room_id: &str,
+        payload: Value,
+    ) -> AppResult<WorkflowRun> {
+        let script = self.runtime.load(name, Some(version)).await?;
+        self.start_script(script, raw_room_id, payload).await
+    }
+
+    /// 解析脚本供触发器创建时校验版本，不创建运行。
+    pub async fn resolve_script(
+        &self,
+        name: &str,
+        version: Option<i64>,
+    ) -> AppResult<LoadedScript> {
+        self.runtime.load(name, version).await
+    }
+
+    async fn start_script(
+        self: &Arc<Self>,
+        script: LoadedScript,
+        raw_room_id: &str,
+        payload: Value,
+    ) -> AppResult<WorkflowRun> {
         let room_id = parse_id_label(raw_room_id, "房间")?;
         if self.rooms.get_by_id(room_id).await?.is_none() {
             return Err(AppError::not_found(format!("房间不存在：{room_id}")));
         }
-        let script = self.runtime.load(name, None).await?;
         let run = self
             .store
             .create_run(NewWorkflowRun {
@@ -127,6 +158,10 @@ impl WorkflowService {
     /// 恢复暂停的运行：脚本必须与启动时完全一致。
     pub async fn resume(self: &Arc<Self>, raw_id: &str) -> AppResult<WorkflowRun> {
         let id = parse_id_label(raw_id, "工作流运行")?;
+        self.resume_id(id).await
+    }
+
+    async fn resume_id(self: &Arc<Self>, id: i64) -> AppResult<WorkflowRun> {
         let run = self
             .store
             .get_run(id)
@@ -134,6 +169,13 @@ impl WorkflowService {
             .ok_or_else(|| AppError::not_found(format!("工作流运行不存在：{id}")))?;
         if run.status != WorkflowRunStatus::Paused {
             return Err(AppError::constraint("只有 paused 运行可以恢复"));
+        }
+        if let Some(step) = self.store.waiting_step_of(id).await? {
+            return Err(AppError::constraint(match step.kind {
+                WorkflowStepKind::Ask => "运行正在等待回答，请先提交 answer",
+                WorkflowStepKind::Wait => "运行正在等待信号，请先发送 signal",
+                _ => "运行正在等待输入",
+            }));
         }
         if self.active.lock().unwrap_or_else(|error| error.into_inner()).contains(&id) {
             return Err(AppError::constraint("运行已在执行"));
@@ -160,6 +202,79 @@ impl WorkflowService {
         Ok(run)
     }
 
+    /// 回答等待中的 ask 步骤，然后继续运行。
+    pub async fn answer(self: &Arc<Self>, raw_id: &str, body: &Value) -> AppResult<WorkflowRun> {
+        let id = parse_id_label(raw_id, "工作流运行")?;
+        let step_name = body
+            .get("step")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        if step_name.is_empty() {
+            return Err(AppError::validation("step 必填"));
+        }
+        let Some(answer) = body.get("answer") else {
+            return Err(AppError::validation("answer 必填"));
+        };
+        self.complete_waiting(id, step_name, WorkflowStepKind::Ask, answer)
+            .await?;
+        self.resume_id(id).await
+    }
+
+    /// 向等待中的 wait 步骤发送信号 payload，然后继续运行。
+    pub async fn signal(self: &Arc<Self>, raw_id: &str, body: &Value) -> AppResult<WorkflowRun> {
+        let id = parse_id_label(raw_id, "工作流运行")?;
+        let signal_name = body
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        if signal_name.is_empty() {
+            return Err(AppError::validation("name 必填"));
+        }
+        let payload = body.get("payload").cloned().unwrap_or(Value::Null);
+        self.complete_waiting(id, signal_name, WorkflowStepKind::Wait, &payload)
+            .await?;
+        self.resume_id(id).await
+    }
+
+    async fn complete_waiting(
+        &self,
+        id: i64,
+        step_name: &str,
+        kind: WorkflowStepKind,
+        value: &Value,
+    ) -> AppResult<()> {
+        let run = self
+            .store
+            .get_run(id)
+            .await?
+            .ok_or_else(|| AppError::not_found(format!("工作流运行不存在：{id}")))?;
+        if run.status != WorkflowRunStatus::Paused {
+            return Err(AppError::constraint("运行不在等待状态"));
+        }
+        let step = self
+            .store
+            .step_of(id, step_name)
+            .await?
+            .ok_or_else(|| AppError::not_found(format!("步骤不存在：{step_name}")))?;
+        if step.kind != kind {
+            return Err(AppError::validation("步骤类型不匹配"));
+        }
+        if step.status != WorkflowStepStatus::Waiting {
+            return Err(AppError::constraint("步骤已处理，不能重复提交"));
+        }
+        let updated = match kind {
+            WorkflowStepKind::Ask => self.store.answer_step(id, step_name, value).await?,
+            WorkflowStepKind::Wait => self.store.signal_step(id, step_name, value).await?,
+            _ => false,
+        };
+        if !updated {
+            return Err(AppError::constraint("步骤已处理，不能重复提交"));
+        }
+        Ok(())
+    }
+
     /// 取消运行；运行中的任务在下一个原语边界生效。
     pub async fn cancel(&self, raw_id: &str) -> AppResult<WorkflowRun> {
         let id = parse_id_label(raw_id, "工作流运行")?;
@@ -179,6 +294,9 @@ impl WorkflowService {
             {
                 return Err(AppError::constraint("运行状态已变化，无法取消"));
             }
+            self.store
+                .fail_waiting_steps(id, "运行已取消")
+                .await?;
         } else {
             // 先取出标志并释放锁，避免锁跨越 await。
             let flag = self
@@ -261,14 +379,26 @@ impl WorkflowService {
         let result = match outcome {
             Ok(outcome) => match outcome.status {
                 ExecutionStatus::Completed => {
-                    self.store
-                        .finish(
-                            run.id,
-                            WorkflowRunStatus::Completed,
-                            outcome.result.as_ref(),
-                            None,
-                        )
-                        .await
+                    // 脚本 catch 了等待哨兵并正常返回时，等待步骤仍必须让运行保持暂停。
+                    let waiting = self.store.waiting_step_of(run.id).await;
+                    match waiting {
+                        Ok(Some(step)) => {
+                            self.store
+                                .pause(run.id, &format!("等待：{}", waiting_message(&step)))
+                                .await
+                        }
+                        Ok(None) => {
+                            self.store
+                                .finish(
+                                    run.id,
+                                    WorkflowRunStatus::Completed,
+                                    outcome.result.as_ref(),
+                                    None,
+                                )
+                                .await
+                        }
+                        Err(error) => Err(error),
+                    }
                 }
                 ExecutionStatus::Stopped => {
                     self.store
@@ -285,12 +415,38 @@ impl WorkflowService {
                         .finish(run.id, WorkflowRunStatus::Cancelled, None, None)
                         .await
                 }
+                ExecutionStatus::Waiting(message) => {
+                    let paused = self.store.pause(run.id, &format!("等待：{message}")).await;
+                    if paused.is_ok() && self.cancel_requested(run.id) {
+                        // 取消标志可能在等待落库前刚置位；避免运行停在 paused 而取消请求已返回。
+                        match self.store.fail_waiting_steps(run.id, "运行已取消").await {
+                            Ok(()) => {
+                                self.store
+                                    .finish(run.id, WorkflowRunStatus::Cancelled, None, None)
+                                    .await
+                            }
+                            Err(error) => Err(error),
+                        }
+                    } else {
+                        paused
+                    }
+                }
             },
             Err(error) => self.store.pause(run.id, &error.message).await,
         };
         if let Err(error) = result {
             tracing::error!(run_id = run.id, %error, "写入工作流运行终态失败");
         }
+    }
+
+    /// 该运行是否已被请求取消；取消标志存在且已置位才为真。
+    fn cancel_requested(&self, run_id: i64) -> bool {
+        self.cancels
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(&run_id)
+            .map(|flag| flag.load(Ordering::SeqCst))
+            .unwrap_or(false)
     }
 
     /// `agent` 原语：按 agentId 或房间主持人运行一次，返回运行结果。
@@ -352,5 +508,20 @@ impl WorkflowService {
                 "value": run.result.unwrap_or_default(),
             }))
         })
+    }
+}
+
+/// 等待步骤对应的暂停文案：`ask` 用问题，`wait` 用信号名。
+fn waiting_message(step: &WorkflowStep) -> String {
+    match step.kind {
+        WorkflowStepKind::Ask => step
+            .input
+            .as_ref()
+            .and_then(|input| input.get("question"))
+            .and_then(Value::as_str)
+            .unwrap_or("等待回答")
+            .to_string(),
+        WorkflowStepKind::Wait => format!("等待信号：{}", step.name),
+        _ => "等待输入".to_string(),
     }
 }

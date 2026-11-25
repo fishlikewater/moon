@@ -35,6 +35,7 @@ pub mod tasks;
 pub mod timeline;
 pub mod webhooks;
 pub mod workflow_runtime;
+pub mod workflow_triggers;
 pub mod workflows;
 pub mod worktrees;
 

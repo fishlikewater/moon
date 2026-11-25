@@ -232,9 +232,13 @@ pub async fn guard_middleware(
     if !path.starts_with("/api") {
         return Ok(next.run(request).await);
     }
-    // webhook 触发凭据与设备令牌不同：公开端点自行校验 X-Moon-Webhook-Token，
+    // webhook/工作流触发器凭据与设备令牌不同：公开端点自行校验专用头，
     // 不携带主令牌/设备令牌，也不允许用于其他 API。
-    if path == "/api/health" || path == "/api/remote/pair" || path == "/api/webhooks/trigger" {
+    if path == "/api/health"
+        || path == "/api/remote/pair"
+        || path == "/api/webhooks/trigger"
+        || path == "/api/workflows/trigger"
+    {
         return Ok(next.run(request).await);
     }
 

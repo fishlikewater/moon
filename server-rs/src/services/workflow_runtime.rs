@@ -36,6 +36,8 @@ const DEFINITION_TIME_LIMIT: Duration = Duration::from_secs(2);
 const TITLE_MAX_CHARS: usize = 200;
 /// 脚本主动结束的哨兵前缀。
 const STOP_SENTINEL: &str = "__MOON_STOP__:";
+/// 等待人工回答/外部信号的哨兵前缀。
+const WAIT_SENTINEL: &str = "__MOON_WAIT__:";
 /// 取消的哨兵前缀。
 const CANCEL_SENTINEL: &str = "__MOON_CANCELLED__";
 
@@ -74,6 +76,22 @@ globalThis.agent = (name, options) => {
   if (!reply.ok) throw new Error(reply.error);
   return reply.value;
 };
+globalThis.ask = (name, options) => {
+  __moon_assert_active();
+  const cached = JSON.parse(__moon_step_cached(String(name)));
+  if (cached.hit) return cached.value;
+  const reply = JSON.parse(__moon_ask(String(name), JSON.stringify(options || {})));
+  if (!reply.ok) throw new Error(reply.error);
+  return reply.value;
+};
+globalThis.wait = (name) => {
+  __moon_assert_active();
+  const cached = JSON.parse(__moon_step_cached(String(name)));
+  if (cached.hit) return cached.value;
+  const reply = JSON.parse(__moon_wait(String(name)));
+  if (!reply.ok) throw new Error(reply.error);
+  return reply.value;
+};
 globalThis.stop = (reason) => { throw new Error("__MOON_STOP__:" + String(reason)); };
 "#;
 
@@ -105,11 +123,13 @@ pub struct AgentCall {
     pub brief: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExecutionStatus {
     Completed,
     Stopped,
     Cancelled,
+    /// 等待人工回答或外部信号；消息用于运行暂停说明。
+    Waiting(String),
 }
 
 #[derive(Debug, Clone)]
@@ -391,6 +411,14 @@ fn install_reject_stubs<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
         reply_error("只能在 workflow body 内调用该原语")
     })?;
     ctx.globals().set("__moon_agent", reject_agent)?;
+    let reject_ask = Function::new(ctx.clone(), |_name: String, _opts: String| -> String {
+        reply_error("只能在 workflow body 内调用该原语")
+    })?;
+    ctx.globals().set("__moon_ask", reject_ask)?;
+    let reject_wait = Function::new(ctx.clone(), |_name: String| -> String {
+        reply_error("只能在 workflow body 内调用该原语")
+    })?;
+    ctx.globals().set("__moon_wait", reject_wait)?;
     let reject_title = Function::new(ctx.clone(), |_text: String| -> String {
         reply_error("只能在 workflow body 内调用该原语")
     })?;
@@ -429,11 +457,20 @@ enum ScriptError {
     Failed(AppError),
     Stopped(Option<String>),
     Cancelled,
+    Waiting(String),
 }
 
 fn classify(message: String) -> ScriptError {
     if message.starts_with(CANCEL_SENTINEL) {
         return ScriptError::Cancelled;
+    }
+    if let Some(reason) = message.strip_prefix(WAIT_SENTINEL) {
+        let reason = reason.trim().to_string();
+        return ScriptError::Waiting(if reason.is_empty() {
+            "等待输入".to_string()
+        } else {
+            reason
+        });
     }
     if let Some(reason) = message.strip_prefix(STOP_SENTINEL) {
         let reason = reason.trim().to_string();
@@ -472,6 +509,11 @@ fn run_blocking(
         }),
         Err(ScriptError::Cancelled) => Ok(ExecutionOutcome {
             status: ExecutionStatus::Cancelled,
+            result: None,
+            error: None,
+        }),
+        Err(ScriptError::Waiting(message)) => Ok(ExecutionOutcome {
+            status: ExecutionStatus::Waiting(message),
             result: None,
             error: None,
         }),
@@ -726,6 +768,79 @@ fn install_runtime_stubs<'js>(
     .map_err(plain_failure)?;
     ctx.globals()
         .set("__moon_agent", agent)
+        .map_err(|error| js_failure(ctx, error))?;
+
+    let store_ask = execution.store.clone();
+    let handle_ask = handle.clone();
+    let cancel_ask = execution.cancel.clone();
+    let clock_ask = Arc::clone(clock);
+    let ask = Function::new(
+        ctx.clone(),
+        move |name: String, opts_json: String| -> String {
+            if cancel_ask.load(Ordering::SeqCst) {
+                return reply_error(CANCEL_SENTINEL);
+            }
+            let options: Value = match serde_json::from_str(&opts_json) {
+                Ok(value) => value,
+                Err(error) => return reply_error(format!("ask 选项无效：{error}")),
+            };
+            let question = options
+                .get("question")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if question.is_empty() {
+                reset_clock(&clock_ask);
+                return reply_error("ask 缺少 question");
+            }
+            let input = serde_json::json!({
+                "question": question,
+                "options": options.get("options").cloned().unwrap_or(Value::Null),
+            });
+            let result = handle_ask.block_on(store_ask.start_waiting_step(
+                run_id,
+                &name,
+                WorkflowStepKind::Ask,
+                Some(&input),
+            ));
+            let reply = match result {
+                Ok(()) => reply_error(format!("{WAIT_SENTINEL}{question}")),
+                Err(error) => reply_error(error.message),
+            };
+            reset_clock(&clock_ask);
+            reply
+        },
+    )
+    .map_err(plain_failure)?;
+    ctx.globals()
+        .set("__moon_ask", ask)
+        .map_err(|error| js_failure(ctx, error))?;
+
+    let store_wait = execution.store.clone();
+    let handle_wait = handle.clone();
+    let cancel_wait = execution.cancel.clone();
+    let clock_wait = Arc::clone(clock);
+    let wait = Function::new(ctx.clone(), move |name: String| -> String {
+        if cancel_wait.load(Ordering::SeqCst) {
+            return reply_error(CANCEL_SENTINEL);
+        }
+        let result = handle_wait.block_on(store_wait.start_waiting_step(
+            run_id,
+            &name,
+            WorkflowStepKind::Wait,
+            None,
+        ));
+        let reply = match result {
+            Ok(()) => reply_error(format!("{WAIT_SENTINEL}等待信号：{name}")),
+            Err(error) => reply_error(error.message),
+        };
+        reset_clock(&clock_wait);
+        reply
+    })
+    .map_err(plain_failure)?;
+    ctx.globals()
+        .set("__moon_wait", wait)
         .map_err(|error| js_failure(ctx, error))?;
 
     Ok(())

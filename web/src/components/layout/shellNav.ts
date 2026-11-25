@@ -10,6 +10,7 @@ export type ShellSection =
   | "agents"
   | "rooms"
   | "tasks"
+  | "workflows"
   | "sessions"
   | "settings";
 
@@ -25,6 +26,7 @@ export const SHELL_NAV_ITEMS: readonly ShellNavItem[] = [
   { section: "agents", to: "/agents", label: "智能体" },
   { section: "rooms", to: "/rooms", label: "房间" },
   { section: "tasks", to: "/tasks", label: "任务" },
+  { section: "workflows", to: "/workflows", label: "工作流" },
   { section: "sessions", to: "/sessions", label: "会话" },
   { section: "settings", to: "/settings", label: "设置" },
 ];
@@ -45,6 +47,9 @@ export function activeSection(pathname: string): ShellSection {
   }
   if (pathname.startsWith("/tasks")) {
     return "tasks";
+  }
+  if (pathname.startsWith("/workflows")) {
+    return "workflows";
   }
   if (pathname.startsWith("/sessions")) {
     return "sessions";

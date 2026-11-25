@@ -15,8 +15,8 @@ use crate::error::AppResult;
 
 const RUN_COLUMNS: &str = "id, name, version, script_hash, room_id, status, title, payload_json, \
                            result_json, error, created_at, updated_at, ended_at";
-const STEP_COLUMNS: &str = "id, run_id, name, kind, status, result_json, error, started_at, \
-                            finished_at";
+const STEP_COLUMNS: &str = "id, run_id, name, kind, status, input_json, result_json, error, \
+                            started_at, finished_at";
 
 #[derive(Debug, Clone)]
 pub struct WorkflowStore {
@@ -233,6 +233,104 @@ impl WorkflowStore {
         Ok(())
     }
 
+    /// 把步骤置为等待（ask/wait）；已有行按名称重置。
+    pub async fn start_waiting_step(
+        &self,
+        run_id: i64,
+        name: &str,
+        kind: WorkflowStepKind,
+        input: Option<&serde_json::Value>,
+    ) -> AppResult<()> {
+        let input_json = input.map(serde_json::to_string).transpose()?;
+        sqlx::query(
+            "INSERT INTO workflow_steps (run_id, name, kind, status, input_json, started_at)
+             VALUES (?, ?, ?, 'waiting', ?, ?)
+             ON CONFLICT(run_id, name) DO UPDATE SET
+                status = 'waiting',
+                kind = excluded.kind,
+                input_json = excluded.input_json,
+                result_json = NULL,
+                error = NULL,
+                finished_at = NULL",
+        )
+        .bind(run_id)
+        .bind(name)
+        .bind(kind.as_str())
+        .bind(input_json)
+        .bind(now_ms())
+        .execute(self.pool())
+        .await?;
+        Ok(())
+    }
+
+    /// 写入 ask 答案；只有匹配的等待中 ask 步骤会被更新。
+    pub async fn answer_step(
+        &self,
+        run_id: i64,
+        name: &str,
+        answer: &serde_json::Value,
+    ) -> AppResult<bool> {
+        let updated = sqlx::query(
+            "UPDATE workflow_steps SET status = 'done', result_json = ?, error = NULL,
+                    finished_at = ? WHERE run_id = ? AND name = ? AND kind = 'ask'
+                    AND status = 'waiting'",
+        )
+        .bind(serde_json::to_string(answer)?)
+        .bind(now_ms())
+        .bind(run_id)
+        .bind(name)
+        .execute(self.pool())
+        .await?;
+        Ok(updated.rows_affected() > 0)
+    }
+
+    /// 写入 wait 信号 payload；只有匹配的等待中 wait 步骤会被更新。
+    pub async fn signal_step(
+        &self,
+        run_id: i64,
+        name: &str,
+        payload: &serde_json::Value,
+    ) -> AppResult<bool> {
+        let updated = sqlx::query(
+            "UPDATE workflow_steps SET status = 'done', result_json = ?, error = NULL,
+                    finished_at = ? WHERE run_id = ? AND name = ? AND kind = 'wait'
+                    AND status = 'waiting'",
+        )
+        .bind(serde_json::to_string(payload)?)
+        .bind(now_ms())
+        .bind(run_id)
+        .bind(name)
+        .execute(self.pool())
+        .await?;
+        Ok(updated.rows_affected() > 0)
+    }
+
+    /// 返回运行当前等待中的步骤；正常运行最多一个。
+    pub async fn waiting_step_of(&self, run_id: i64) -> AppResult<Option<WorkflowStep>> {
+        let row = sqlx::query_as::<_, StepRow>(&format!(
+            "SELECT {STEP_COLUMNS} FROM workflow_steps
+              WHERE run_id = ? AND status = 'waiting' ORDER BY id LIMIT 1"
+        ))
+        .bind(run_id)
+        .fetch_optional(self.pool())
+        .await?;
+        Ok(row.map(map_step_row))
+    }
+
+    /// 取消等待中的运行时，把遗留等待步骤标记失败，避免界面继续要求输入。
+    pub async fn fail_waiting_steps(&self, run_id: i64, message: &str) -> AppResult<()> {
+        sqlx::query(
+            "UPDATE workflow_steps SET status = 'failed', error = ?, finished_at = ?
+              WHERE run_id = ? AND status = 'waiting'",
+        )
+        .bind(message)
+        .bind(now_ms())
+        .bind(run_id)
+        .execute(self.pool())
+        .await?;
+        Ok(())
+    }
+
     pub async fn finish_step(
         &self,
         run_id: i64,
@@ -309,6 +407,7 @@ struct StepRow {
     name: String,
     kind: String,
     status: String,
+    input_json: Option<String>,
     result_json: Option<String>,
     error: Option<String>,
     started_at: i64,
@@ -322,6 +421,7 @@ fn map_step_row(row: StepRow) -> WorkflowStep {
         name: row.name,
         kind: WorkflowStepKind::parse(&row.kind).unwrap_or(WorkflowStepKind::Step),
         status: WorkflowStepStatus::parse(&row.status).unwrap_or(WorkflowStepStatus::Failed),
+        input: row.input_json.and_then(|raw| serde_json::from_str(&raw).ok()),
         result: row.result_json.and_then(|raw| serde_json::from_str(&raw).ok()),
         error: row.error,
         started_at: row.started_at,

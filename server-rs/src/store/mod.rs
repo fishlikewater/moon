@@ -15,6 +15,7 @@ pub mod sessions;
 pub mod settings;
 pub mod tasks;
 pub mod webhooks;
+pub mod workflow_triggers;
 pub mod workflows;
 
 pub use agents::AgentStore;
@@ -32,4 +33,5 @@ pub use sessions::SessionStore;
 pub use settings::SettingsStore;
 pub use tasks::TaskStore;
 pub use webhooks::WebhookStore;
+pub use workflow_triggers::WorkflowTriggerStore;
 pub use workflows::WorkflowStore;

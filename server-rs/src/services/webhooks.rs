@@ -202,7 +202,7 @@ impl WebhookService {
 }
 
 /// 进程内固定窗口限速器；`check_at` 便于测试注入时间。
-struct RateLimiter {
+pub(crate) struct RateLimiter {
     limit: u32,
     window: Duration,
     state: Mutex<HashMap<i64, Window>>,
@@ -214,7 +214,7 @@ struct Window {
 }
 
 impl RateLimiter {
-    fn new(limit: u32, window: Duration) -> Self {
+    pub(crate) fn new(limit: u32, window: Duration) -> Self {
         Self {
             limit,
             window,
@@ -222,7 +222,7 @@ impl RateLimiter {
         }
     }
 
-    fn check(&self, key: i64) -> bool {
+    pub(crate) fn check(&self, key: i64) -> bool {
         self.check_at(key, Instant::now())
     }
 

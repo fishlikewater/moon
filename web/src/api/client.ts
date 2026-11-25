@@ -46,11 +46,35 @@ import type {
   TaskPriority,
   TaskStatus,
   TaskTimelineResponse,
+  WorkflowDefinition,
+  WorkflowRun,
+  WorkflowRunDetail,
+  WorkflowRunStatus,
+  WorkflowStep,
+  WorkflowStepKind,
+  WorkflowStepStatus,
+  WorkflowTrigger,
+  WorkflowTriggerCreateInput,
+  WorkflowTriggerCreated,
   WorktreeStatus,
   WsTicketResponse,
 } from "@moon/shared";
 import type { AcpRegistryPayload } from "../acpRegistryCatalog";
 import { apiToken, apiUrl, clearDeviceToken } from "../runtime";
+
+// 页面沿用从 API client 导入工作流类型的既有写法；类型本体在 @moon/shared。
+export type {
+  WorkflowDefinition,
+  WorkflowRun,
+  WorkflowRunDetail,
+  WorkflowRunStatus,
+  WorkflowStep,
+  WorkflowStepKind,
+  WorkflowStepStatus,
+  WorkflowTrigger,
+  WorkflowTriggerCreateInput,
+  WorkflowTriggerCreated,
+};
 
 /**
  * 前端 API client。
@@ -598,6 +622,71 @@ export const api = {
         `/api/rooms/${roomId}/collaborations/${batchId}/stop`,
         { method: "POST" },
       ),
+  },
+  workflows: {
+    definitions: (): Promise<WorkflowDefinition[]> =>
+      requestJson<WorkflowDefinition[]>("/api/workflows"),
+    listRuns: (roomId?: number, limit?: number): Promise<WorkflowRun[]> => {
+      const params = new URLSearchParams();
+      if (roomId !== undefined) {
+        params.set("roomId", String(roomId));
+      }
+      if (limit !== undefined) {
+        params.set("limit", String(limit));
+      }
+      const query = params.toString();
+      return requestJson<WorkflowRun[]>(
+        `/api/workflows/runs${query ? `?${query}` : ""}`,
+      );
+    },
+    getRun: (id: number): Promise<WorkflowRunDetail> =>
+      requestJson<WorkflowRunDetail>(`/api/workflows/runs/${id}`),
+    /** 启动运行；payload 为任意 JSON，缺省 null。 */
+    start: (
+      name: string,
+      roomId: number,
+      payload?: unknown,
+    ): Promise<WorkflowRun> =>
+      requestJson<WorkflowRun>(
+        `/api/workflows/${encodeURIComponent(name)}/runs`,
+        { method: "POST", body: JSON.stringify({ roomId, payload }) },
+      ),
+    resume: (id: number): Promise<WorkflowRun> =>
+      requestJson<WorkflowRun>(`/api/workflows/runs/${id}/resume`, {
+        method: "POST",
+      }),
+    cancel: (id: number): Promise<WorkflowRun> =>
+      requestJson<WorkflowRun>(`/api/workflows/runs/${id}/cancel`, {
+        method: "POST",
+      }),
+    /** 回答等待中的 ask 步骤，随后自动继续运行。 */
+    answer: (id: number, step: string, answer: unknown): Promise<WorkflowRun> =>
+      requestJson<WorkflowRun>(`/api/workflows/runs/${id}/answer`, {
+        method: "POST",
+        body: JSON.stringify({ step, answer }),
+      }),
+    /** 向等待中的 wait 步骤发送信号，随后自动继续运行。 */
+    signal: (id: number, name: string, payload?: unknown): Promise<WorkflowRun> =>
+      requestJson<WorkflowRun>(`/api/workflows/runs/${id}/signal`, {
+        method: "POST",
+        body: JSON.stringify({ name, payload }),
+      }),
+  },
+  workflowTriggers: {
+    list: (roomId: number): Promise<WorkflowTrigger[]> =>
+      requestJson<WorkflowTrigger[]>(
+        `/api/rooms/${roomId}/workflow-triggers`,
+      ),
+    create: (
+      roomId: number,
+      input: WorkflowTriggerCreateInput,
+    ): Promise<WorkflowTriggerCreated> =>
+      requestJson<WorkflowTriggerCreated>(
+        `/api/rooms/${roomId}/workflow-triggers`,
+        { method: "POST", body: JSON.stringify(input) },
+      ),
+    remove: (id: number): Promise<void> =>
+      requestJson<void>(`/api/workflow-triggers/${id}`, { method: "DELETE" }),
   },
   tasks: {
     list: (roomId: number): Promise<Task[]> =>

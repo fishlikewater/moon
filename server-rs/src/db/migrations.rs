@@ -11,7 +11,7 @@ use sqlx::{Row, SqlitePool, Transaction};
 
 use crate::error::AppResult;
 
-pub const LATEST_VERSION: i64 = 32;
+pub const LATEST_VERSION: i64 = 33;
 
 enum Step {
     /// 一段可包含多条语句的 DDL/DML。
@@ -420,6 +420,11 @@ const MIGRATIONS: &[Migration] = &[
         version: 32,
         steps: &[Step::Sql(V32_WORKFLOW_RUNS)],
     },
+    Migration {
+        // v33：工作流触发器凭据与投递幂等；凭据只存哈希，房间删除级联清理。
+        version: 33,
+        steps: &[Step::Sql(V33_WORKFLOW_TRIGGERS)],
+    },
 ];
 
 /// v31：房间 webhook 与投递记录。
@@ -485,6 +490,32 @@ CREATE TABLE IF NOT EXISTS workflow_steps (
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_steps_run_name ON workflow_steps(run_id, name);
+"#;
+
+/// v33：工作流触发器。创建时固定工作流版本，凭据只存 SHA-256；
+/// 投递表以 `(trigger_id, delivery_id)` 唯一约束承担幂等占位。
+const V33_WORKFLOW_TRIGGERS: &str = r#"
+CREATE TABLE IF NOT EXISTS workflow_triggers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    workflow_name TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL,
+    last_triggered_at INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_workflow_triggers_room ON workflow_triggers(room_id);
+
+CREATE TABLE IF NOT EXISTS workflow_trigger_deliveries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    trigger_id INTEGER NOT NULL REFERENCES workflow_triggers(id) ON DELETE CASCADE,
+    delivery_id TEXT NOT NULL,
+    run_id INTEGER,
+    created_at INTEGER NOT NULL,
+    UNIQUE(trigger_id, delivery_id)
+);
 "#;
 
 /// v30：远程访问设备白名单。`token_hash` 唯一，scope 限定为三个已知级别。
