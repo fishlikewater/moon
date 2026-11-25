@@ -36,6 +36,7 @@ pub async fn setup_with_adapter(adapter_factory: Option<AdapterFactory>) -> Test
             adapter_factory,
             hub: None,
             access_guard: None,
+            remote_server: None,
         },
     )
     .await

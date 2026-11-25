@@ -15,6 +15,7 @@ export const SETTINGS_LIMITS = {
   runTimeoutSecs: { min: 60, max: 86_400 },
   /** 与后端 MAX_BIN_PATH_CHARS 保持一致。 */
   harnessBinPathChars: 1_024,
+  remoteAccessPort: { min: 1_024, max: 65_535 },
 } as const;
 
 const PERMISSION_MODES: readonly RoomPermissionMode[] = ["plan", "auto", "full"];
@@ -30,6 +31,8 @@ export interface SettingsDraft {
   runTimeoutSecs: string;
   zcodeBinPath: string;
   codexBinPath: string;
+  remoteAccessEnabled: boolean;
+  remoteAccessPort: string;
 }
 
 export interface SettingsDraftErrors {
@@ -40,6 +43,7 @@ export interface SettingsDraftErrors {
   runTimeoutSecs?: string;
   zcodeBinPath?: string;
   codexBinPath?: string;
+  remoteAccessPort?: string;
 }
 
 export type SettingsParseResult =
@@ -59,6 +63,8 @@ export function settingsToDraft(settings: AppSettings): SettingsDraft {
     runTimeoutSecs: String(settings.runTimeoutSecs),
     zcodeBinPath: settings.zcodeBinPath ?? "",
     codexBinPath: settings.codexBinPath ?? "",
+    remoteAccessEnabled: settings.remoteAccessEnabled,
+    remoteAccessPort: String(settings.remoteAccessPort),
   };
 }
 
@@ -129,6 +135,15 @@ export function parseSettingsDraft(draft: SettingsDraft): SettingsParseResult {
   if (codexPath.error !== undefined) {
     errors.codexBinPath = codexPath.error;
   }
+  const remotePort = parseIntInRange(
+    draft.remoteAccessPort,
+    "远程访问端口",
+    SETTINGS_LIMITS.remoteAccessPort.min,
+    SETTINGS_LIMITS.remoteAccessPort.max,
+  );
+  if (remotePort.error !== undefined) {
+    errors.remoteAccessPort = remotePort.error;
+  }
   if (Object.keys(errors).length > 0) {
     return { ok: false, errors };
   }
@@ -148,6 +163,8 @@ export function parseSettingsDraft(draft: SettingsDraft): SettingsParseResult {
       runTimeoutSecs: runTimeout.value!,
       zcodeBinPath: zcodePath.value!,
       codexBinPath: codexPath.value!,
+      remoteAccessEnabled: draft.remoteAccessEnabled,
+      remoteAccessPort: remotePort.value!,
     },
   };
 }

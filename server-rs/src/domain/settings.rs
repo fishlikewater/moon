@@ -21,6 +21,13 @@ pub const DEFAULT_CONTEXT_BUDGET_CHARS: i64 = 24_000;
 pub const DEFAULT_ATTACHMENT_MAX_FILE_BYTES: i64 = 26_214_400;
 /// 单条消息默认附件数量上限。
 pub const DEFAULT_ATTACHMENT_MAX_FILES_PER_MESSAGE: i64 = 10;
+/// 远程访问默认关闭；只有用户显式开启才监听局域网。
+pub const DEFAULT_REMOTE_ACCESS_ENABLED: bool = false;
+/// 远程 TLS 监听默认端口。
+pub const DEFAULT_REMOTE_ACCESS_PORT: i64 = 8443;
+/// 远程端口下界：避免占用系统保留端口。
+pub const MIN_REMOTE_ACCESS_PORT: i64 = 1024;
+pub const MAX_REMOTE_ACCESS_PORT: i64 = 65_535;
 
 pub const MIN_ROOM_DISCUSSION_ROUNDS: i64 = 1;
 pub const MAX_ROOM_DISCUSSION_ROUNDS: i64 = 50;
@@ -34,7 +41,7 @@ pub const MAX_ATTACHMENT_MAX_FILES_PER_MESSAGE: i64 = 20;
 pub const MIN_RUN_TIMEOUT_SECS: i64 = 60;
 pub const MAX_RUN_TIMEOUT_SECS: i64 = 86_400;
 
-pub const SETTINGS_KEYS: [&str; 9] = [
+pub const SETTINGS_KEYS: [&str; 11] = [
     "defaultRoomPermissionMode",
     "defaultRoomDiscussionRounds",
     "contextCompressionEnabled",
@@ -44,6 +51,8 @@ pub const SETTINGS_KEYS: [&str; 9] = [
     "runTimeoutSecs",
     "zcodeBinPath",
     "codexBinPath",
+    "remoteAccessEnabled",
+    "remoteAccessPort",
 ];
 
 /// harness 可执行文件覆盖路径的最大长度。
@@ -65,6 +74,10 @@ pub struct AppSettings {
     pub zcode_bin_path: String,
     /// codex 可执行文件覆盖；空字符串表示自动检测。
     pub codex_bin_path: String,
+    /// 是否监听局域网远程访问；默认关闭。
+    pub remote_access_enabled: bool,
+    /// 远程 TLS 监听端口。
+    pub remote_access_port: i64,
 }
 
 impl Default for AppSettings {
@@ -79,6 +92,8 @@ impl Default for AppSettings {
             run_timeout_secs: crate::adapters::DEFAULT_RUN_TIMEOUT_SECS as i64,
             zcode_bin_path: String::new(),
             codex_bin_path: String::new(),
+            remote_access_enabled: DEFAULT_REMOTE_ACCESS_ENABLED,
+            remote_access_port: DEFAULT_REMOTE_ACCESS_PORT,
         }
     }
 }
@@ -115,6 +130,15 @@ impl AppSettings {
             ("runTimeoutSecs", self.run_timeout_secs.to_string()),
             ("zcodeBinPath", self.zcode_bin_path.clone()),
             ("codexBinPath", self.codex_bin_path.clone()),
+            (
+                "remoteAccessEnabled",
+                if self.remote_access_enabled {
+                    "1".to_string()
+                } else {
+                    "0".to_string()
+                },
+            ),
+            ("remoteAccessPort", self.remote_access_port.to_string()),
         ]
     }
 
@@ -172,6 +196,16 @@ impl AppSettings {
                 .unwrap_or_else(initial_run_timeout_secs),
             zcode_bin_path: bin_path(pairs, "zcodeBinPath"),
             codex_bin_path: bin_path(pairs, "codexBinPath"),
+            remote_access_enabled: pairs
+                .get("remoteAccessEnabled")
+                .map(|value| value == "1")
+                .unwrap_or(default.remote_access_enabled),
+            remote_access_port: int_in_range(
+                "remoteAccessPort",
+                MIN_REMOTE_ACCESS_PORT,
+                MAX_REMOTE_ACCESS_PORT,
+                default.remote_access_port,
+            ),
         }
     }
 }
@@ -252,6 +286,19 @@ pub fn apply_patch(current: &AppSettings, patch: &Value) -> AppResult<AppSetting
             "codexBinPath" => {
                 next.codex_bin_path = parse_bin_path(value, key)?;
             }
+            "remoteAccessEnabled" => {
+                next.remote_access_enabled = value
+                    .as_bool()
+                    .ok_or_else(|| AppError::validation("remoteAccessEnabled 必须是布尔值"))?;
+            }
+            "remoteAccessPort" => {
+                next.remote_access_port = parse_int(
+                    value,
+                    key,
+                    MIN_REMOTE_ACCESS_PORT,
+                    MAX_REMOTE_ACCESS_PORT,
+                )?;
+            }
             other => {
                 return Err(AppError::validation(format!("未知设置项：{other}")));
             }
@@ -327,6 +374,8 @@ mod tests {
         assert_eq!(settings.context_budget_chars, 24_000);
         assert_eq!(settings.attachment_max_file_bytes, 26_214_400);
         assert_eq!(settings.attachment_max_files_per_message, 10);
+        assert!(!settings.remote_access_enabled);
+        assert_eq!(settings.remote_access_port, 8_443);
     }
 
     #[test]
@@ -340,6 +389,8 @@ mod tests {
                 "contextBudgetChars": 8000,
                 "attachmentMaxFileBytes": 1048576,
                 "attachmentMaxFilesPerMessage": 3,
+                "remoteAccessEnabled": true,
+                "remoteAccessPort": 9443,
             }),
         )
         .unwrap();
@@ -349,6 +400,8 @@ mod tests {
         assert_eq!(next.context_budget_chars, 8_000);
         assert_eq!(next.attachment_max_file_bytes, 1_048_576);
         assert_eq!(next.attachment_max_files_per_message, 3);
+        assert!(next.remote_access_enabled);
+        assert_eq!(next.remote_access_port, 9_443);
     }
 
     #[test]
@@ -362,6 +415,9 @@ mod tests {
         assert!(apply_patch(&current, &json!({"attachmentMaxFileBytes": 1024})).is_err());
         assert!(apply_patch(&current, &json!({"attachmentMaxFilesPerMessage": 21})).is_err());
         assert!(apply_patch(&current, &json!({"contextCompressionEnabled": "yes"})).is_err());
+        assert!(apply_patch(&current, &json!({"remoteAccessEnabled": "yes"})).is_err());
+        assert!(apply_patch(&current, &json!({"remoteAccessPort": 1023})).is_err());
+        assert!(apply_patch(&current, &json!({"remoteAccessPort": 65536})).is_err());
     }
 
     #[test]
@@ -376,6 +432,8 @@ mod tests {
             run_timeout_secs: 1_800,
             zcode_bin_path: r"D:\ZCode\ZCode.exe".to_string(),
             codex_bin_path: r"D:\tools\codex.exe".to_string(),
+            remote_access_enabled: true,
+            remote_access_port: 9_443,
         };
         let mut pairs = std::collections::HashMap::new();
         for (key, value) in settings.to_pairs() {

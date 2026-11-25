@@ -17,6 +17,7 @@ release/
 .agents/
 .zcode/
 .codegraph/
+.claude/
 AGENTS.md
 
 # 环境变量

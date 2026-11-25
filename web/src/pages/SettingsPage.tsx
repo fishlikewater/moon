@@ -5,6 +5,7 @@ import { api, errorMessage } from "../api/client";
 import { BinaryStatusRow } from "../components/BinaryStatusRow";
 import { ListSkeleton } from "../components/layout/ListSkeleton";
 import { PageHeader } from "../components/layout/PageHeader";
+import RemoteAccessPanel from "../components/RemoteAccessPanel";
 import UpdatePanel from "../components/UpdatePanel";
 import {
   formatBytes,
@@ -458,6 +459,16 @@ export default function SettingsPage() {
               </div>
             </div>
           </section>
+
+          <RemoteAccessPanel
+            enabled={draft.remoteAccessEnabled}
+            port={draft.remoteAccessPort}
+            portError={errors.remoteAccessPort}
+            disabled={saving}
+            refreshKey={savedAt}
+            onEnabledChange={(value) => update("remoteAccessEnabled", value)}
+            onPortChange={(value) => update("remoteAccessPort", value)}
+          />
 
           <UpdatePanel />
 

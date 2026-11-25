@@ -16,6 +16,7 @@ use crate::error::{AppError, AppResult};
 use crate::routes::parse_json_body;
 use crate::services::parse_id;
 use crate::services::remote_access::PairingCode;
+use crate::services::remote_server::RemoteServerStatus;
 use crate::AppState;
 
 pub fn router() -> Router<AppState> {
@@ -24,6 +25,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/remote/pair", post(pair))
         .route("/api/remote/devices", axum::routing::get(list_devices))
         .route("/api/remote/devices/{id}", delete(revoke_device))
+        .route("/api/remote/server", axum::routing::get(server_status))
 }
 
 #[derive(Debug, Serialize)]
@@ -94,6 +96,25 @@ async fn revoke_device(
         Some(_) => Ok(StatusCode::NO_CONTENT),
         None => Err(AppError::not_found(format!("远程设备不存在或已撤销：{id}"))),
     }
+}
+
+/// 远程监听状态：只有本机可以看到运行地址与证书指纹。
+async fn server_status(
+    State(state): State<AppState>,
+    principal: Option<Extension<RemotePrincipal>>,
+) -> AppResult<Json<RemoteServerStatus>> {
+    require_host(principal.map(|extension| extension.0))?;
+    Ok(Json(match &state.remote_server {
+        Some(server) => server.status(),
+        None => RemoteServerStatus {
+            running: false,
+            port: None,
+            addresses: Vec::new(),
+            fingerprint: None,
+            not_after: None,
+            error: None,
+        },
+    }))
 }
 
 /// 设备管理只允许本机主令牌；未注入守卫的测试装配保持可用。

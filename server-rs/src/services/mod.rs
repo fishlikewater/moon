@@ -23,6 +23,7 @@ pub mod orchestrator;
 pub mod reactions;
 pub mod recovery;
 pub mod remote_access;
+pub mod remote_server;
 pub mod room_history;
 pub mod rooms;
 pub mod run_activity;

@@ -343,6 +343,19 @@ export interface PairingResponse {
   device: RemoteDevice;
 }
 
+/** 远程 TLS 监听状态；只暴露公钥信息。 */
+export interface RemoteServerStatus {
+  running: boolean;
+  port: number | null;
+  addresses: string[];
+  /** 证书 DER 的 SHA-256，冒号分隔。 */
+  fingerprint: string | null;
+  /** 证书到期日（YYYY-MM-DD）。 */
+  notAfter: string | null;
+  /** 上次启动失败原因；运行正常时为 null。 */
+  error: string | null;
+}
+
 /**
  * 服务端持久化的应用级设置。
  *
@@ -361,6 +374,10 @@ export interface AppSettings {
   zcodeBinPath: string;
   /** codex 可执行文件覆盖；空字符串表示自动检测。 */
   codexBinPath: string;
+  /** 是否监听局域网远程访问；默认关闭。 */
+  remoteAccessEnabled: boolean;
+  /** 远程 TLS 监听端口。 */
+  remoteAccessPort: number;
 }
 
 /** harness 可执行文件的解析来源。 */

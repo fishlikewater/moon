@@ -11,6 +11,7 @@ use moon_server::adapters::{create_adapter, AdapterFactory, EventStream, Harness
 use moon_server::db::Db;
 use moon_server::domain::agent::{Agent, HarnessKind};
 use moon_server::domain::run_event::{RunEvent, RunInput};
+use moon_server::services::remote_server::{RemoteServer, TLS_DIR_NAME};
 use moon_server::{build_app, AppState, AppStateOptions};
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 use tokio::net::TcpListener;
@@ -90,6 +91,7 @@ fn main() {
             let port = listener.local_addr()?.port();
             let endpoint_path = data_dir.join(moon_server::access::ENDPOINT_FILE_NAME);
             let guard = moon_server::access::load_or_create(&endpoint_path, port)?;
+            let remote_server = Arc::new(RemoteServer::new(data_dir.join(TLS_DIR_NAME)));
             let state = tauri::async_runtime::block_on(AppState::new_with_options(
                 db,
                 storage_root,
@@ -97,11 +99,19 @@ fn main() {
                     adapter_factory: desktop_adapter_factory(),
                     hub: None,
                     access_guard: Some(guard.clone()),
+                    remote_server: Some(remote_server),
                 },
             ))?;
+            let remote_state = state.clone();
             tauri::async_runtime::spawn(async move {
                 if let Err(error) = axum::serve(listener, build_app(state)).await {
                     eprintln!("Moon 后端已停止：{error}");
+                }
+            });
+            // 远程监听按已保存设置恢复；失败只告警，不阻断本机使用。
+            tauri::async_runtime::spawn(async move {
+                if let Err(error) = moon_server::apply_remote_access(&remote_state).await {
+                    tracing::warn!(%error, "远程访问未能按设置启动");
                 }
             });
             tracing::info!(

@@ -31,6 +31,7 @@ import type {
   QueueSnapshot,
   RemoteDevice,
   RemoteScope,
+  RemoteServerStatus,
   Room,
   RoomFiles,
   RoomMemberSessionSettings,
@@ -271,6 +272,9 @@ export const api = {
       requestJson<RemoteDevice[]>("/api/remote/devices"),
     revokeDevice: (id: number): Promise<void> =>
       requestJson<void>(`/api/remote/devices/${id}`, { method: "DELETE" }),
+    /** 远程监听状态；仅本机可用。 */
+    server: (): Promise<RemoteServerStatus> =>
+      requestJson<RemoteServerStatus>("/api/remote/server"),
   },
   settings: {
     get: (): Promise<AppSettingsResponse> =>

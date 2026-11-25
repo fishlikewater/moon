@@ -98,6 +98,27 @@ describe("api.access.wsTicket", () => {
   });
 });
 
+describe("api.remote.server", () => {
+  it("读取远程监听状态", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        running: false,
+        port: null,
+        addresses: [],
+        fingerprint: null,
+        notAfter: null,
+        error: null,
+      }),
+    );
+
+    const result = await api.remote.server();
+
+    expect(result.running).toBe(false);
+    const [url] = fetchMock.mock.calls[0];
+    expect(url).toBe("/api/remote/server");
+  });
+});
+
 describe("401 处理", () => {
   it("普通请求 401 清除设备令牌并派发未授权事件", async () => {
     window.sessionStorage.setItem("moon.device.token", "device-token");

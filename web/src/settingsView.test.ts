@@ -19,6 +19,8 @@ const VALID: SettingsDraft = {
   runTimeoutSecs: "1800",
   zcodeBinPath: "",
   codexBinPath: "",
+  remoteAccessEnabled: false,
+  remoteAccessPort: "8443",
 };
 
 describe("parseSettingsDraft", () => {
@@ -38,6 +40,8 @@ describe("parseSettingsDraft", () => {
       runTimeoutSecs: 1800,
       zcodeBinPath: "",
       codexBinPath: "",
+      remoteAccessEnabled: false,
+      remoteAccessPort: 8_443,
     });
   });
 
@@ -107,6 +111,8 @@ describe("parseSettingsDraft", () => {
       ["attachmentMaxFileBytes", "1024", "attachmentMaxFileBytes"],
       ["attachmentMaxFilesPerMessage", "21", "attachmentMaxFilesPerMessage"],
       ["attachmentMaxFilesPerMessage", "abc", "attachmentMaxFilesPerMessage"],
+      ["remoteAccessPort", "1023", "remoteAccessPort"],
+      ["remoteAccessPort", "65536", "remoteAccessPort"],
     ] as const) {
       const result = parseSettingsDraft({ ...VALID, [key]: value });
       expect(result.ok).toBe(false);
@@ -145,6 +151,8 @@ describe("parseSettingsDraft", () => {
         runTimeoutSecs: 0,
         zcodeBinPath: "",
         codexBinPath: "",
+        remoteAccessEnabled: true,
+        remoteAccessPort: 9_443,
       }),
     );
     expect(result.ok).toBe(true);
@@ -152,6 +160,23 @@ describe("parseSettingsDraft", () => {
       expect(result.settings.defaultRoomPermissionMode).toBe("full");
       expect(result.settings.contextBudgetChars).toBe(12_345);
       expect(result.settings.runTimeoutSecs).toBe(0);
+      expect(result.settings.remoteAccessEnabled).toBe(true);
+      expect(result.settings.remoteAccessPort).toBe(9_443);
+    }
+  });
+
+  it("远程访问端口取边界值并保留开关", () => {
+    const result = parseSettingsDraft({
+      ...VALID,
+      remoteAccessEnabled: true,
+      remoteAccessPort: String(SETTINGS_LIMITS.remoteAccessPort.min),
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.settings.remoteAccessEnabled).toBe(true);
+      expect(result.settings.remoteAccessPort).toBe(
+        SETTINGS_LIMITS.remoteAccessPort.min,
+      );
     }
   });
 });

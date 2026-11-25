@@ -34,6 +34,7 @@ async fn guarded_app(token: &str) -> TestApp {
             adapter_factory: None,
             hub: None,
             access_guard: Some(AccessGuard::new(token)),
+            remote_server: None,
         },
     )
     .await
@@ -95,6 +96,7 @@ async fn start_guarded_server(
             adapter_factory: None,
             hub: None,
             access_guard: Some(guard),
+            remote_server: None,
         },
     )
     .await

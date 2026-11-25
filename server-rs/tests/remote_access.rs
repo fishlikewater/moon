@@ -32,6 +32,7 @@ async fn guarded_app() -> GuardedApp {
             adapter_factory: None,
             hub: None,
             access_guard: Some(AccessGuard::new(HOST_TOKEN)),
+            remote_server: None,
         },
     )
     .await

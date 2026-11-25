@@ -98,6 +98,7 @@ async fn setup_in(dir: tempfile::TempDir, factory: Option<AdapterFactory>) -> Te
             adapter_factory: factory,
             hub: None,
             access_guard: None,
+            remote_server: None,
         },
     )
     .await

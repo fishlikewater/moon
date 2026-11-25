@@ -52,6 +52,10 @@ pub enum RemotePrincipal {
     Device(RemoteScope),
 }
 
+/// 请求来自远程 TLS 入口的标记；本机监听不携带。
+#[derive(Debug, Clone, Copy)]
+pub struct RemoteEntry;
+
 impl RemotePrincipal {
     /// 是否具备完全访问（Host 恒为真）。
     pub fn is_full(self) -> bool {
@@ -116,24 +120,34 @@ impl AccessGuard {
         ticket: Option<&str>,
         auth: Option<&HeaderValue>,
         origin: Option<&HeaderValue>,
+        host: Option<&HeaderValue>,
     ) -> AppResult<()> {
         let credentialed =
             ticket.is_some_and(|ticket| self.consume_ticket(ticket)) || self.check_bearer(auth);
         if !credentialed {
             return Err(AppError::unauthorized("缺少或无效的访问凭据"));
         }
-        self.check_origin(origin)
+        self.check_origin(origin, host)
     }
 
-    /// 来源白名单校验；主令牌与设备令牌共用。
-    pub(crate) fn check_origin(&self, origin: Option<&HeaderValue>) -> AppResult<()> {
-        if let Some(origin) = origin {
-            let allowed = origin
-                .to_str()
-                .is_ok_and(|origin| ALLOWED_ORIGINS.contains(&origin));
-            if !allowed {
-                return Err(AppError::forbidden("来源不在允许范围内"));
-            }
+    /// 来源白名单校验；主令牌、设备令牌与远程页面共用。
+    pub(crate) fn check_origin(
+        &self,
+        origin: Option<&HeaderValue>,
+        host: Option<&HeaderValue>,
+    ) -> AppResult<()> {
+        let Some(origin) = origin else {
+            return Ok(());
+        };
+        let Ok(origin) = origin.to_str() else {
+            return Err(AppError::forbidden("来源不在允许范围内"));
+        };
+        let allowed = ALLOWED_ORIGINS.contains(&origin)
+            || host
+                .and_then(|value| value.to_str().ok())
+                .is_some_and(|host| same_authority(origin, host));
+        if !allowed {
+            return Err(AppError::forbidden("来源不在允许范围内"));
         }
         Ok(())
     }
@@ -191,6 +205,20 @@ pub fn load_or_create(path: &Path, port: u16) -> AppResult<AccessGuard> {
     Ok(AccessGuard::new(token))
 }
 
+/// 远程入口外层中间件：在守卫之前给请求打标。
+pub async fn mark_remote_entry(mut request: Request, next: Next) -> Response {
+    request.extensions_mut().insert(RemoteEntry);
+    next.run(request).await
+}
+
+/// `origin` 去掉 scheme 后是否与请求的 Host 完全一致。
+fn same_authority(origin: &str, host: &str) -> bool {
+    origin
+        .strip_prefix("http://")
+        .or_else(|| origin.strip_prefix("https://"))
+        .is_some_and(|authority| authority == host)
+}
+
 /// `/api` 守卫中间件：静态资源与配对端点公开，其余 API 要求主令牌或设备令牌。
 ///
 /// 通过后把 `RemotePrincipal` 注入请求扩展，业务 handler 据此做权限细分。
@@ -213,7 +241,12 @@ pub async fn guard_middleware(
     };
 
     let authorization = request.headers().get(header::AUTHORIZATION);
+    let remote = request.extensions().get::<RemoteEntry>().is_some();
     let principal = if guard.check_bearer(authorization) {
+        // 主令牌只在本机监听有效；远程入口只接受设备令牌。
+        if remote {
+            return Err(AppError::forbidden("远程入口不接受本机令牌"));
+        }
         RemotePrincipal::Host
     } else if let Some(token) = bearer_token(authorization) {
         match state.remote_access.authenticate(token).await {
@@ -330,6 +363,27 @@ fn restrict_permissions(_path: &Path) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 测试便捷包装：本机路径没有 Host 头。
+    trait UpgradeExt {
+        fn authorize(
+            &self,
+            ticket: Option<&str>,
+            auth: Option<&HeaderValue>,
+            origin: Option<&HeaderValue>,
+        ) -> AppResult<()>;
+    }
+
+    impl UpgradeExt for AccessGuard {
+        fn authorize(
+            &self,
+            ticket: Option<&str>,
+            auth: Option<&HeaderValue>,
+            origin: Option<&HeaderValue>,
+        ) -> AppResult<()> {
+            self.authorize_upgrade(ticket, auth, origin, None)
+        }
+    }
     use crate::error::ErrorCode;
 
     fn bearer(token: &str) -> HeaderValue {
@@ -397,17 +451,17 @@ mod tests {
         let ticket = guard.issue_ticket().unwrap();
         assert_eq!(ticket.len(), SECRET_BYTES * 2);
         guard
-            .authorize_upgrade(Some(&ticket), None, None)
+            .authorize(Some(&ticket), None, None)
             .expect("首次核销成功");
         let reused = guard
-            .authorize_upgrade(Some(&ticket), None, None)
+            .authorize(Some(&ticket), None, None)
             .expect_err("同一票据第二次核销必须失败");
         assert_eq!(reused.code, ErrorCode::Unauthorized);
 
         let expiring = AccessGuard::with_ticket_ttl("secret-token", Duration::ZERO);
         let ticket = expiring.issue_ticket().unwrap();
         let expired = expiring
-            .authorize_upgrade(Some(&ticket), None, None)
+            .authorize(Some(&ticket), None, None)
             .expect_err("零时长票据必须立即失效");
         assert_eq!(expired.code, ErrorCode::Unauthorized);
     }
@@ -428,13 +482,13 @@ mod tests {
         let invalid = bearer("wrong-token");
 
         guard
-            .authorize_upgrade(None, Some(&valid), None)
+            .authorize(None, Some(&valid), None)
             .expect("无来源时 Bearer 放行");
 
         // 白名单里的每一项来源都必须能通过升级校验，不能只验证第一项。
         for origin in ALLOWED_ORIGINS {
             guard
-                .authorize_upgrade(None, Some(&valid), Some(&HeaderValue::from_static(origin)))
+                .authorize(None, Some(&valid), Some(&HeaderValue::from_static(origin)))
                 .expect("白名单来源放行");
         }
 
@@ -452,21 +506,42 @@ mod tests {
         // RFC 7235：auth-scheme 大小写不敏感。
         let lowercase = HeaderValue::from_static("bearer secret-token");
         guard
-            .authorize_upgrade(None, Some(&lowercase), None)
+            .authorize(None, Some(&lowercase), None)
             .expect("小写 scheme 同样放行");
 
         let forbidden = guard
-            .authorize_upgrade(None, Some(&valid), Some(&bad_origin))
+            .authorize(None, Some(&valid), Some(&bad_origin))
             .expect_err("未知来源必须被拒");
         assert_eq!(forbidden.code, ErrorCode::Forbidden);
 
         let unauthorized = guard
-            .authorize_upgrade(
+            .authorize(
                 None,
                 Some(&invalid),
                 Some(&HeaderValue::from_static(ALLOWED_ORIGINS[0])),
             )
             .expect_err("错误令牌必须被拒");
         assert_eq!(unauthorized.code, ErrorCode::Unauthorized);
+    }
+
+    #[test]
+    fn check_origin_allows_matching_host_and_rejects_cross_site() {
+        let guard = AccessGuard::new("secret-token");
+        let host = HeaderValue::from_static("192.168.1.5:8443");
+        let same_origin = HeaderValue::from_static("https://192.168.1.5:8443");
+        let cross_site = HeaderValue::from_static("https://evil.example");
+
+        guard
+            .check_origin(Some(&same_origin), Some(&host))
+            .expect("同源来源放行");
+        assert_eq!(
+            guard
+                .check_origin(Some(&cross_site), Some(&host))
+                .expect_err("跨站来源必须被拒")
+                .code,
+            ErrorCode::Forbidden
+        );
+        // 没有 Origin 的非浏览器客户端保持既有行为。
+        guard.check_origin(None, Some(&host)).expect("无来源放行");
     }
 }

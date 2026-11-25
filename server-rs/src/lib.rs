@@ -49,6 +49,7 @@ use crate::services::orchestrator::{OrchestratorEngine, PauseControl};
 use crate::services::reactions::ReactionService;
 use crate::services::recovery;
 use crate::services::remote_access::RemoteAccessService;
+use crate::services::remote_server::RemoteServer;
 use crate::services::room_history::{RoomBusyFn, RoomHistoryOptions, RoomHistoryService};
 use crate::services::rooms::RoomService;
 use crate::services::sessions::SessionService;
@@ -98,6 +99,8 @@ pub struct AppState {
     pub interactions: Arc<InteractionHub>,
     /// 远程访问设备会话与配对码。
     pub remote_access: Arc<RemoteAccessService>,
+    /// 远程 TLS 监听；`None` 表示当前装配不提供远程访问（CLI 与测试）。
+    pub remote_server: Option<Arc<RemoteServer>>,
     /// 内置前端静态资源；测试可在构造后替换为小表。
     pub web_assets: Arc<StaticAssets>,
     pub ws_hub: RoomSocketHub,
@@ -113,6 +116,8 @@ pub struct AppStateOptions {
     pub hub: Option<RoomSocketHub>,
     /// 生产入口注入守卫；未注入时 `build_app` 不挂载鉴权。
     pub access_guard: Option<AccessGuard>,
+    /// 桌面入口注入远程监听；CLI 与测试保持 `None`。
+    pub remote_server: Option<Arc<RemoteServer>>,
 }
 
 impl AppState {
@@ -347,6 +352,7 @@ impl AppState {
             attachment_service,
             interactions,
             remote_access,
+            remote_server: options.remote_server,
             web_assets: Arc::new(StaticAssets::embedded()),
             ws_hub: hub,
             access_guard: options.access_guard,
@@ -400,6 +406,28 @@ pub fn build_app(state: AppState) -> Router {
 
     // 守卫在 CORS 之内：跨源预检由 CORS 先短路，避免 OPTIONS 被 401。
     router.layer(cors).with_state(state)
+}
+
+/// 远程 TLS 入口复用同一 Router，并给请求打上远程来源标记。
+pub fn build_remote_app(state: AppState) -> Router {
+    build_app(state).layer(middleware::from_fn(access::mark_remote_entry))
+}
+
+/// 按已保存设置应用远程监听；启动失败把错误留在状态里，不阻断进程。
+pub async fn apply_remote_access(state: &AppState) -> AppResult<()> {
+    let Some(server) = &state.remote_server else {
+        return Ok(());
+    };
+    let settings = state.settings_service.get().await?.settings;
+    let port = u16::try_from(settings.remote_access_port).unwrap_or(8443);
+    server
+        .apply(
+            settings.remote_access_enabled,
+            port,
+            build_remote_app(state.clone()),
+        )
+        .await?;
+    Ok(())
 }
 
 async fn health() -> Json<Value> {

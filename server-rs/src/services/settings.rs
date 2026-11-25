@@ -24,12 +24,16 @@ impl SettingsService {
         })
     }
 
-    /// 部分更新：先校验完整结果，再在单事务内写入。
-    pub async fn update(&self, patch: &Value) -> AppResult<AppSettings> {
+    /// 只校验不落库：供需要先应用副作用（如远程监听切换）的调用方使用。
+    pub async fn prepare_update(&self, patch: &Value) -> AppResult<(AppSettings, AppSettings)> {
         let current = self.store.load().await?;
         let next = apply_patch(&current, patch)?;
-        self.store.save(&next).await?;
-        Ok(next)
+        Ok((current, next))
+    }
+
+    /// 落库已校验的设置；与 `prepare_update` 配对使用。
+    pub async fn save(&self, settings: &AppSettings) -> AppResult<()> {
+        self.store.save(settings).await
     }
 
     /// 按 harness 返回用户覆盖的可执行文件路径；空字符串表示自动检测。

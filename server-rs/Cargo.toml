@@ -22,12 +22,15 @@ path = "src/bin/moon-replay.rs"
 [dependencies]
 agent-client-protocol = { version = "5.1.0", features = ["stdio"] }
 axum = { version = "0.8", features = ["ws", "multipart"] }
+axum-server = { version = "0.9", default-features = false, features = ["tls-rustls-no-provider"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 futures-core = "0.3"
 futures-util = "0.3"
 getrandom = "0.4"
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

@@ -21,6 +21,8 @@ async fn settings_defaults_and_runtime_shape() {
     assert_eq!(settings["contextBudgetChars"], 24_000);
     assert_eq!(settings["attachmentMaxFileBytes"], 26_214_400);
     assert_eq!(settings["attachmentMaxFilesPerMessage"], 10);
+    assert_eq!(settings["remoteAccessEnabled"], false);
+    assert_eq!(settings["remoteAccessPort"], 8_443);
     assert_eq!(
         settings["runTimeoutSecs"], 1800,
         "运行时长默认 1800 秒（环境变量未设置时）：{:?}",
@@ -153,6 +155,41 @@ async fn invalid_patch_is_rejected_atomically() {
         before.body["settings"], after.body["settings"],
         "非法 PATCH 不能产生部分写入"
     );
+}
+
+#[tokio::test]
+async fn remote_access_settings_validate_port_range() {
+    let app = setup().await;
+    let patched = patch(
+        &app,
+        "/api/settings",
+        json!({ "remoteAccessEnabled": true, "remoteAccessPort": 9_443 }),
+    )
+    .await;
+    assert_eq!(patched.status, StatusCode::OK, "{:?}", patched.body);
+    assert_eq!(patched.body["remoteAccessEnabled"], true);
+    assert_eq!(patched.body["remoteAccessPort"], 9_443);
+
+    for value in [1_023_i64, 65_536] {
+        let rejected = patch(
+            &app,
+            "/api/settings",
+            json!({ "remoteAccessPort": value }),
+        )
+        .await;
+        assert_eq!(
+            rejected.status,
+            StatusCode::BAD_REQUEST,
+            "端口 {value} 应被拒绝：{:?}",
+            rejected.body
+        );
+    }
+    let not_bool = patch(&app, "/api/settings", json!({ "remoteAccessEnabled": "yes" })).await;
+    assert_eq!(not_bool.status, StatusCode::BAD_REQUEST);
+
+    let fetched = get(&app, "/api/settings").await;
+    assert_eq!(fetched.body["settings"]["remoteAccessEnabled"], true);
+    assert_eq!(fetched.body["settings"]["remoteAccessPort"], 9_443);
 }
 
 #[tokio::test]

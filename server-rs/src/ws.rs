@@ -12,7 +12,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Query, State};
+use axum::extract::{Extension, Query, State};
 use axum::http::{header, HeaderMap};
 use axum::response::Response;
 use axum::routing::get;
@@ -272,14 +272,19 @@ async fn ws_handler(
     Query(query): Query<HashMap<String, String>>,
     headers: HeaderMap,
     State(state): State<AppState>,
+    remote: Option<Extension<crate::access::RemoteEntry>>,
 ) -> Result<Response, AppError> {
     // 守卫启用时：先核销一次性票据、校验主令牌或设备令牌，再校验来源；
     // 校验失败直接返回 401/403，不进入升级流程。
+    let remote = remote.is_some();
     if let Some(guard) = &state.access_guard {
         let ticket = query.get("ticket").map(String::as_str);
         let authorization = headers.get(header::AUTHORIZATION);
+        if remote && guard.check_bearer(authorization) {
+            return Err(AppError::forbidden("远程入口不接受本机令牌"));
+        }
         let ticket_ok = ticket.is_some_and(|ticket| guard.consume_ticket(ticket));
-        let host_ok = guard.check_bearer(authorization);
+        let host_ok = !remote && guard.check_bearer(authorization);
         let device_ok = if ticket_ok || host_ok {
             false
         } else {
@@ -291,7 +296,7 @@ async fn ws_handler(
         if !(ticket_ok || host_ok || device_ok) {
             return Err(AppError::unauthorized("缺少或无效的访问凭据"));
         }
-        guard.check_origin(headers.get(header::ORIGIN))?;
+        guard.check_origin(headers.get(header::ORIGIN), headers.get(header::HOST))?;
     }
 
     let room_id = parse_room_id(query.get("roomId"));
