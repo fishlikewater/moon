@@ -217,8 +217,7 @@ impl SuggestionService {
                 truncate(&raw, 300)
             ));
         }
-        let value: Value =
-            serde_json::from_str(&raw).map_err(|error| format!("响应解析失败：{error}"))?;
+        let value = parse_completion_body(&raw)?;
         let text =
             parse_completion(provider.protocol, &value).ok_or_else(|| "响应中没有文本".to_string())?;
         Ok(normalize_suggestion(&text).map(|text| RoomSuggestion {
@@ -277,6 +276,20 @@ pub fn completion_body(
             "temperature": 0.4,
         }),
     }
+}
+
+/// 解析 2xx 响应体中的首个 JSON 值。
+///
+/// 部分 OpenAI 兼容 relay 会在非流式 JSON 后追加 `data: [DONE]`，
+/// 严格解析整段正文会因尾随内容失败；这里只读取首个完整 JSON 值，
+/// 首个值之前就是非法内容时仍返回解析错误。
+fn parse_completion_body(raw: &str) -> Result<Value, String> {
+    serde_json::Deserializer::from_str(raw)
+        .into_iter::<Value>()
+        .next()
+        .transpose()
+        .map_err(|error| format!("响应解析失败：{error}"))?
+        .ok_or_else(|| "响应解析失败：响应体为空".to_string())
 }
 
 /// 从响应体里取出第一条文本。
@@ -400,6 +413,26 @@ mod tests {
             parse_completion(ProviderProtocol::Anthropic, &json!({ "content": [] })),
             None
         );
+    }
+
+    #[test]
+    fn parses_first_json_value_with_trailing_sse_terminator() {
+        let raw = r#"{"choices":[{"message":{"content":"继续补充测试"}}]}data: [DONE]"#;
+        let value = parse_completion_body(raw).expect("应忽略尾随终止符");
+        assert_eq!(
+            parse_completion(ProviderProtocol::Openai, &value).as_deref(),
+            Some("继续补充测试")
+        );
+
+        assert!(
+            parse_completion_body(r#"{"choices":[]}"#)
+                .expect("纯 JSON 仍应解析")
+                .get("choices")
+                .is_some()
+        );
+        assert!(parse_completion_body("not json at all").is_err());
+        assert!(parse_completion_body(r#"xx{"choices":[]}"#).is_err());
+        assert!(parse_completion_body("").is_err());
     }
 
     #[test]

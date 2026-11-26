@@ -162,6 +162,46 @@ async fn start_broken_provider(
     (format!("http://127.0.0.1:{}", address.port()), requests, handle)
 }
 
+#[derive(Clone)]
+struct TrailingState {
+    requests: Arc<Mutex<Vec<Value>>>,
+    reply: String,
+}
+
+/// 非流式 JSON 正文后追加 `data: [DONE]`：部分 OpenAI 兼容 relay 的实际响应形态。
+async fn trailing_openai(
+    State(state): State<TrailingState>,
+    Json(body): Json<Value>,
+) -> Response {
+    state.requests.lock().unwrap().push(body);
+    let payload = json!({
+        "choices": [{ "message": { "content": state.reply } }]
+    });
+    (StatusCode::OK, format!("{payload}data: [DONE]\n\n")).into_response()
+}
+
+/// 启动尾随 SSE 终止符的假供应商；返回基址、请求记录与服务句柄。
+async fn start_trailing_provider(
+    reply: &str,
+) -> (String, Arc<Mutex<Vec<Value>>>, tokio::task::JoinHandle<()>) {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let state = TrailingState {
+        requests: requests.clone(),
+        reply: reply.to_string(),
+    };
+    let app = Router::new()
+        .route("/v1/chat/completions", post(trailing_openai))
+        .with_state(state);
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let address = listener.local_addr().unwrap();
+    let handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (format!("http://127.0.0.1:{}", address.port()), requests, handle)
+}
+
 async fn start_server(state: AppState) -> (String, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
@@ -428,6 +468,61 @@ async fn successful_openai_run_emits_suggestion_and_serves_it() {
         !captured[0].to_string().contains("secret-should-not-leak"),
         "请求体不应包含 API Key"
     );
+
+    server.abort();
+    fake.abort();
+}
+
+#[tokio::test]
+async fn trailing_sse_terminator_still_yields_suggestion() {
+    let reply = "补充一条尾随终止符的回归测试";
+    let (base_url, requests, fake) = start_trailing_provider(reply).await;
+    let app = setup_with_adapter(Some(factory(vec![RunEvent::Final(
+        "完成".to_string(),
+    )])))
+    .await;
+    let provider_id = create_provider(&app, &base_url, "openai").await;
+    enable_suggestion(&app, provider_id).await;
+    let agent = create_agent(&app, "建议成员").await;
+    let agent_id = agent["id"].as_i64().unwrap();
+    let room = create_room(&app, "尾随终止符房间", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+
+    let (address, server) = start_server(app.state.clone()).await;
+    let (mut socket, _) = tokio_tungstenite::connect_async(format!(
+        "ws://{address}/ws?roomId={room_id}"
+    ))
+    .await
+    .expect("connect ws");
+
+    let sent = post_json(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@建议成员 检查一下" }),
+    )
+    .await;
+    assert_eq!(sent.status, 202, "{:?}", sent.body);
+
+    let frames = collect_until(
+        &mut socket,
+        |frame| frame["type"] == "suggestion_updated",
+        Duration::from_secs(10),
+    )
+    .await;
+    let suggestion = frames
+        .iter()
+        .find(|frame| frame["type"] == "suggestion_updated")
+        .expect("尾随 data: [DONE] 时仍应收到 suggestion_updated");
+    assert_eq!(suggestion["suggestion"]["text"], reply);
+
+    let fetched = get(&app, &format!("/api/rooms/{room_id}/suggestion")).await;
+    assert_eq!(fetched.status, 200, "{:?}", fetched.body);
+    assert_eq!(fetched.body["suggestion"]["text"], reply);
+    assert_eq!(
+        fetched.body["suggestion"]["runId"],
+        suggestion["suggestion"]["runId"]
+    );
+    assert_eq!(requests.lock().unwrap().len(), 1, "应只调用一次假供应商");
 
     server.abort();
     fake.abort();
