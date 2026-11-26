@@ -2,8 +2,10 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import { installContextMenuGuard } from "./contextMenuGuard";
+import { applyLocaleToDocument } from "./i18n";
 import "./styles.css";
 
+applyLocaleToDocument();
 installContextMenuGuard();
 
 const container = document.getElementById("root");

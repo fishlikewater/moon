@@ -1,6 +1,13 @@
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { createRequire } from "node:module";
+import { defineConfig, type Plugin } from "vite";
 import { createEndpointTokenReader, resolveDevDataDir } from "./dev/endpointToken";
+
+// 构建期 CJS 助手没有独立类型声明；用原生 require 加载，避免 Vite 把
+// `node:path` 的 require 内联成 ESM 不支持的动态 require。
+const { moonI18n } = createRequire(import.meta.url)("./dev/i18n.cjs") as {
+  moonI18n: () => Plugin;
+};
 
 /**
  * 开发态访问令牌：从端点文件读取并缓存。
@@ -11,7 +18,7 @@ import { createEndpointTokenReader, resolveDevDataDir } from "./dev/endpointToke
 const endpointToken = createEndpointTokenReader(resolveDevDataDir());
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [moonI18n(), react()],
   server: {
     port: 5173,
     proxy: {

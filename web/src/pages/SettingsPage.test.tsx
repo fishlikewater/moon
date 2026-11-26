@@ -26,6 +26,17 @@ vi.mock("../components/UpdatePanel", () => ({
   default: () => null,
 }));
 
+const { setLocaleMock } = vi.hoisted(() => ({ setLocaleMock: vi.fn() }));
+
+vi.mock("../i18n", () => ({
+  locale: () => "zh",
+  setLocale: setLocaleMock,
+  t: (key: string, ...values: Array<string | number>) =>
+    key.replace(/\{(\d+)\}/g, (match, index: string) =>
+      values[Number(index)] === undefined ? match : String(values[Number(index)]),
+    ),
+}));
+
 const settings: AppSettings = {
   defaultRoomPermissionMode: "auto",
   defaultRoomDiscussionRounds: 5,
@@ -212,5 +223,27 @@ describe("SettingsPage 建议下一提示", () => {
 
     expect(await screen.findByText("供应商列表加载失败")).toBeTruthy();
     expect(screen.queryByText(/已删除/)).toBeNull();
+  });
+});
+
+describe("SettingsPage 界面语言", () => {
+  it("切换语言写入偏好", async () => {
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "English" }));
+    expect(setLocaleMock).toHaveBeenCalledWith("en");
+
+    fireEvent.click(screen.getByRole("button", { name: "中文" }));
+    expect(setLocaleMock).toHaveBeenLastCalledWith("zh");
+  });
+
+  it("当前语言按钮为按下态", async () => {
+    renderPage();
+
+    const chinese = await screen.findByRole("button", { name: "中文" });
+    expect(chinese.getAttribute("aria-pressed")).toBe("true");
+    expect(
+      screen.getByRole("button", { name: "English" }).getAttribute("aria-pressed"),
+    ).toBe("false");
   });
 });

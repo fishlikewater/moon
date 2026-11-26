@@ -20,6 +20,11 @@ import {
   type SettingsDraftErrors,
 } from "../settingsView";
 import {
+  locale,
+  setLocale,
+  type Locale,
+} from "../i18n";
+import {
   readStoredTheme,
   THEME_CHANGE_EVENT,
   writeThemePreference,
@@ -39,6 +44,11 @@ const THEME_OPTIONS: ReadonlyArray<{ value: ThemePreference; label: string }> = 
   { value: "light", label: "亮色" },
   { value: "dark", label: "暗色" },
   { value: "system", label: "跟随系统" },
+];
+
+const LANGUAGE_OPTIONS: ReadonlyArray<{ value: Locale; label: string }> = [
+  { value: "zh", label: "中文" },
+  { value: "en", label: "English" },
 ];
 
 function initialThemePreference(): ThemePreference {
@@ -265,6 +275,20 @@ export default function SettingsPage() {
                   className="btn btn-secondary"
                   aria-pressed={themePreference === option.value}
                   onClick={() => chooseTheme(option.value)}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+            <p className="settings-note">界面语言保存在本机浏览器，切换后页面会重新加载。</p>
+            <div className="settings-segmented" role="group" aria-label="界面语言">
+              {LANGUAGE_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  className="btn btn-secondary"
+                  aria-pressed={locale() === option.value}
+                  onClick={() => setLocale(option.value)}
                 >
                   {option.label}
                 </button>
