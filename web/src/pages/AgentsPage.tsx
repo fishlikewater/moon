@@ -30,7 +30,7 @@ import { AcpFormGuide } from "../components/AcpFormGuide";
 import { ContextMenu, useContextMenu } from "../components/ContextMenu";
 import type { ContextMenuItem } from "../components/contextMenuCore";
 import {
-  FIRST_PROBE_TIMEOUT_SECS,
+  PROBE_TIMEOUT_SECS,
   resolveAcpAvailability,
 } from "../components/AcpHarnessRegistry";
 import { AgentAvatar } from "../components/AgentAvatar";
@@ -398,7 +398,7 @@ export default function AgentsPage() {
     try {
       await api.customHarnesses.probe(
         Number(form.customHarnessId),
-        FIRST_PROBE_TIMEOUT_SECS,
+        PROBE_TIMEOUT_SECS,
       );
     } catch (cause) {
       setReprobeError(errorMessage(cause));

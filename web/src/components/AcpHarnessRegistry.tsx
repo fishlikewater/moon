@@ -15,8 +15,8 @@ interface AcpHarnessRegistryProps {
   onChanged?: (items: CustomHarness[]) => void;
 }
 
-/** 首次探测放宽上限：npx 首次运行需要下载依赖，默认 15 秒会中途失败。 */
-export const FIRST_PROBE_TIMEOUT_SECS = 90;
+/** 能力探测统一上限：npx 首次下载与 CLI 冷启动可能超过 15 秒。 */
+export const PROBE_TIMEOUT_SECS = 120;
 
 /** 条目可用性三态：探测成功 / 失败（含原因）/ 从未探测。 */
 export type AcpAvailability = {
@@ -62,13 +62,6 @@ export function nextAutoProbeTarget(
       (item) => shouldAutoProbe(item) && !probedIds.has(item.id),
     ) ?? null
   );
-}
-
-/** 纯函数：探测超时——从未探测放宽到 90 秒，其余走服务端默认（15 秒）。 */
-export function probeTimeoutFor(
-  item: Pick<CustomHarness, "capabilities" | "probeError">,
-): number | undefined {
-  return shouldAutoProbe(item) ? FIRST_PROBE_TIMEOUT_SECS : undefined;
 }
 
 /** 纯函数：任一条目当前可用（最近一次失败优先于旧成功快照，与三态徽标一致）。 */
@@ -206,7 +199,7 @@ export function AcpHarnessRegistry({ onChanged }: AcpHarnessRegistryProps) {
   const handleFormSaved = useCallback(
     (saved: CustomHarness) => {
       setFormTarget(null);
-      void probe(saved, FIRST_PROBE_TIMEOUT_SECS);
+      void probe(saved, PROBE_TIMEOUT_SECS);
     },
     [probe],
   );
@@ -239,7 +232,7 @@ export function AcpHarnessRegistry({ onChanged }: AcpHarnessRegistryProps) {
             return;
           }
           autoProbedRef.current.add(target.id);
-          await probe(target, FIRST_PROBE_TIMEOUT_SECS);
+          await probe(target, PROBE_TIMEOUT_SECS);
         }
       } finally {
         autoProbeRunningRef.current = false;
@@ -432,7 +425,7 @@ export function AcpHarnessRegistry({ onChanged }: AcpHarnessRegistryProps) {
                         className="btn btn-secondary btn-sm"
                         aria-label={`检测自定义 ACP agent ${item.name} 的能力`}
                         onClick={() =>
-                          void probe(item, probeTimeoutFor(item))
+                          void probe(item, PROBE_TIMEOUT_SECS)
                         }
                         disabled={busy}
                       >

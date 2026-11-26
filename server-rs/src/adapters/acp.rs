@@ -38,7 +38,7 @@ use agent_client_protocol::{
 };
 use serde_json::{json, Value};
 use tokio::io::AsyncReadExt;
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::process::{Child, ChildStdin, ChildStdout};
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
@@ -51,10 +51,6 @@ fn resolved_program(command: &str) -> (String, &'static str) {
         None => (command.to_string(), "原样命令"),
     }
 }
-
-/// Windows `CREATE_NO_WINDOW`：GUI 进程 spawn 控制台程序时不创建可见窗口。
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 use crate::domain::agent::{HarnessKind, ModelConfig};
 use crate::domain::harness::{
@@ -181,15 +177,13 @@ async fn run_with_harness(
     };
 
     let (program, source) = resolved_program(&harness.command);
-    let mut command = Command::new(&program);
+    let mut command = crate::process::command(&program);
     command
         .args(&harness.args)
         .current_dir(&input.workspace_dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(windows)]
-    command.creation_flags(CREATE_NO_WINDOW);
     for (key, value) in &harness.env {
         command.env(key, value);
     }
@@ -359,15 +353,13 @@ pub async fn probe_capabilities(
     timeout: Duration,
 ) -> AppResult<AcpCapabilities> {
     let (program, source) = resolved_program(&harness.command);
-    let mut command = Command::new(&program);
+    let mut command = crate::process::command(&program);
     command
         .args(&harness.args)
         .current_dir(workspace_dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(windows)]
-    command.creation_flags(CREATE_NO_WINDOW);
     for (key, value) in &harness.env {
         command.env(key, value);
     }
@@ -1686,14 +1678,12 @@ impl WorkspaceScope {
 async fn terminate_process_tree(child: &mut Child) {
     #[cfg(windows)]
     if let Some(pid) = child.id() {
-        use tokio::process::Command as TokioCommand;
         let _ = tokio::time::timeout(
             std::time::Duration::from_secs(2),
-            TokioCommand::new("taskkill")
+            crate::process::command("taskkill")
                 .args(["/PID", &pid.to_string(), "/T", "/F"])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .creation_flags(CREATE_NO_WINDOW)
                 .status(),
         )
         .await;

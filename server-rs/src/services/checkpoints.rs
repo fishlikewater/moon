@@ -8,8 +8,6 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use tokio::process::Command;
-
 use crate::domain::run::RunChangeFile;
 use crate::error::{AppError, AppResult, ErrorCode};
 
@@ -29,7 +27,7 @@ impl CheckpointService {
 
     /// 工作区所在 Git 仓库根；非 Git 目录或 git 不可用时返回 `None`。
     pub async fn repo_root(&self, workspace: &Path) -> Option<PathBuf> {
-        let output = Command::new("git")
+        let output = crate::process::command("git")
             .arg("-C")
             .arg(workspace)
             .args(["rev-parse", "--show-toplevel"])
@@ -272,7 +270,7 @@ impl CheckpointService {
         args: &[&str],
         envs: &[(&str, &OsStr)],
     ) -> AppResult<Vec<u8>> {
-        let mut command = Command::new("git");
+        let mut command = crate::process::command("git");
         command
             .arg("-C")
             .arg(root)

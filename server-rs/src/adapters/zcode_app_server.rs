@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::process::{Child, ChildStdin, ChildStdout};
 use tokio::sync::mpsc;
 
 use crate::domain::interaction::{
@@ -67,7 +67,7 @@ pub(crate) async fn run(
     sender: mpsc::Sender<AppResult<RunEvent>>,
     interactions: Option<Arc<dyn InteractionBroker>>,
 ) -> AppResult<()> {
-    let mut command = Command::new(&launch.program);
+    let mut command = crate::process::command(&launch.program);
     command
         .args(&launch.args_prefix)
         .arg("app-server")
@@ -152,11 +152,10 @@ async fn terminate_process_tree(child: &mut Child) {
     if let Some(pid) = child.id() {
         let _ = tokio::time::timeout(
             Duration::from_secs(2),
-            Command::new("taskkill")
+            crate::process::command("taskkill")
                 .args(["/PID", &pid.to_string(), "/T", "/F"])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .creation_flags(0x0800_0000)
                 .status(),
         )
         .await;

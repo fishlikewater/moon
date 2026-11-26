@@ -15,7 +15,6 @@ use std::process::Stdio;
 
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
 use tokio::sync::mpsc;
 
 use crate::domain::agent::{HarnessKind, ModelConfig};
@@ -507,7 +506,7 @@ async fn run_codex(
     args.extend(build_model_args(input.config.as_ref()));
     args.extend(build_system_prompt_args(input.system_prompt.as_deref())?);
 
-    let mut command = Command::new(&resolved.command);
+    let mut command = crate::process::command(&resolved.command);
     command
         .args(&args)
         .current_dir(&input.workspace_dir)

@@ -6,8 +6,6 @@
 
 use std::path::{Path, PathBuf};
 
-use tokio::process::Command;
-
 use crate::error::{AppError, AppResult, ErrorCode};
 
 /// 任务 worktree 的创建结果；`created=false` 表示复用已注册的 worktree。
@@ -281,7 +279,7 @@ impl WorktreeService {
 
     /// 工作区所在 Git 仓库根；非 Git 或 git 不可用时返回 `None`。
     async fn repo_root(&self, workspace: &Path) -> Option<PathBuf> {
-        let output = Command::new("git")
+        let output = crate::process::command("git")
             .arg("-C")
             .arg(workspace)
             .args(["rev-parse", "--show-toplevel"])
@@ -315,7 +313,7 @@ impl WorktreeService {
 
     /// 执行 git，失败时把 stderr 返回给调用方（用于区分合并冲突）。
     async fn git_allow_failure(&self, root: &Path, args: &[&str]) -> AppResult<Result<String, String>> {
-        let mut command = Command::new("git");
+        let mut command = crate::process::command("git");
         command
             .arg("-C")
             .arg(root)

@@ -1,14 +1,68 @@
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
-  FIRST_PROBE_TIMEOUT_SECS,
+  PROBE_TIMEOUT_SECS,
   acpUsableFromItems,
   formatRelativeTime,
   nextAutoProbeTarget,
-  probeTimeoutFor,
   resolveAcpAvailability,
   shouldAutoProbe,
 } from "./AcpHarnessRegistry";
 import { shouldShowOnboarding } from "./AcpOnboardingGuide";
+
+const require = createRequire(import.meta.url);
+const babel = require("@babel/core") as {
+  parseSync: (code: string, options: object) => unknown;
+  traverse: (ast: unknown, visitors: Record<string, unknown>) => void;
+};
+
+type CallArgument = { type: string; name?: string };
+type CallNode = {
+  callee?: {
+    type: string;
+    name?: string;
+    computed?: boolean;
+    property?: { name?: string };
+  };
+  arguments?: CallArgument[];
+};
+
+/** 解析源码里所有 `probe(...)` 与 `*.probe(...)` 的第二个实参。 */
+function probeCallArguments(file: string): { local: string[]; api: string[] } {
+  const code = readFileSync(file, "utf8");
+  const ast = babel.parseSync(code, {
+    filename: file,
+    configFile: false,
+    babelrc: false,
+    parserOpts: { sourceType: "module", plugins: ["jsx", "typescript"] },
+  });
+  const calls = { local: [] as string[], api: [] as string[] };
+  babel.traverse(ast, {
+    CallExpression(path: { node: CallNode }) {
+      const callee = path.node.callee;
+      if (!callee) {
+        return;
+      }
+      const argument = path.node.arguments?.[1];
+      const argumentName =
+        argument?.type === "Identifier"
+          ? (argument.name ?? "missing")
+          : (argument?.type ?? "missing");
+      if (callee.type === "Identifier" && callee.name === "probe") {
+        calls.local.push(argumentName);
+      } else if (
+        callee.type === "MemberExpression" &&
+        !callee.computed &&
+        callee.property?.name === "probe"
+      ) {
+        calls.api.push(argumentName);
+      }
+    },
+  });
+  return calls;
+}
 
 const READY_CAPABILITIES = {
   models: [
@@ -96,19 +150,31 @@ describe("nextAutoProbeTarget", () => {
   });
 });
 
-describe("probeTimeoutFor", () => {
-  it("从未探测条目放宽到 90 秒，其余走服务端默认", () => {
-    expect(probeTimeoutFor({ capabilities: null, probeError: null })).toBe(90);
-    expect(
-      probeTimeoutFor({
-        capabilities: null,
-        probeError: "失败",
-      }),
-    ).toBeUndefined();
-    expect(
-      probeTimeoutFor({ capabilities: READY_CAPABILITIES, probeError: null }),
-    ).toBeUndefined();
-    expect(FIRST_PROBE_TIMEOUT_SECS).toBe(90);
+describe("PROBE_TIMEOUT_SECS", () => {
+  it("所有探测入口统一使用 120 秒上限，不按条目三态分叉", () => {
+    // 修复前失败/已成功条目回落到服务端 15 秒默认值，Kimi 冷启动必然超时。
+    expect(PROBE_TIMEOUT_SECS).toBe(120);
+  });
+});
+
+describe("探测超时调用点", () => {
+  it("组件三处探测与智能体页重探都传 PROBE_TIMEOUT_SECS", () => {
+    const registry = probeCallArguments(
+      fileURLToPath(new URL("./AcpHarnessRegistry.tsx", import.meta.url)),
+    );
+    expect(registry.local).toEqual([
+      "PROBE_TIMEOUT_SECS",
+      "PROBE_TIMEOUT_SECS",
+      "PROBE_TIMEOUT_SECS",
+    ]);
+    // 组件内唯一 API 探测透传调用方传入的超时参数。
+    expect(registry.api).toEqual(["timeoutSecs"]);
+
+    const agents = probeCallArguments(
+      fileURLToPath(new URL("../pages/AgentsPage.tsx", import.meta.url)),
+    );
+    expect(agents.local).toEqual([]);
+    expect(agents.api).toEqual(["PROBE_TIMEOUT_SECS"]);
   });
 });
 

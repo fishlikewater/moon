@@ -17,9 +17,9 @@ use crate::error::{AppError, AppResult};
 use crate::services::require_non_empty_string;
 use crate::store::CustomHarnessStore;
 
-/// 能力探测默认上限：initialize + session/new，必须远小于普通运行上限。
-pub const PROBE_TIMEOUT_SECS: u64 = 15;
-/// 首次探测放宽上限：npx 首次运行需要下载依赖，可能远超 15 秒。
+/// 能力探测默认上限：npx 首次下载与 CLI 冷启动可能超过 15 秒，默认放宽到 120 秒。
+pub const PROBE_TIMEOUT_SECS: u64 = 120;
+/// 显式 `timeoutSecs` 的硬上限，与默认值一致。
 pub const MAX_PROBE_TIMEOUT_SECS: u64 = 120;
 
 pub struct CustomHarnessService {
@@ -104,7 +104,7 @@ impl CustomHarnessService {
 
     /// 探测 agent 自报的模型与模式；预检失败不 spawn，失败原因（含分类）落库。
     ///
-    /// `timeout_secs` 缺省 15 秒，可放宽到 120 秒（首次 npx 下载场景）。
+    /// `timeout_secs` 缺省 120 秒，显式值钳制在 1–120 秒（npx 冷启动场景）。
     /// 成功清空失败标记；失败统一在本层落库，保留旧能力快照。
     pub async fn probe(
         &self,
@@ -198,7 +198,7 @@ fn truncate_probe_error(message: &str) -> String {
     format!("{truncated}…")
 }
 
-/// 探测超时钳制：缺省 15 秒，下界 1 秒、上界 120 秒。
+/// 探测超时钳制：缺省 120 秒，下界 1 秒、上界 120 秒。
 fn probe_timeout_secs(raw: Option<u64>) -> u64 {
     raw.unwrap_or(PROBE_TIMEOUT_SECS)
         .clamp(1, MAX_PROBE_TIMEOUT_SECS)
@@ -210,7 +210,7 @@ mod tests {
 
     #[test]
     fn probe_timeout_secs_clamps_to_bounds() {
-        assert_eq!(probe_timeout_secs(None), 15);
+        assert_eq!(probe_timeout_secs(None), 120);
         assert_eq!(probe_timeout_secs(Some(0)), 1);
         assert_eq!(probe_timeout_secs(Some(90)), 90);
         assert_eq!(probe_timeout_secs(Some(999)), 120);

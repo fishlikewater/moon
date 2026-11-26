@@ -17,7 +17,6 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
-use tokio::process::Command;
 use tokio::sync::mpsc;
 
 use crate::domain::agent::HarnessKind;
@@ -603,7 +602,7 @@ async fn run_zcode_cli(
     args.push("--cwd".to_string());
     args.push(input.workspace_dir.clone());
 
-    let mut command = Command::new(&resolved.command);
+    let mut command = crate::process::command(&resolved.command);
     command
         .args(&args)
         .current_dir(&input.workspace_dir)
