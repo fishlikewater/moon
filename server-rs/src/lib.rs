@@ -48,6 +48,7 @@ use crate::services::discussion::DiscussionService;
 use crate::services::interactions::InteractionHub;
 use crate::services::orchestrator::{OrchestratorEngine, PauseControl};
 use crate::services::reactions::ReactionService;
+use crate::services::suggestions::SuggestionService;
 use crate::services::recovery;
 use crate::services::remote_access::RemoteAccessService;
 use crate::services::remote_server::RemoteServer;
@@ -117,6 +118,8 @@ pub struct AppState {
     pub ws_hub: RoomSocketHub,
     /// 本机访问守卫；`None` 表示不启用（仅供测试装配）。
     pub access_guard: Option<AccessGuard>,
+    /// 「建议下一提示」生成与内存缓存。
+    pub suggestions: Arc<SuggestionService>,
 }
 
 #[derive(Default)]
@@ -222,6 +225,13 @@ impl AppState {
         let worktrees = Arc::new(crate::services::worktrees::WorktreeService::new(
             storage_root.clone(),
         ));
+        let suggestions = Arc::new(SuggestionService::new(
+            settings_service.clone(),
+            api_provider_store.clone(),
+            message_store.clone(),
+            room_store.clone(),
+            broadcast.clone(),
+        ));
         let chat = Arc::new(ChatService::new(ChatServiceOptions {
             rooms: room_store.clone(),
             messages: message_store.clone(),
@@ -236,6 +246,7 @@ impl AppState {
             interactions: interactions.clone(),
             checkpoints,
             worktrees: worktrees.clone(),
+            suggestions: Some(suggestions.clone()),
         }));
 
         // 会话归档/删除与历史清理需要知道房间是否仍有排队或运行中的任务。
@@ -395,6 +406,7 @@ impl AppState {
             web_assets: Arc::new(StaticAssets::embedded()),
             ws_hub: hub,
             access_guard: options.access_guard,
+            suggestions,
         })
     }
 }

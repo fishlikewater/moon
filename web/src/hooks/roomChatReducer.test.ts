@@ -592,3 +592,196 @@ describe("mergeMessages", () => {
     expect(merged.map((item) => item.id)).toEqual([1, 2]);
   });
 });
+
+describe("roomChatReducer / 建议下一提示", () => {
+  const suggestion = {
+    roomId: ROOM,
+    runId: 41,
+    text: "补充一条回归测试",
+    createdAt: 1,
+  };
+
+  /** 历史里最后一条智能体回复的 runId；建议只有与之匹配才展示。 */
+  function withReply(runId: number): RoomChatState {
+    return apply(initialRoomChatState, {
+      kind: "history",
+      messages: [message({ id: 1, seq: 1, runId, status: "final" })],
+    });
+  }
+
+  function withSuggestion(
+    state: RoomChatState,
+    text = suggestion.text,
+    runId = suggestion.runId,
+  ): RoomChatState {
+    return apply(
+      state,
+      eventAction({
+        type: "suggestion_updated",
+        roomId: ROOM,
+        suggestion: { ...suggestion, runId, text },
+      }),
+    );
+  }
+
+  it("suggestion_updated 写入建议，新运行完成后替换", () => {
+    let state = withSuggestion(withReply(41));
+    expect(state.suggestion?.text).toBe("补充一条回归测试");
+
+    // 新运行：run_started 立即清空；message_final 落库后新建议才被接受。
+    state = apply(
+      state,
+      eventAction({
+        type: "run_started",
+        roomId: ROOM,
+        runId: 42,
+        agentId: 7,
+        messageId: 2,
+        message: message({ id: 2, seq: 2, runId: 42 }),
+      }),
+    );
+    expect(state.suggestion).toBeNull();
+    state = apply(
+      state,
+      eventAction({
+        type: "message_final",
+        roomId: ROOM,
+        message: message({
+          id: 2,
+          seq: 2,
+          runId: 42,
+          status: "final",
+          content: "完成",
+        }),
+      }),
+    );
+    state = withSuggestion(state, "再跑一次全量测试", 42);
+    expect(state.suggestion).toMatchObject({
+      runId: 42,
+      text: "再跑一次全量测试",
+    });
+  });
+
+  it("run_started 与 reset 都会清除建议", () => {
+    const started = apply(
+      withSuggestion(withReply(41)),
+      eventAction({
+        type: "run_started",
+        roomId: ROOM,
+        runId: 42,
+        agentId: 7,
+        messageId: 2,
+        message: message({ id: 2, seq: 2, runId: 42 }),
+      }),
+    );
+    expect(started.suggestion).toBeNull();
+
+    const reset = apply(withSuggestion(withReply(41)), { kind: "reset" });
+    expect(reset.suggestion).toBeNull();
+  });
+
+  it("dismiss_suggestion 只清除本地展示", () => {
+    const dismissed = apply(withSuggestion(withReply(41)), {
+      kind: "dismiss_suggestion",
+    });
+    expect(dismissed.suggestion).toBeNull();
+    expect(dismissed.messages).toHaveLength(1);
+  });
+
+  it("历史快照的最后回复与建议 runId 不一致时丢弃", () => {
+    const kept = withSuggestion(withReply(41));
+    expect(kept.suggestion?.runId).toBe(41);
+
+    const dropped = apply(kept, {
+      kind: "replace_history",
+      messages: [message({ id: 4, seq: 4, runId: 42, status: "final" })],
+    });
+    expect(dropped.suggestion).toBeNull();
+  });
+
+  it("restore_suggestion 只在 runId 匹配最后一条回复时保留", () => {
+    const base = withReply(41);
+    expect(
+      apply(base, { kind: "restore_suggestion", suggestion }).suggestion?.runId,
+    ).toBe(41);
+    expect(
+      apply(base, {
+        kind: "restore_suggestion",
+        suggestion: { ...suggestion, runId: 99 },
+      }).suggestion,
+    ).toBeNull();
+  });
+
+  it("补拉建议先于历史返回时暂存，历史到达后再判断", () => {
+    const pending = apply(initialRoomChatState, {
+      kind: "restore_suggestion",
+      suggestion,
+    });
+    expect(pending.suggestion).toBeNull();
+    expect(pending.pendingSuggestion?.runId).toBe(41);
+
+    const matched = apply(pending, {
+      kind: "history",
+      messages: [message({ id: 5, seq: 5, runId: 41, status: "final" })],
+    });
+    expect(matched.suggestion?.runId).toBe(41);
+    expect(matched.pendingSuggestion).toBeNull();
+
+    const stale = apply(pending, {
+      kind: "history",
+      messages: [message({ id: 6, seq: 6, runId: 42, status: "final" })],
+    });
+    expect(stale.suggestion).toBeNull();
+    expect(stale.pendingSuggestion).toBeNull();
+  });
+
+  it("旧运行晚到的建议事件不覆盖新建议", () => {
+    // 最后一条回复是 42：runId 41 的事件直接过期，即使当前没有建议。
+    expect(withSuggestion(withReply(42), "旧建议", 41).suggestion).toBeNull();
+
+    let shown = withSuggestion(withReply(42), "新建议", 42);
+    shown = withSuggestion(shown, "旧建议", 41);
+    expect(shown.suggestion).toMatchObject({ runId: 42, text: "新建议" });
+  });
+
+  it("run_started 之后旧运行的晚到建议不再展示", () => {
+    let state = withSuggestion(withReply(41));
+    state = apply(
+      state,
+      eventAction({
+        type: "run_started",
+        roomId: ROOM,
+        runId: 42,
+        agentId: 7,
+        messageId: 2,
+        message: message({ id: 2, seq: 2, runId: 42 }),
+      }),
+    );
+    expect(state.suggestion).toBeNull();
+    state = withSuggestion(state, "旧运行的建议", 41);
+    expect(state.suggestion).toBeNull();
+  });
+
+  it("事件先于历史到达时暂存，历史到达后再判断", () => {
+    const pending = withSuggestion(initialRoomChatState);
+    expect(pending.suggestion).toBeNull();
+    expect(pending.pendingSuggestion?.runId).toBe(41);
+
+    const matched = apply(pending, {
+      kind: "history",
+      messages: [message({ id: 5, seq: 5, runId: 41, status: "final" })],
+    });
+    expect(matched.suggestion?.runId).toBe(41);
+    expect(matched.pendingSuggestion).toBeNull();
+  });
+
+  it("关闭建议条同时丢弃暂存的补拉结果", () => {
+    const pending = apply(initialRoomChatState, {
+      kind: "restore_suggestion",
+      suggestion,
+    });
+    const dismissed = apply(pending, { kind: "dismiss_suggestion" });
+    expect(dismissed.suggestion).toBeNull();
+    expect(dismissed.pendingSuggestion).toBeNull();
+  });
+});

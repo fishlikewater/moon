@@ -16,6 +16,8 @@ export const SETTINGS_LIMITS = {
   /** 与后端 MAX_BIN_PATH_CHARS 保持一致。 */
   harnessBinPathChars: 1_024,
   remoteAccessPort: { min: 1_024, max: 65_535 },
+  /** 与后端 MAX_SUGGESTION_MODEL_ID_CHARS 保持一致。 */
+  suggestionModelIdChars: 128,
 } as const;
 
 const PERMISSION_MODES: readonly RoomPermissionMode[] = ["plan", "auto", "full"];
@@ -33,6 +35,9 @@ export interface SettingsDraft {
   codexBinPath: string;
   remoteAccessEnabled: boolean;
   remoteAccessPort: string;
+  suggestNextPromptEnabled: boolean;
+  suggestNextPromptProviderId: string;
+  suggestNextPromptModelId: string;
 }
 
 export interface SettingsDraftErrors {
@@ -44,6 +49,8 @@ export interface SettingsDraftErrors {
   zcodeBinPath?: string;
   codexBinPath?: string;
   remoteAccessPort?: string;
+  suggestNextPromptProviderId?: string;
+  suggestNextPromptModelId?: string;
 }
 
 export type SettingsParseResult =
@@ -65,6 +72,11 @@ export function settingsToDraft(settings: AppSettings): SettingsDraft {
     codexBinPath: settings.codexBinPath ?? "",
     remoteAccessEnabled: settings.remoteAccessEnabled,
     remoteAccessPort: String(settings.remoteAccessPort),
+    suggestNextPromptEnabled: settings.suggestNextPromptEnabled ?? false,
+    suggestNextPromptProviderId: String(
+      settings.suggestNextPromptProviderId ?? 0,
+    ),
+    suggestNextPromptModelId: settings.suggestNextPromptModelId ?? "",
   };
 }
 
@@ -144,6 +156,29 @@ export function parseSettingsDraft(draft: SettingsDraft): SettingsParseResult {
   if (remotePort.error !== undefined) {
     errors.remoteAccessPort = remotePort.error;
   }
+  const suggestionProvider = parseIntInRange(
+    draft.suggestNextPromptProviderId,
+    "建议供应商",
+    0,
+    Number.MAX_SAFE_INTEGER,
+  );
+  if (suggestionProvider.error !== undefined) {
+    errors.suggestNextPromptProviderId = suggestionProvider.error;
+  }
+  const suggestionModel = draft.suggestNextPromptModelId.trim();
+  if (
+    Array.from(suggestionModel).length > SETTINGS_LIMITS.suggestionModelIdChars
+  ) {
+    errors.suggestNextPromptModelId = `建议模型不能超过 ${SETTINGS_LIMITS.suggestionModelIdChars} 个字符`;
+  }
+  if (draft.suggestNextPromptEnabled) {
+    if ((suggestionProvider.value ?? 0) <= 0) {
+      errors.suggestNextPromptProviderId = "开启建议下一提示时必须选择供应商";
+    }
+    if (suggestionModel === "") {
+      errors.suggestNextPromptModelId = "开启建议下一提示时必须选择模型";
+    }
+  }
   if (Object.keys(errors).length > 0) {
     return { ok: false, errors };
   }
@@ -165,6 +200,9 @@ export function parseSettingsDraft(draft: SettingsDraft): SettingsParseResult {
       codexBinPath: codexPath.value!,
       remoteAccessEnabled: draft.remoteAccessEnabled,
       remoteAccessPort: remotePort.value!,
+      suggestNextPromptEnabled: draft.suggestNextPromptEnabled,
+      suggestNextPromptProviderId: suggestionProvider.value ?? 0,
+      suggestNextPromptModelId: suggestionModel,
     },
   };
 }

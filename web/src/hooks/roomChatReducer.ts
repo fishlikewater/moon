@@ -4,6 +4,7 @@ import type {
   MessageStatus,
   RoomEvent,
   RoomState,
+  RoomSuggestion,
 } from "@moon/shared";
 
 /** 进行中的运行：运行状态条与耗时展示用。 */
@@ -33,6 +34,10 @@ export interface RoomChatState {
   unseenCount: number;
   /** 待人工审批的交互，按请求 id；运行结束或提交成功后移除。 */
   pendingInteractions: Record<string, PendingInteraction>;
+  /** 最近一次成功运行生成的「建议下一提示」；发送新消息或切房后清除。 */
+  suggestion: RoomSuggestion | null;
+  /** 进入房间补拉的建议先暂存，等历史消息到达后再判断是否过期。 */
+  pendingSuggestion: RoomSuggestion | null;
 }
 
 /**
@@ -49,6 +54,8 @@ export type RoomChatEffect =
 
 export type RoomChatAction =
   | { kind: "reset" }
+  /** 关闭建议条；不影响服务端缓存。 */
+  | { kind: "dismiss_suggestion" }
   /** 已看到最新消息：未读数清零。 */
   | { kind: "mark_seen" }
   /** 与已有消息合并（历史加载、重拉）。 */
@@ -57,6 +64,8 @@ export type RoomChatAction =
   | { kind: "replace_history"; messages: Message[] }
   /** 重同步：`messages` 为服务端快照，拉取失败时传 null。 */
   | { kind: "resync"; messages: Message[] | null; now: number }
+  /** 进入房间时补拉的服务端建议；与当前消息不一致时丢弃。 */
+  | { kind: "restore_suggestion"; suggestion: RoomSuggestion | null }
   /** 服务端待审批快照：`replace` 为 true 时整体替换（重同步），否则合并。 */
   | {
       kind: "interactions_restored";
@@ -78,6 +87,64 @@ export interface RoomChatResult {
   effects: RoomChatEffect[];
 }
 
+/** 最后一条 agent reply 所属运行；没有回复时返回 null。 */
+function latestAgentReplyRunId(messages: readonly Message[]): number | null {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (
+      message.senderType === "agent" &&
+      message.kind === "reply" &&
+      message.runId !== null
+    ) {
+      return message.runId;
+    }
+  }
+  return null;
+}
+
+/** 历史快照推进后，建议的 runId 不再对应最后一条回复即视为过期。 */
+function pruneStaleSuggestion(
+  suggestion: RoomSuggestion | null,
+  messages: readonly Message[],
+): RoomSuggestion | null {
+  if (suggestion === null) {
+    return null;
+  }
+  return latestAgentReplyRunId(messages) === suggestion.runId
+    ? suggestion
+    : null;
+}
+
+/** 同一房间的建议按 runId 单调接受：旧运行晚到的结果不覆盖新建议。 */
+function pickNewerSuggestion(
+  left: RoomSuggestion | null,
+  right: RoomSuggestion | null,
+): RoomSuggestion | null {
+  if (left === null || right === null) {
+    return left ?? right;
+  }
+  return right.runId >= left.runId ? right : left;
+}
+
+/** 历史到达后合并暂存建议，并按最后一条回复的 runId 丢弃过期项。 */
+function applyHistorySuggestion(
+  state: RoomChatState,
+  messages: readonly Message[],
+): {
+  suggestion: RoomSuggestion | null;
+  pendingSuggestion: RoomSuggestion | null;
+} {
+  const pending = state.pendingSuggestion;
+  const merged =
+    pending === null
+      ? state.suggestion
+      : pickNewerSuggestion(state.suggestion, pending);
+  return {
+    suggestion: pruneStaleSuggestion(merged, messages),
+    pendingSuggestion: null,
+  };
+}
+
 export const initialRoomChatState: RoomChatState = {
   messages: [],
   activeRuns: {},
@@ -86,6 +153,8 @@ export const initialRoomChatState: RoomChatState = {
   announcement: "",
   unseenCount: 0,
   pendingInteractions: {},
+  suggestion: null,
+  pendingSuggestion: null,
 };
 
 /** 消息状态优先级：终态（final/failed）高于流式中的占位消息。 */
@@ -191,19 +260,60 @@ export function roomChatReducer(
   switch (action.kind) {
     case "reset":
       return { state: initialRoomChatState, effects: [] };
-    case "history":
+    case "dismiss_suggestion":
+      return state.suggestion === null && state.pendingSuggestion === null
+        ? { state, effects: [] }
+        : {
+            state: { ...state, suggestion: null, pendingSuggestion: null },
+            effects: [],
+          };
+    case "history": {
+      const merged = mergeMessages(state.messages, action.messages);
       return {
-        state: { ...state, messages: mergeMessages(state.messages, action.messages) },
+        state: {
+          ...state,
+          messages: merged,
+          ...applyHistorySuggestion(state, merged),
+        },
         effects: [],
       };
+    }
     case "replace_history":
-      return { state: { ...state, messages: action.messages }, effects: [] };
+      return {
+        state: {
+          ...state,
+          messages: action.messages,
+          ...applyHistorySuggestion(state, action.messages),
+        },
+        effects: [],
+      };
     case "mark_seen":
       return state.unseenCount === 0
         ? { state, effects: [] }
         : { state: { ...state, unseenCount: 0 }, effects: [] };
     case "resync":
       return applyResync(state, action.messages, action.now);
+    case "restore_suggestion":
+      // 补拉通常先于历史返回：消息还没到时先暂存，等 history 到达再判断过期。
+      return {
+        state:
+          state.messages.length === 0
+            ? {
+                ...state,
+                pendingSuggestion: pickNewerSuggestion(
+                  state.pendingSuggestion,
+                  action.suggestion,
+                ),
+              }
+            : {
+                ...state,
+                suggestion: pruneStaleSuggestion(
+                  pickNewerSuggestion(state.suggestion, action.suggestion),
+                  state.messages,
+                ),
+              },
+        effects: [],
+      };
     case "interactions_restored": {
       const pendingInteractions: Record<string, PendingInteraction> =
         action.replace ? {} : { ...state.pendingInteractions };
@@ -235,6 +345,7 @@ function applyResync(
       messages: merged,
       activeRuns: runs,
       runIdByMessageId: byMessage,
+      ...applyHistorySuggestion(state, merged),
     },
     effects,
   };
@@ -307,6 +418,39 @@ function applyEvent(
     };
   }
 
+  // 新建议按 runId 单调接受，并与消息快照对齐：run_started 之后旧运行
+  // 晚到的建议（runId 已不是最后一条回复）不再展示。
+  if (event.type === "suggestion_updated") {
+    if (state.messages.length === 0) {
+      // 历史未到：先暂存，等 history 到达后再判断过期。
+      return {
+        state: {
+          ...state,
+          pendingSuggestion: pickNewerSuggestion(
+            state.pendingSuggestion,
+            event.suggestion,
+          ),
+        },
+        effects: [],
+      };
+    }
+    const incoming = pruneStaleSuggestion(event.suggestion, state.messages);
+    if (incoming === null) {
+      return { state, effects: [] };
+    }
+    const current = pickNewerSuggestion(
+      state.suggestion,
+      state.pendingSuggestion,
+    );
+    if (current !== null && current.runId > incoming.runId) {
+      return { state, effects: [] };
+    }
+    return {
+      state: { ...state, suggestion: incoming, pendingSuggestion: null },
+      effects: [],
+    };
+  }
+
   if (event.type === "run_started") {
     return {
       state: {
@@ -326,6 +470,9 @@ function applyEvent(
           [event.messageId]: event.runId,
         },
         announcement: "成员开始回复",
+        // 用户发出了新消息：旧建议与暂存的补拉建议都已过期。
+        suggestion: null,
+        pendingSuggestion: null,
       },
       effects: [{ kind: "refresh", target: "queue" }],
     };

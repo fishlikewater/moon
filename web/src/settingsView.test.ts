@@ -21,6 +21,9 @@ const VALID: SettingsDraft = {
   codexBinPath: "",
   remoteAccessEnabled: false,
   remoteAccessPort: "8443",
+  suggestNextPromptEnabled: false,
+  suggestNextPromptProviderId: "0",
+  suggestNextPromptModelId: "",
 };
 
 describe("parseSettingsDraft", () => {
@@ -42,6 +45,9 @@ describe("parseSettingsDraft", () => {
       codexBinPath: "",
       remoteAccessEnabled: false,
       remoteAccessPort: 8_443,
+      suggestNextPromptEnabled: false,
+      suggestNextPromptProviderId: 0,
+      suggestNextPromptModelId: "",
     });
   });
 
@@ -153,6 +159,9 @@ describe("parseSettingsDraft", () => {
         codexBinPath: "",
         remoteAccessEnabled: true,
         remoteAccessPort: 9_443,
+        suggestNextPromptEnabled: true,
+        suggestNextPromptProviderId: 5,
+        suggestNextPromptModelId: "deepseek-v4.1-flash",
       }),
     );
     expect(result.ok).toBe(true);
@@ -162,6 +171,74 @@ describe("parseSettingsDraft", () => {
       expect(result.settings.runTimeoutSecs).toBe(0);
       expect(result.settings.remoteAccessEnabled).toBe(true);
       expect(result.settings.remoteAccessPort).toBe(9_443);
+      expect(result.settings.suggestNextPromptEnabled).toBe(true);
+      expect(result.settings.suggestNextPromptProviderId).toBe(5);
+      expect(result.settings.suggestNextPromptModelId).toBe(
+        "deepseek-v4.1-flash",
+      );
+    }
+  });
+
+  it("建议下一提示开启时必须选择供应商与模型", () => {
+    const missingProvider = parseSettingsDraft({
+      ...VALID,
+      suggestNextPromptEnabled: true,
+      suggestNextPromptModelId: "m1",
+    });
+    expect(missingProvider.ok).toBe(false);
+    if (!missingProvider.ok) {
+      expect(missingProvider.errors.suggestNextPromptProviderId).toBe(
+        "开启建议下一提示时必须选择供应商",
+      );
+    }
+    const missingModel = parseSettingsDraft({
+      ...VALID,
+      suggestNextPromptEnabled: true,
+      suggestNextPromptProviderId: "3",
+    });
+    expect(missingModel.ok).toBe(false);
+    if (!missingModel.ok) {
+      expect(missingModel.errors.suggestNextPromptModelId).toBe(
+        "开启建议下一提示时必须选择模型",
+      );
+    }
+    const valid = parseSettingsDraft({
+      ...VALID,
+      suggestNextPromptEnabled: true,
+      suggestNextPromptProviderId: "3",
+      suggestNextPromptModelId: "  m1  ",
+    });
+    expect(valid.ok).toBe(true);
+    if (valid.ok) {
+      expect(valid.settings.suggestNextPromptProviderId).toBe(3);
+      expect(valid.settings.suggestNextPromptModelId).toBe("m1");
+    }
+  });
+
+  it("建议下一提示关闭时允许空选", () => {
+    const result = parseSettingsDraft({
+      ...VALID,
+      suggestNextPromptEnabled: false,
+      suggestNextPromptProviderId: "0",
+      suggestNextPromptModelId: "",
+    });
+    expect(result.ok).toBe(true);
+  });
+
+  it("建议模型 id 超过长度上限时拒绝", () => {
+    const result = parseSettingsDraft({
+      ...VALID,
+      suggestNextPromptEnabled: true,
+      suggestNextPromptProviderId: "3",
+      suggestNextPromptModelId: "x".repeat(
+        SETTINGS_LIMITS.suggestionModelIdChars + 1,
+      ),
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errors.suggestNextPromptModelId).toBe(
+        `建议模型不能超过 ${SETTINGS_LIMITS.suggestionModelIdChars} 个字符`,
+      );
     }
   });
 

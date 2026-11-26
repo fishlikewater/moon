@@ -9,6 +9,7 @@ use crate::domain::discussion::Discussion;
 use crate::domain::interaction::{InteractionDecision, InteractionRequest};
 use crate::domain::message::{Message, MessageReaction};
 use crate::domain::run::RunActivity;
+use crate::domain::suggestion::RoomSuggestion;
 use crate::domain::task::Task;
 
 #[derive(Debug, Clone, Serialize)]
@@ -71,6 +72,11 @@ pub enum RoomEvent {
     /// 纯聊天历史已清理；客户端应重新拉取消息列表。
     HistoryCleared {
         room_id: i64,
+    },
+    /// 运行成功后生成了新的「建议下一提示」；客户端据此替换本地建议条。
+    SuggestionUpdated {
+        room_id: i64,
+        suggestion: RoomSuggestion,
     },
 }
 

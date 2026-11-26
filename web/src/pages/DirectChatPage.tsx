@@ -26,6 +26,7 @@ import {
   isImageAttachment,
 } from "../components/attachmentView";
 import { composerKeyAction } from "../components/composerKeys";
+import { SuggestedPromptChip } from "../components/SuggestedPromptChip";
 import {
   buildPromptHistory,
   sideChatDraft,
@@ -744,7 +745,16 @@ export default function DirectChatPage() {
     jumpToLatest,
     mergeMessage,
     reloadMessages,
+    suggestion,
+    dismissSuggestion,
   } = chat;
+
+  /** 点击建议：填入草稿、聚焦输入框并关闭建议条。 */
+  const applySuggestion = (text: string) => {
+    setDraft(text);
+    dismissSuggestion();
+    requestAnimationFrame(() => textareaRef.current?.focus());
+  };
 
   const promptHistory = useMemo(
     () => buildPromptHistory(messages),
@@ -1316,6 +1326,14 @@ export default function DirectChatPage() {
                   </div>
                 ))}
               </div>
+            )}
+            {suggestion !== null && (
+              <SuggestedPromptChip
+                suggestion={suggestion}
+                disabled={sending}
+                onUse={applySuggestion}
+                onDismiss={dismissSuggestion}
+              />
             )}
             <div className="composer-input">
               <button

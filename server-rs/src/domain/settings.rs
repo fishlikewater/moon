@@ -25,6 +25,10 @@ pub const DEFAULT_ATTACHMENT_MAX_FILES_PER_MESSAGE: i64 = 10;
 pub const DEFAULT_REMOTE_ACCESS_ENABLED: bool = false;
 /// 远程 TLS 监听默认端口。
 pub const DEFAULT_REMOTE_ACCESS_PORT: i64 = 8443;
+/// 「建议下一提示」默认关闭。
+pub const DEFAULT_SUGGEST_NEXT_PROMPT_ENABLED: bool = false;
+/// 建议模型 id 最大长度。
+pub const MAX_SUGGESTION_MODEL_ID_CHARS: usize = 128;
 /// 远程端口下界：避免占用系统保留端口。
 pub const MIN_REMOTE_ACCESS_PORT: i64 = 1024;
 pub const MAX_REMOTE_ACCESS_PORT: i64 = 65_535;
@@ -41,7 +45,7 @@ pub const MAX_ATTACHMENT_MAX_FILES_PER_MESSAGE: i64 = 20;
 pub const MIN_RUN_TIMEOUT_SECS: i64 = 60;
 pub const MAX_RUN_TIMEOUT_SECS: i64 = 86_400;
 
-pub const SETTINGS_KEYS: [&str; 11] = [
+pub const SETTINGS_KEYS: [&str; 14] = [
     "defaultRoomPermissionMode",
     "defaultRoomDiscussionRounds",
     "contextCompressionEnabled",
@@ -53,6 +57,9 @@ pub const SETTINGS_KEYS: [&str; 11] = [
     "codexBinPath",
     "remoteAccessEnabled",
     "remoteAccessPort",
+    "suggestNextPromptEnabled",
+    "suggestNextPromptProviderId",
+    "suggestNextPromptModelId",
 ];
 
 /// harness 可执行文件覆盖路径的最大长度。
@@ -78,6 +85,12 @@ pub struct AppSettings {
     pub remote_access_enabled: bool,
     /// 远程 TLS 监听端口。
     pub remote_access_port: i64,
+    /// 是否在成功聊天后生成「建议下一提示」；默认关闭。
+    pub suggest_next_prompt_enabled: bool,
+    /// 生成建议使用的供应商 id；`0` 表示未选择。
+    pub suggest_next_prompt_provider_id: i64,
+    /// 生成建议使用的模型 id；空串表示未选择。
+    pub suggest_next_prompt_model_id: String,
 }
 
 impl Default for AppSettings {
@@ -94,6 +107,9 @@ impl Default for AppSettings {
             codex_bin_path: String::new(),
             remote_access_enabled: DEFAULT_REMOTE_ACCESS_ENABLED,
             remote_access_port: DEFAULT_REMOTE_ACCESS_PORT,
+            suggest_next_prompt_enabled: DEFAULT_SUGGEST_NEXT_PROMPT_ENABLED,
+            suggest_next_prompt_provider_id: 0,
+            suggest_next_prompt_model_id: String::new(),
         }
     }
 }
@@ -139,6 +155,22 @@ impl AppSettings {
                 },
             ),
             ("remoteAccessPort", self.remote_access_port.to_string()),
+            (
+                "suggestNextPromptEnabled",
+                if self.suggest_next_prompt_enabled {
+                    "1".to_string()
+                } else {
+                    "0".to_string()
+                },
+            ),
+            (
+                "suggestNextPromptProviderId",
+                self.suggest_next_prompt_provider_id.to_string(),
+            ),
+            (
+                "suggestNextPromptModelId",
+                self.suggest_next_prompt_model_id.clone(),
+            ),
         ]
     }
 
@@ -206,6 +238,21 @@ impl AppSettings {
                 MAX_REMOTE_ACCESS_PORT,
                 default.remote_access_port,
             ),
+            suggest_next_prompt_enabled: pairs
+                .get("suggestNextPromptEnabled")
+                .map(|value| value == "1")
+                .unwrap_or(default.suggest_next_prompt_enabled),
+            suggest_next_prompt_provider_id: int_in_range(
+                "suggestNextPromptProviderId",
+                0,
+                i64::MAX,
+                0,
+            ),
+            suggest_next_prompt_model_id: pairs
+                .get("suggestNextPromptModelId")
+                .map(|value| value.trim().to_string())
+                .filter(|value| value.chars().count() <= MAX_SUGGESTION_MODEL_ID_CHARS)
+                .unwrap_or_default(),
         }
     }
 }
@@ -299,12 +346,38 @@ pub fn apply_patch(current: &AppSettings, patch: &Value) -> AppResult<AppSetting
                     MAX_REMOTE_ACCESS_PORT,
                 )?;
             }
+            "suggestNextPromptEnabled" => {
+                next.suggest_next_prompt_enabled = value
+                    .as_bool()
+                    .ok_or_else(|| AppError::validation("suggestNextPromptEnabled 必须是布尔值"))?;
+            }
+            "suggestNextPromptProviderId" => {
+                next.suggest_next_prompt_provider_id =
+                    parse_int(value, key, 0, i64::MAX)?;
+            }
+            "suggestNextPromptModelId" => {
+                next.suggest_next_prompt_model_id = parse_suggestion_model_id(value)?;
+            }
             other => {
                 return Err(AppError::validation(format!("未知设置项：{other}")));
             }
         }
     }
     Ok(next)
+}
+
+/// 建议模型 id：去首尾空白，空串表示未选，超长拒绝。
+fn parse_suggestion_model_id(value: &Value) -> AppResult<String> {
+    let text = value
+        .as_str()
+        .ok_or_else(|| AppError::validation("suggestNextPromptModelId 必须是字符串"))?;
+    let trimmed = text.trim();
+    if trimmed.chars().count() > MAX_SUGGESTION_MODEL_ID_CHARS {
+        return Err(AppError::validation(format!(
+            "suggestNextPromptModelId 不能超过 {MAX_SUGGESTION_MODEL_ID_CHARS} 个字符"
+        )));
+    }
+    Ok(trimmed.to_string())
 }
 
 fn parse_bin_path(value: &Value, key: &str) -> AppResult<String> {
@@ -376,6 +449,9 @@ mod tests {
         assert_eq!(settings.attachment_max_files_per_message, 10);
         assert!(!settings.remote_access_enabled);
         assert_eq!(settings.remote_access_port, 8_443);
+        assert!(!settings.suggest_next_prompt_enabled);
+        assert_eq!(settings.suggest_next_prompt_provider_id, 0);
+        assert_eq!(settings.suggest_next_prompt_model_id, "");
     }
 
     #[test]
@@ -391,6 +467,9 @@ mod tests {
                 "attachmentMaxFilesPerMessage": 3,
                 "remoteAccessEnabled": true,
                 "remoteAccessPort": 9443,
+                "suggestNextPromptEnabled": true,
+                "suggestNextPromptProviderId": 7,
+                "suggestNextPromptModelId": "  deepseek-v4.1-flash  ",
             }),
         )
         .unwrap();
@@ -402,6 +481,9 @@ mod tests {
         assert_eq!(next.attachment_max_files_per_message, 3);
         assert!(next.remote_access_enabled);
         assert_eq!(next.remote_access_port, 9_443);
+        assert!(next.suggest_next_prompt_enabled);
+        assert_eq!(next.suggest_next_prompt_provider_id, 7);
+        assert_eq!(next.suggest_next_prompt_model_id, "deepseek-v4.1-flash");
     }
 
     #[test]
@@ -418,6 +500,11 @@ mod tests {
         assert!(apply_patch(&current, &json!({"remoteAccessEnabled": "yes"})).is_err());
         assert!(apply_patch(&current, &json!({"remoteAccessPort": 1023})).is_err());
         assert!(apply_patch(&current, &json!({"remoteAccessPort": 65536})).is_err());
+        assert!(apply_patch(&current, &json!({"suggestNextPromptEnabled": "yes"})).is_err());
+        assert!(apply_patch(&current, &json!({"suggestNextPromptProviderId": -1})).is_err());
+        assert!(apply_patch(&current, &json!({"suggestNextPromptModelId": 42})).is_err());
+        let overlong = "m".repeat(MAX_SUGGESTION_MODEL_ID_CHARS + 1);
+        assert!(apply_patch(&current, &json!({"suggestNextPromptModelId": overlong})).is_err());
     }
 
     #[test]
@@ -434,6 +521,9 @@ mod tests {
             codex_bin_path: r"D:\tools\codex.exe".to_string(),
             remote_access_enabled: true,
             remote_access_port: 9_443,
+            suggest_next_prompt_enabled: true,
+            suggest_next_prompt_provider_id: 3,
+            suggest_next_prompt_model_id: "deepseek-v4.1-flash".to_string(),
         };
         let mut pairs = std::collections::HashMap::new();
         for (key, value) in settings.to_pairs() {

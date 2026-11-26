@@ -36,6 +36,7 @@ import {
 import { AgentAvatar } from "../components/AgentAvatar";
 import ApprovalCard from "../components/ApprovalCard";
 import { composerKeyAction } from "../components/composerKeys";
+import { SuggestedPromptChip } from "../components/SuggestedPromptChip";
 import {
   buildPromptHistory,
   stepPromptHistory,
@@ -1206,6 +1207,8 @@ export default function RoomPage() {
     announcement,
     unseenCount,
     pendingInteractions,
+    suggestion,
+    dismissSuggestion,
     resolveInteraction,
     stickToBottom,
     runningCount,
@@ -2345,6 +2348,13 @@ export default function RoomPage() {
     );
   }
 
+  /** 点击建议：填入草稿、聚焦输入框并关闭建议条。 */
+  const applySuggestion = (text: string) => {
+    setDraft(text);
+    dismissSuggestion();
+    requestAnimationFrame(() => textareaRef.current?.focus());
+  };
+
   return (
     <section className="page room-page page-fixed">
       <p className="sr-only" role="status" aria-live="polite">
@@ -2651,6 +2661,14 @@ export default function RoomPage() {
                   </div>
                 ))}
               </div>
+            )}
+            {suggestion !== null && (
+              <SuggestedPromptChip
+                suggestion={suggestion}
+                disabled={sending || queueEditSaving || discussionRunning}
+                onUse={applySuggestion}
+                onDismiss={dismissSuggestion}
+              />
             )}
             {replyTo !== null && (
               <div className="composer-reply" role="status">

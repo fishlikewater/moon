@@ -202,6 +202,8 @@ pub struct ChatServiceOptions {
     pub interactions: Arc<InteractionHub>,
     pub checkpoints: Arc<CheckpointService>,
     pub worktrees: Arc<WorktreeService>,
+    /// 「建议下一提示」生成服务；`None` 表示当前装配不提供。
+    pub suggestions: Option<Arc<crate::services::suggestions::SuggestionService>>,
 }
 
 #[derive(Clone)]
@@ -219,6 +221,7 @@ pub struct ChatService {
     interactions: Arc<InteractionHub>,
     checkpoints: Arc<CheckpointService>,
     worktrees: Arc<WorktreeService>,
+    suggestions: Option<Arc<crate::services::suggestions::SuggestionService>>,
     activity: Arc<RunActivityRegistry>,
     /// 由 AppState 在构造后注入；避免 ChatService ↔ DiscussionService 的初始化环。
     discussion_service: Arc<RwLock<Option<Weak<DiscussionService>>>>,
@@ -245,6 +248,7 @@ impl ChatService {
             interactions: options.interactions,
             checkpoints: options.checkpoints,
             worktrees: options.worktrees,
+            suggestions: options.suggestions,
             activity: Arc::new(RunActivityRegistry::default()),
             discussion_service: Arc::new(RwLock::new(None)),
             task_service: Arc::new(RwLock::new(None)),
@@ -1822,6 +1826,23 @@ impl ChatService {
             duration_ms = started_at.elapsed().as_millis() as u64,
             "agent run succeeded"
         );
+
+        // 「建议下一提示」只对常规聊天触发：讨论/主持人/协作/派生批次、
+        // 工作流与任务编排等自动化运行（skip_room_context 或 task_id）都不生成；
+        // 生成失败只记日志，不阻塞终态。
+        if !options.moderator_chat
+            && options.finalize.is_none()
+            && options.collaboration.is_none()
+            && !options.skip_room_context
+            && run.task_id.is_none()
+        {
+            if let Some(service) = &self.suggestions {
+                let service = Arc::clone(service);
+                tokio::spawn(async move {
+                    service.maybe_generate(room_id, run.id).await;
+                });
+            }
+        }
 
         // 超长回复归档到房间工作区；供后续提示词以摘要 + 路径引用全文。
         if content.chars().count() >= ARCHIVE_MIN_CHARS {

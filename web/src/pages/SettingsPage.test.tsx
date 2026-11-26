@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppSettings, RemoteServerStatus } from "@moon/shared";
+import type { ApiProvider, AppSettings, RemoteServerStatus } from "@moon/shared";
 import { api } from "../api/client";
 import SettingsPage from "./SettingsPage";
 
@@ -10,6 +10,7 @@ vi.mock("../api/client", () => ({
   api: {
     settings: { get: vi.fn(), update: vi.fn() },
     harnesses: { binaries: vi.fn() },
+    apiProviders: { list: vi.fn() },
     remote: {
       server: vi.fn(),
       listDevices: vi.fn(),
@@ -37,6 +38,30 @@ const settings: AppSettings = {
   codexBinPath: "",
   remoteAccessEnabled: true,
   remoteAccessPort: 8_443,
+  suggestNextPromptEnabled: false,
+  suggestNextPromptProviderId: 0,
+  suggestNextPromptModelId: "",
+};
+
+const provider: ApiProvider = {
+  id: 7,
+  name: "本地建议供应商",
+  protocol: "openai",
+  baseUrl: "http://127.0.0.1:9/v1",
+  apiKey: "",
+  enabled: true,
+  models: [
+    {
+      id: "cheap-model",
+      name: "Cheap",
+      contextWindow: null,
+      reasoningLevels: [],
+      inputTypes: [],
+    },
+  ],
+  agentCount: 0,
+  createdAt: 1,
+  updatedAt: 1,
 };
 
 const status: RemoteServerStatus = {
@@ -50,6 +75,7 @@ const status: RemoteServerStatus = {
 
 const settingsGet = vi.mocked(api.settings.get);
 const settingsUpdate = vi.mocked(api.settings.update);
+const listProviders = vi.mocked(api.apiProviders.list);
 const remoteServer = vi.mocked(api.remote.server);
 const listDevices = vi.mocked(api.remote.listDevices);
 
@@ -58,6 +84,7 @@ beforeEach(() => {
   window.__MOON_API_BASE__ = "http://127.0.0.1:39001";
   settingsGet.mockResolvedValue({ settings });
   settingsUpdate.mockImplementation(async (patch) => ({ ...settings, ...patch }));
+  listProviders.mockResolvedValue([provider]);
   vi.mocked(api.harnesses.binaries).mockResolvedValue({
     zcode: { path: "", source: "fallback", exists: false, searched: [] },
     codex: { path: "", source: "fallback", exists: false, searched: [] },
@@ -71,13 +98,17 @@ afterEach(() => {
   delete window.__MOON_API_BASE__;
 });
 
+function renderPage() {
+  render(
+    <MemoryRouter>
+      <SettingsPage />
+    </MemoryRouter>,
+  );
+}
+
 describe("SettingsPage 远程访问", () => {
   it("渲染远程访问卡片与运行状态", async () => {
-    render(
-      <MemoryRouter>
-        <SettingsPage />
-      </MemoryRouter>,
-    );
+    renderPage();
 
     expect(await screen.findByText("远程访问")).toBeTruthy();
     expect(await screen.findByText("运行中")).toBeTruthy();
@@ -85,11 +116,7 @@ describe("SettingsPage 远程访问", () => {
   });
 
   it("保存时把开关与端口一起提交", async () => {
-    render(
-      <MemoryRouter>
-        <SettingsPage />
-      </MemoryRouter>,
-    );
+    renderPage();
 
     const portInput = await screen.findByLabelText(/监听端口/);
     fireEvent.change(portInput, { target: { value: "9443" } });
@@ -99,5 +126,91 @@ describe("SettingsPage 远程访问", () => {
     const patch = settingsUpdate.mock.calls[0][0];
     expect(patch.remoteAccessEnabled).toBe(true);
     expect(patch.remoteAccessPort).toBe(9_443);
+  });
+});
+
+describe("SettingsPage 建议下一提示", () => {
+  it("开启但未选供应商与模型时提示并阻止保存", async () => {
+    renderPage();
+
+    fireEvent.click(await screen.findByLabelText("启用建议下一提示"));
+    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+
+    expect(
+      await screen.findByText("开启建议下一提示时必须选择供应商"),
+    ).toBeTruthy();
+    expect(screen.getByText("开启建议下一提示时必须选择模型")).toBeTruthy();
+    expect(settingsUpdate).not.toHaveBeenCalled();
+  });
+
+  it("选择供应商与模型后随整个设置对象保存", async () => {
+    renderPage();
+
+    fireEvent.click(await screen.findByLabelText("启用建议下一提示"));
+    fireEvent.change(screen.getByLabelText(/^供应商/), {
+      target: { value: "7" },
+    });
+    fireEvent.change(screen.getByLabelText(/^模型/), {
+      target: { value: "cheap-model" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+
+    await waitFor(() => expect(settingsUpdate).toHaveBeenCalledTimes(1));
+    const patch = settingsUpdate.mock.calls[0][0];
+    expect(patch.suggestNextPromptEnabled).toBe(true);
+    expect(patch.suggestNextPromptProviderId).toBe(7);
+    expect(patch.suggestNextPromptModelId).toBe("cheap-model");
+  });
+
+  it("供应商被删除时提示需重新选择且不阻止保存", async () => {
+    settingsGet.mockResolvedValue({
+      settings: {
+        ...settings,
+        suggestNextPromptEnabled: true,
+        suggestNextPromptProviderId: 9,
+        suggestNextPromptModelId: "gone-model",
+      },
+    });
+    renderPage();
+
+    expect(
+      await screen.findByText("供应商 #9 已删除，请重新选择"),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+    await waitFor(() => expect(settingsUpdate).toHaveBeenCalledTimes(1));
+  });
+
+  it("供应商列表未加载完成时不误报已删除", async () => {
+    settingsGet.mockResolvedValue({
+      settings: {
+        ...settings,
+        suggestNextPromptEnabled: true,
+        suggestNextPromptProviderId: 9,
+        suggestNextPromptModelId: "gone-model",
+      },
+    });
+    listProviders.mockReturnValue(new Promise(() => {}));
+
+    renderPage();
+
+    await screen.findByLabelText("启用建议下一提示");
+    expect(screen.queryByText(/已删除/)).toBeNull();
+  });
+
+  it("供应商列表加载失败时不误报已删除", async () => {
+    settingsGet.mockResolvedValue({
+      settings: {
+        ...settings,
+        suggestNextPromptEnabled: true,
+        suggestNextPromptProviderId: 9,
+        suggestNextPromptModelId: "gone-model",
+      },
+    });
+    listProviders.mockRejectedValue(new Error("供应商列表加载失败"));
+
+    renderPage();
+
+    expect(await screen.findByText("供应商列表加载失败")).toBeTruthy();
+    expect(screen.queryByText(/已删除/)).toBeNull();
   });
 });

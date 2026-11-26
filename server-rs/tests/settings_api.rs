@@ -198,3 +198,158 @@ async fn settings_reject_non_object_body() {
     let response = patch(&app, "/api/settings", json!([1, 2, 3])).await;
     assert_eq!(response.status, StatusCode::BAD_REQUEST, "{:?}", response.body);
 }
+
+#[tokio::test]
+async fn suggestion_settings_require_enabled_provider_and_listed_model() {
+    let app = setup().await;
+    let created = post(
+        &app,
+        "/api/api-providers",
+        json!({
+            "name": "建议供应商",
+            "protocol": "openai",
+            "baseUrl": "http://127.0.0.1:9/v1",
+            "apiKey": "",
+            "enabled": true,
+            "models": [{ "id": "suggest-model", "name": "Suggest" }],
+        }),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    let provider_id = created.body["id"].as_i64().expect("provider id");
+
+    // 开启但缺供应商、缺模型、供应商不存在、模型不在列表，全部 400。
+    for payload in [
+        json!({ "suggestNextPromptEnabled": true }),
+        json!({
+            "suggestNextPromptEnabled": true,
+            "suggestNextPromptProviderId": provider_id,
+            "suggestNextPromptModelId": "  ",
+        }),
+        json!({
+            "suggestNextPromptEnabled": true,
+            "suggestNextPromptProviderId": 9_999,
+            "suggestNextPromptModelId": "suggest-model",
+        }),
+        json!({
+            "suggestNextPromptEnabled": true,
+            "suggestNextPromptProviderId": provider_id,
+            "suggestNextPromptModelId": "not-in-list",
+        }),
+    ] {
+        let rejected = patch(&app, "/api/settings", payload.clone()).await;
+        assert_eq!(
+            rejected.status,
+            StatusCode::BAD_REQUEST,
+            "应拒绝 {payload}: {:?}",
+            rejected.body
+        );
+    }
+
+    // 合法组合保存后回读一致。
+    let saved = patch(
+        &app,
+        "/api/settings",
+        json!({
+            "suggestNextPromptEnabled": true,
+            "suggestNextPromptProviderId": provider_id,
+            "suggestNextPromptModelId": "suggest-model",
+        }),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.body);
+    let fetched = get(&app, "/api/settings").await;
+    let settings = &fetched.body["settings"];
+    assert_eq!(settings["suggestNextPromptEnabled"], true);
+    assert_eq!(settings["suggestNextPromptProviderId"], provider_id);
+    assert_eq!(settings["suggestNextPromptModelId"], "suggest-model");
+
+    // 停用的供应商不能作为建议模型来源：先关掉再尝试开启，校验才会生效。
+    let disabled = patch(
+        &app,
+        &format!("/api/api-providers/{provider_id}"),
+        json!({ "enabled": false }),
+    )
+    .await;
+    assert_eq!(disabled.status, StatusCode::OK, "{:?}", disabled.body);
+    let off = patch(
+        &app,
+        "/api/settings",
+        json!({ "suggestNextPromptEnabled": false, "suggestNextPromptModelId": "" }),
+    )
+    .await;
+    assert_eq!(off.status, StatusCode::OK, "{:?}", off.body);
+    let rejected = patch(
+        &app,
+        "/api/settings",
+        json!({
+            "suggestNextPromptEnabled": true,
+            "suggestNextPromptProviderId": provider_id,
+            "suggestNextPromptModelId": "suggest-model",
+        }),
+    )
+    .await;
+    assert_eq!(rejected.status, StatusCode::BAD_REQUEST, "{:?}", rejected.body);
+}
+
+#[tokio::test]
+async fn suggestion_settings_dangling_provider_does_not_block_other_saves() {
+    let app = setup().await;
+    let created = post(
+        &app,
+        "/api/api-providers",
+        json!({
+            "name": "临时建议供应商",
+            "protocol": "openai",
+            "baseUrl": "http://127.0.0.1:9/v1",
+            "apiKey": "",
+            "enabled": true,
+            "models": [{ "id": "suggest-model", "name": "Suggest" }],
+        }),
+    )
+    .await;
+    let provider_id = created.body["id"].as_i64().expect("provider id");
+    let saved = patch(
+        &app,
+        "/api/settings",
+        json!({
+            "suggestNextPromptEnabled": true,
+            "suggestNextPromptProviderId": provider_id,
+            "suggestNextPromptModelId": "suggest-model",
+        }),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.body);
+
+    let deleted = delete(&app, &format!("/api/api-providers/{provider_id}")).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{:?}", deleted.body);
+
+    // 供应商被删后，修改无关设置仍应成功；开启状态的旧值不被“顺手”校验拦住。
+    let unrelated = patch(&app, "/api/settings", json!({ "contextBudgetChars": 9_000 })).await;
+    assert_eq!(unrelated.status, StatusCode::OK, "{:?}", unrelated.body);
+    assert_eq!(unrelated.body["contextBudgetChars"], 9_000);
+
+    // 设置页每次提交整个设置对象：用回读到的完整设置再提交一次也不能被拦。
+    let full = get(&app, "/api/settings").await;
+    let mut full_patch = full.body["settings"].clone();
+    full_patch["contextBudgetChars"] = json!(9_500);
+    let resaved = patch(&app, "/api/settings", full_patch).await;
+    assert_eq!(resaved.status, StatusCode::OK, "{:?}", resaved.body);
+    assert_eq!(resaved.body["contextBudgetChars"], 9_500);
+
+    // 建议配置真的变化时校验生效：改到不存在的供应商 → 400；关掉开关 → 200。
+    let rejected = patch(
+        &app,
+        "/api/settings",
+        json!({
+            "suggestNextPromptEnabled": true,
+            "suggestNextPromptProviderId": 9_999,
+            "suggestNextPromptModelId": "suggest-model",
+        }),
+    )
+    .await;
+    assert_eq!(rejected.status, StatusCode::BAD_REQUEST, "{:?}", rejected.body);
+    let disabled = patch(&app, "/api/settings", json!({ "suggestNextPromptEnabled": false })).await;
+    assert_eq!(disabled.status, StatusCode::OK, "{:?}", disabled.body);
+    assert_eq!(disabled.body["suggestNextPromptEnabled"], false);
+}

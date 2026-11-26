@@ -378,6 +378,12 @@ export interface AppSettings {
   remoteAccessEnabled: boolean;
   /** 远程 TLS 监听端口。 */
   remoteAccessPort: number;
+  /** 是否在成功聊天后生成「建议下一提示」；默认关闭。 */
+  suggestNextPromptEnabled: boolean;
+  /** 生成建议使用的供应商 id；0 表示未选择。 */
+  suggestNextPromptProviderId: number;
+  /** 生成建议使用的模型 id；空串表示未选择。 */
+  suggestNextPromptModelId: string;
 }
 
 /** harness 可执行文件的解析来源。 */
@@ -669,6 +675,16 @@ export type RoomState =
   | { unit: "discussion"; snapshot: Discussion }
   | { unit: "collaboration"; snapshot: CollaborationBatch };
 
+/** 运行成功后由服务端生成的「建议下一提示」；只存在服务端内存。 */
+export interface RoomSuggestion {
+  roomId: number;
+  /** 触发本次建议的运行 id；与最后一条回复不一致即视为过期。 */
+  runId: number;
+  text: string;
+  /** epoch 毫秒。 */
+  createdAt: number;
+}
+
 /**
  * 房间实时事件（WebSocket `/ws?roomId=<id>` 推送）。
  *
@@ -749,6 +765,12 @@ export type RoomEvent =
       /** 纯聊天历史已清理；客户端应重新拉取消息列表 */
       type: "history_cleared";
       roomId: number;
+    }
+  | {
+      /** 运行成功后生成了新的建议；客户端替换本地建议条 */
+      type: "suggestion_updated";
+      roomId: number;
+      suggestion: RoomSuggestion;
     };
 
 /** 人工交互类型；一期只产生权限审批。 */

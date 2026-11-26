@@ -8,7 +8,14 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Agent, Message, QueueJob, QueueSnapshot, Room } from "@moon/shared";
+import type {
+  Agent,
+  Message,
+  QueueJob,
+  QueueSnapshot,
+  Room,
+  RoomSuggestion,
+} from "@moon/shared";
 import RoomPage, { MessageCard, RoomQueueList } from "./RoomPage";
 
 // 房间页整页渲染只替换网络与聊天状态机；队列、composer、路由行为保持真实接线。
@@ -83,6 +90,8 @@ const pageEnv = vi.hoisted(() => {
     announcement: null,
     unseenCount: 0,
     pendingInteractions: [],
+    suggestion: null as RoomSuggestion | null,
+    dismissSuggestion: vi.fn(),
     resolveInteraction: vi.fn(),
     stickToBottom: true,
     runningCount: 0,
@@ -390,6 +399,66 @@ describe("RoomPage 队列编辑与插队接线", () => {
     fireEvent.click(screen.getByRole("button", { name: "发送" }));
     await waitFor(() => expect(pageEnv.sendMessage).toHaveBeenCalledTimes(3));
     expect(pageEnv.sendMessage.mock.calls[2][4]).not.toBe(firstKey);
+  });
+});
+
+describe("RoomPage 建议下一提示", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+    vi.unstubAllGlobals();
+    pageEnv.chat.suggestion = null;
+  });
+
+  function renderWithSuggestion() {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    pageEnv.chat.suggestion = {
+      roomId: 1,
+      runId: 41,
+      text: "补充一条回归测试",
+      createdAt: 1,
+    };
+    render(<RoomPage />);
+  }
+
+  it("点击建议填入草稿并关闭建议条", async () => {
+    renderWithSuggestion();
+    const textarea = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+
+    fireEvent.click(await screen.findByText("补充一条回归测试"));
+    expect(textarea.value).toBe("补充一条回归测试");
+    expect(pageEnv.chat.dismissSuggestion).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(document.activeElement).toBe(textarea));
+  });
+
+  it("× 关闭建议条只触发关闭回调", async () => {
+    renderWithSuggestion();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "关闭建议" }),
+    );
+    expect(pageEnv.chat.dismissSuggestion).toHaveBeenCalledTimes(1);
+    expect(pageEnv.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("没有建议时不渲染建议条", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    pageEnv.chat.suggestion = null;
+    render(<RoomPage />);
+    expect(screen.queryByRole("status", { name: "建议下一提示" })).toBeNull();
   });
 });
 

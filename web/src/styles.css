@@ -5780,6 +5780,70 @@ svg {
   cursor: pointer;
 }
 
+.suggested-prompt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 10px;
+  background: var(--color-surface-muted);
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--color-primary);
+  border-radius: 6px;
+}
+
+.suggested-prompt-text {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  font: inherit;
+  font-size: 12px;
+  color: var(--color-text);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.suggested-prompt-text:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.suggested-prompt-text:hover:not(:disabled) .suggested-prompt-content {
+  text-decoration: underline;
+}
+
+.suggested-prompt-label {
+  flex: none;
+  color: var(--color-primary-deep);
+  font-weight: 600;
+}
+
+.suggested-prompt-content {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.suggested-prompt-dismiss {
+  flex: none;
+  padding: 0 4px;
+  color: var(--color-text-secondary);
+  font-size: 15px;
+  line-height: 1;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.suggested-prompt-dismiss:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .composer-reply-cancel:hover {
   color: var(--color-primary-deep);
 }

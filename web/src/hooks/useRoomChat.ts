@@ -9,7 +9,7 @@ import {
   type RefObject,
   type SetStateAction,
 } from "react";
-import type { Message, RoomEvent, RoomState } from "@moon/shared";
+import type { Message, RoomEvent, RoomState, RoomSuggestion } from "@moon/shared";
 import { api, errorMessage } from "../api/client";
 import { useRoomEvents } from "../ws/useRoomEvents";
 import {
@@ -70,6 +70,10 @@ export interface RoomChat {
   unseenCount: number;
   /** 待审批交互，按过期时间升序；卡片据此渲染。 */
   pendingInteractions: PendingInteraction[];
+  /** 最近一次成功运行生成的建议；发送新消息、切房或关闭后为 null。 */
+  suggestion: RoomSuggestion | null;
+  /** 本页关闭建议条；不影响服务端缓存。 */
+  dismissSuggestion: () => void;
   /** 提交所选审批选项；成功后等 `interaction_resolved` 移除卡片，失败抛给调用方。 */
   resolveInteraction: (
     interactionId: string,
@@ -309,6 +313,21 @@ export function useRoomChat(
       }
     })();
 
+    // 建议只存在服务端内存：进入房间补拉一次，过期判断交给 reducer。
+    void (async () => {
+      try {
+        const response = await api.rooms.suggestion(roomId);
+        if (!cancelled) {
+          dispatchAction({
+            kind: "restore_suggestion",
+            suggestion: response.suggestion,
+          });
+        }
+      } catch {
+        // 建议是可降级能力：拉取失败不打扰用户。
+      }
+    })();
+
     // 页面加载时恢复服务端仍在等待的审批；与实时先到的事件合并。
     void (async () => {
       try {
@@ -341,6 +360,10 @@ export function useRoomChat(
       ),
     [state.pendingInteractions],
   );
+
+  const dismissSuggestion = useCallback(() => {
+    dispatchAction({ kind: "dismiss_suggestion" });
+  }, [dispatchAction]);
 
   const resolveInteraction = useCallback(
     async (interactionId: string, optionId: string) => {
@@ -460,6 +483,8 @@ export function useRoomChat(
     announcement: state.announcement,
     unseenCount: state.unseenCount,
     pendingInteractions,
+    suggestion: state.suggestion,
+    dismissSuggestion,
     resolveInteraction,
     stickToBottom,
     runningCount,

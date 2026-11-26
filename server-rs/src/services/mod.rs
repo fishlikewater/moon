@@ -30,6 +30,7 @@ pub mod run_activity;
 pub mod run_failure;
 pub mod sessions;
 pub mod settings;
+pub mod suggestions;
 pub mod task_plan;
 pub mod task_scheduler;
 pub mod tasks;

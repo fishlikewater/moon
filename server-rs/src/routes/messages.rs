@@ -11,7 +11,8 @@ use axum::{Json, Router};
 use serde::Serialize;
 
 use crate::domain::message::{Message, MessageCleanupResult, MessageReaction};
-use crate::error::AppResult;
+use crate::domain::suggestion::RoomSuggestion;
+use crate::error::{AppError, AppResult};
 use crate::routes::parse_json_body;
 use crate::services::chat::HandleUserMessageResult;
 use crate::AppState;
@@ -23,6 +24,7 @@ pub fn router() -> Router<AppState> {
             get(list_messages).post(post_message),
         )
         .route("/api/rooms/{id}/messages/cleanup", post(cleanup_history))
+        .route("/api/rooms/{id}/suggestion", get(get_suggestion))
         .route(
             "/api/rooms/{id}/messages/{message_id}/reactions",
             post(toggle_reaction),
@@ -33,6 +35,13 @@ pub fn router() -> Router<AppState> {
 #[serde(rename_all = "camelCase")]
 struct ReactionListResponse {
     reactions: Vec<MessageReaction>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SuggestionResponse {
+    /// 内存中当前建议；没有生成过或已被新运行取代时为 null。
+    suggestion: Option<RoomSuggestion>,
 }
 
 async fn list_messages(
@@ -58,6 +67,21 @@ async fn post_message(
         StatusCode::ACCEPTED
     };
     Ok((status, Json(result)))
+}
+
+async fn get_suggestion(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<SuggestionResponse>> {
+    let room_id = id
+        .parse::<i64>()
+        .map_err(|_| AppError::validation("房间 id 必须是整数"))?;
+    if state.room_store.get_by_id(room_id).await?.is_none() {
+        return Err(AppError::not_found(format!("房间不存在：{room_id}")));
+    }
+    Ok(Json(SuggestionResponse {
+        suggestion: state.suggestions.current(room_id).await,
+    }))
 }
 
 async fn cleanup_history(

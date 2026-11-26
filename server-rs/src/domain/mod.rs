@@ -20,6 +20,7 @@ pub mod run;
 pub mod run_event;
 pub mod session;
 pub mod settings;
+pub mod suggestion;
 pub mod task;
 pub mod timeline;
 pub mod webhook;

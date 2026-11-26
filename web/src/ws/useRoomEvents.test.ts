@@ -45,6 +45,7 @@ const EVENT_TYPE_COVERAGE: Record<RoomEvent["type"], true> = {
   state_changed: true,
   run_activity: true,
   history_cleared: true,
+  suggestion_updated: true,
 };
 
 const EVENT_TYPES = Object.keys(EVENT_TYPE_COVERAGE) as RoomEvent["type"][];

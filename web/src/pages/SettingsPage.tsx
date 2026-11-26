@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useLocation } from "react-router-dom";
-import type { HarnessBinaryStatus, RoomPermissionMode } from "@moon/shared";
+import type {
+  ApiProvider,
+  HarnessBinaryStatus,
+  RoomPermissionMode,
+} from "@moon/shared";
 import { api, errorMessage } from "../api/client";
 import { BinaryStatusRow } from "../components/BinaryStatusRow";
 import { ListSkeleton } from "../components/layout/ListSkeleton";
@@ -62,6 +66,17 @@ export default function SettingsPage() {
   } | null>(null);
   const [binaryLoading, setBinaryLoading] = useState(false);
   const [binaryError, setBinaryError] = useState<string | null>(null);
+  const [providers, setProviders] = useState<ApiProvider[] | null>(null);
+  const [providersError, setProvidersError] = useState<string | null>(null);
+
+  const loadProviders = useCallback(async () => {
+    try {
+      setProviders(await api.apiProviders.list());
+      setProvidersError(null);
+    } catch (cause) {
+      setProvidersError(errorMessage(cause));
+    }
+  }, []);
 
   const loadBinaries = useCallback(async () => {
     setBinaryLoading(true);
@@ -91,7 +106,8 @@ export default function SettingsPage() {
   useEffect(() => {
     void load();
     void loadBinaries();
-  }, [load, loadBinaries]);
+    void loadProviders();
+  }, [load, loadBinaries, loadProviders]);
 
   // toast 自动消失；重复保存会写入新时间戳，计时随之重置。
   useEffect(() => {
@@ -148,6 +164,21 @@ export default function SettingsPage() {
     setThemePreference(preference);
   };
 
+  /** 换供应商时清空模型选择，避免保留不属于新供应商的模型 id。 */
+  const chooseSuggestionProvider = (value: string) => {
+    setDraft((current) =>
+      current === null
+        ? current
+        : {
+            ...current,
+            suggestNextPromptProviderId: value,
+            suggestNextPromptModelId: "",
+          },
+    );
+    setSavedAt(null);
+    setSaveError(null);
+  };
+
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (draft === null || saving) {
@@ -173,6 +204,32 @@ export default function SettingsPage() {
       setSaving(false);
     }
   };
+
+  // 「建议下一提示」下拉的派生状态：只有供应商列表加载成功后才能判断
+  // 已保存值是否失效；加载中或加载失败时不误报「已删除」。
+  const providersReady = providers !== null && providersError === null;
+  const allProviders = providers ?? [];
+  const selectedSuggestionProviderId = draft?.suggestNextPromptProviderId ?? "0";
+  const savedProvider = allProviders.find(
+    (provider) => String(provider.id) === selectedSuggestionProviderId,
+  );
+  const suggestionProviderOptions = allProviders.filter(
+    (provider) => provider.enabled,
+  );
+  const savedProviderNotice =
+    !providersReady || selectedSuggestionProviderId === "0"
+      ? null
+      : savedProvider === undefined
+        ? `供应商 #${selectedSuggestionProviderId} 已删除，请重新选择`
+        : !savedProvider.enabled
+          ? `供应商「${savedProvider.name}」已停用，请重新选择`
+          : null;
+  const suggestionModels = savedProvider?.models ?? [];
+  const selectedSuggestionModelId = draft?.suggestNextPromptModelId ?? "";
+  const savedModelMissing =
+    providersReady &&
+    selectedSuggestionModelId !== "" &&
+    !suggestionModels.some((model) => model.id === selectedSuggestionModelId);
 
   return (
     <div className="page settings-page">
@@ -457,6 +514,109 @@ export default function SettingsPage() {
                   本机数据库（不含云端同步）
                 </span>
               </div>
+            </div>
+          </section>
+
+          <section className="card settings-card" aria-labelledby="settings-suggestions">
+            <h2 className="card-title" id="settings-suggestions">
+              建议下一提示
+            </h2>
+            <p className="settings-note">
+              常规聊天成功结束后，用所选模型生成一条简短的下一句提示，显示在输入框上方；
+              点击即可填入。默认关闭，生成失败只会静默跳过。
+            </p>
+            <label className="field field-checkbox">
+              <input
+                type="checkbox"
+                checked={draft.suggestNextPromptEnabled}
+                onChange={(event) =>
+                  update("suggestNextPromptEnabled", event.target.checked)
+                }
+              />
+              <span>启用建议下一提示</span>
+            </label>
+            {providersError !== null && (
+              <p className="field-error" role="alert">
+                {providersError}
+              </p>
+            )}
+            <div className="form-grid">
+              <label className="field">
+                <span className="field-label">供应商</span>
+                <select
+                  value={draft.suggestNextPromptProviderId}
+                  onChange={(event) =>
+                    chooseSuggestionProvider(event.target.value)
+                  }
+                  aria-invalid={
+                    errors.suggestNextPromptProviderId !== undefined
+                  }
+                >
+                  <option value="0">未选择</option>
+                  {suggestionProviderOptions.map((provider) => (
+                    <option key={provider.id} value={String(provider.id)}>
+                      {provider.name}
+                    </option>
+                  ))}
+                  {providersReady &&
+                    selectedSuggestionProviderId !== "0" &&
+                    savedProvider === undefined && (
+                      <option value={selectedSuggestionProviderId}>
+                        已删除的供应商 #{selectedSuggestionProviderId}
+                      </option>
+                    )}
+                  {savedProvider !== undefined &&
+                    !savedProvider.enabled &&
+                    selectedSuggestionProviderId !== "0" && (
+                      <option value={selectedSuggestionProviderId}>
+                        已停用的供应商：{savedProvider.name}
+                      </option>
+                    )}
+                </select>
+                {errors.suggestNextPromptProviderId !== undefined ? (
+                  <span className="field-error">
+                    {errors.suggestNextPromptProviderId}
+                  </span>
+                ) : savedProviderNotice !== null ? (
+                  <span className="field-error">{savedProviderNotice}</span>
+                ) : (
+                  <span className="field-hint">
+                    只列出已启用的模型供应商；在「模型」页管理。
+                  </span>
+                )}
+              </label>
+              <label className="field">
+                <span className="field-label">模型</span>
+                <select
+                  value={draft.suggestNextPromptModelId}
+                  onChange={(event) =>
+                    update("suggestNextPromptModelId", event.target.value)
+                  }
+                  disabled={selectedSuggestionProviderId === "0"}
+                  aria-invalid={errors.suggestNextPromptModelId !== undefined}
+                >
+                  <option value="">未选择</option>
+                  {suggestionModels.map((model) => (
+                    <option key={model.id} value={model.id}>
+                      {model.name}
+                    </option>
+                  ))}
+                  {savedModelMissing && (
+                    <option value={selectedSuggestionModelId}>
+                      已删除的模型：{selectedSuggestionModelId}
+                    </option>
+                  )}
+                </select>
+                {errors.suggestNextPromptModelId !== undefined ? (
+                  <span className="field-error">
+                    {errors.suggestNextPromptModelId}
+                  </span>
+                ) : (
+                  <span className="field-hint">
+                    建议使用便宜、响应快的文本模型。
+                  </span>
+                )}
+              </label>
             </div>
           </section>
 

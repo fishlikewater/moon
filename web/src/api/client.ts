@@ -38,6 +38,7 @@ import type {
   RoomMemberSessionSettings,
   RoomPermissionMode,
   RoomReplyMode,
+  RoomSuggestion,
   RoomSessionsResponse,
   RoomType,
   RunDetailResponse,
@@ -421,6 +422,11 @@ export const api = {
       }),
     remove: (id: number): Promise<void> =>
       requestJson<void>(`/api/rooms/${id}`, { method: "DELETE" }),
+    /** 当前「建议下一提示」；没有则为 null。 */
+    suggestion: (id: number): Promise<{ suggestion: RoomSuggestion | null }> =>
+      requestJson<{ suggestion: RoomSuggestion | null }>(
+        `/api/rooms/${id}/suggestion`,
+      ),
     /** 发送前上下文估算；与真实运行共用压缩逻辑。 */
     contextPreview: (
       id: number,

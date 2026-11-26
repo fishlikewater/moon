@@ -9,7 +9,7 @@ import {
 } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Agent, Message, Room } from "@moon/shared";
+import type { Agent, Message, Room, RoomSuggestion } from "@moon/shared";
 import DirectChatPage, {
   canSendDirectMessage,
   DirectChatSideFacts,
@@ -71,6 +71,8 @@ const directEnv = vi.hoisted(() => {
     jumpToLatest: vi.fn(),
     mergeMessage: vi.fn(),
     reloadMessages: vi.fn(async () => {}),
+    suggestion: null as RoomSuggestion | null,
+    dismissSuggestion: vi.fn(),
   };
   const room = {
     id: 20,
@@ -319,6 +321,50 @@ function renderMessage(
     />,
   );
 }
+
+describe("DirectChatPage 建议下一提示", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+    vi.unstubAllGlobals();
+    directEnv.location.state = null;
+    directEnv.chat.suggestion = null;
+  });
+
+  async function renderWithSuggestion(): Promise<HTMLTextAreaElement> {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    directEnv.chat.suggestion = {
+      roomId: 20,
+      runId: 41,
+      text: "整理今天的要点",
+      createdAt: 1,
+    };
+    render(<DirectChatPage />);
+    return (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+  }
+
+  it("点击建议填入草稿并关闭", async () => {
+    const textarea = await renderWithSuggestion();
+    fireEvent.click(await screen.findByText("整理今天的要点"));
+    expect(textarea.value).toBe("整理今天的要点");
+    expect(directEnv.chat.dismissSuggestion).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(document.activeElement).toBe(textarea));
+  });
+
+  it("关闭建议条不发送消息", async () => {
+    await renderWithSuggestion();
+    fireEvent.click(await screen.findByRole("button", { name: "关闭建议" }));
+    expect(directEnv.chat.dismissSuggestion).toHaveBeenCalledTimes(1);
+    expect(directEnv.sendMessage).not.toHaveBeenCalled();
+  });
+});
 
 describe("DirectEmptyState", () => {
   it("展示智能体人设与独立沙盒说明", () => {
