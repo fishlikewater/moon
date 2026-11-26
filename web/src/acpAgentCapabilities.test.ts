@@ -10,6 +10,7 @@ const base: AcpCapabilities = {
   configOptions: [],
   loadSession: false,
   nativeSystemPrompt: false,
+  authMethods: [],
 };
 
 describe("acpSessionModes", () => {

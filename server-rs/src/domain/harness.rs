@@ -33,6 +33,14 @@ pub struct CustomHarness {
     pub probe_failed_at: Option<i64>,
 }
 
+/// agent 宣告的一种认证方式（来自 initialize 响应）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcpAuthMethod {
+    pub id: String,
+    pub name: String,
+}
+
 /// ACP agent 自报的模式与模型能力快照。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -48,6 +56,8 @@ pub struct AcpCapabilities {
     pub load_session: bool,
     /// initialize 宣告 `sessionCapabilities.systemPrompt`；旧快照默认 false。
     pub native_system_prompt: bool,
+    /// initialize 宣告的认证方式；旧快照默认空。
+    pub auth_methods: Vec<AcpAuthMethod>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -118,6 +128,7 @@ pub struct AcpProbeResponse {
     pub current_mode_id: Option<String>,
     pub load_session: bool,
     pub native_system_prompt: bool,
+    pub auth_methods: Vec<AcpAuthMethod>,
     pub probed_at: i64,
 }
 
@@ -131,6 +142,7 @@ impl AcpProbeResponse {
             current_mode_id: capabilities.current_mode_id,
             load_session: capabilities.load_session,
             native_system_prompt: capabilities.native_system_prompt,
+            auth_methods: capabilities.auth_methods,
             probed_at,
         }
     }
@@ -250,4 +262,35 @@ pub struct AcpRegistryPayload {
     pub source: RegistrySource,
     /// 目录数据取得时间（epoch 毫秒）；快照回退为 0。
     pub fetched_at: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn acp_capabilities_defaults_auth_methods_for_old_snapshot() {
+        let capabilities: AcpCapabilities =
+            serde_json::from_value(json!({ "models": [], "modes": [] }))
+                .expect("旧快照应可反序列化");
+
+        assert!(capabilities.auth_methods.is_empty());
+    }
+
+    #[test]
+    fn acp_probe_response_carries_auth_methods() {
+        let capabilities = AcpCapabilities {
+            auth_methods: vec![AcpAuthMethod {
+                id: "gemini-api-key".to_string(),
+                name: "Gemini API key".to_string(),
+            }],
+            ..AcpCapabilities::default()
+        };
+
+        let response = AcpProbeResponse::new(capabilities, 42);
+
+        assert_eq!(response.auth_methods.len(), 1);
+        assert_eq!(response.auth_methods[0].id, "gemini-api-key");
+    }
 }

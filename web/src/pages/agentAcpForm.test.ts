@@ -20,6 +20,7 @@ const READY_CAPABILITIES: AcpCapabilities = {
   configOptions: [],
   loadSession: false,
   nativeSystemPrompt: false,
+  authMethods: [],
 };
 
 type Item = {

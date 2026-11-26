@@ -20,31 +20,49 @@ describe("acpHarnessTemplates", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it("已核实模板预填 npx 命令与参数", () => {
-    const [claude, codex] = ACP_HARNESS_TEMPLATES;
+  it("已核实模板预填官方包的新命令", () => {
+    const [claude, codex, , kimi, qoder] = ACP_HARNESS_TEMPLATES;
     expect(claude.prefillCommand).toBe(true);
-    expect(claude.args).toEqual(["-y", "@zed-industries/claude-code-acp"]);
+    expect(claude.args).toEqual([
+      "-y",
+      "@agentclientprotocol/claude-agent-acp@0.104.0",
+    ]);
     expect(codex.prefillCommand).toBe(true);
-    expect(codex.args).toEqual(["-y", "@zed-industries/codex-acp"]);
+    expect(codex.args).toEqual([
+      "-y",
+      "@agentclientprotocol/codex-acp@2.6.0",
+    ]);
+    expect(kimi.prefillCommand).toBe(true);
+    expect(kimi.args).toEqual(["-y", "@moonshot-ai/kimi-code@2.7.3", "acp"]);
+    expect(qoder.prefillCommand).toBe(true);
+    expect(qoder.args).toEqual(["-y", "@qoder-ai/qodercli@1.1.96", "--acp"]);
+    // Kimi/Qoder 仍需在各自 CLI 登录：说明文案必须写清，避免探测失败时误判。
+    expect(kimi.description).toContain("登录");
+    expect(qoder.description).toContain("登录");
 
     const values = templateFormValues(claude, "Win32");
     expect(values.name).toBe("Claude Code ACP");
     expect(values.command).toBe("npx.cmd");
-    expect(values.argsText).toBe("-y\n@zed-industries/claude-code-acp");
+    expect(values.argsText).toBe(
+      "-y\n@agentclientprotocol/claude-agent-acp@0.104.0",
+    );
     expect(parseArgsText(values.argsText)).toEqual([
       "-y",
-      "@zed-industries/claude-code-acp",
+      "@agentclientprotocol/claude-agent-acp@0.104.0",
+    ]);
+    expect(parseArgsText(templateFormValues(kimi, "Win32").argsText)).toEqual([
+      "-y",
+      "@moonshot-ai/kimi-code@2.7.3",
+      "acp",
     ]);
   });
 
-  it("占位模板只预填名称，命令与参数留空", () => {
+  it("ZCode 与 DSH 仍是占位模板，命令与参数留空", () => {
     const placeholders = ACP_HARNESS_TEMPLATES.filter(
       (template) => !template.prefillCommand,
     );
     expect(placeholders.map((template) => template.id)).toEqual([
       "zcode",
-      "kimi-code",
-      "qoder",
       "dsh",
     ]);
     for (const template of placeholders) {

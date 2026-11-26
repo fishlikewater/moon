@@ -34,6 +34,7 @@ describe("acpDraftModels", () => {
           configOptions: [],
           loadSession: false,
           nativeSystemPrompt: false,
+          authMethods: [],
         },
       }),
     );
@@ -96,6 +97,7 @@ describe("acpDraftReasoningLevels", () => {
           ],
           loadSession: false,
           nativeSystemPrompt: false,
+          authMethods: [],
         },
       }),
     );
@@ -117,6 +119,7 @@ describe("acpDraftReasoningLevels", () => {
             configOptions: [],
             loadSession: false,
             nativeSystemPrompt: false,
+            authMethods: [],
           },
         }),
       ),

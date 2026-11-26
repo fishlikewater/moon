@@ -20,6 +20,7 @@ import {
   type AcpHarnessTemplate,
 } from "./acpHarnessTemplates";
 import {
+  presetNotice,
   registryPresetValues,
   type AcpRegistryAgent,
 } from "../acpRegistryCatalog";
@@ -334,34 +335,42 @@ export function AcpHarnessFormModal({
                     className="acp-registry-preset-list"
                     aria-label="ACP 注册表预设列表"
                   >
-                    {filteredAgents.map((agent) => (
-                      <li key={agent.id}>
-                        <button
-                          type="button"
-                          className="acp-registry-preset"
-                          onClick={() => applyRegistryPreset(agent)}
-                          disabled={saving}
-                          title={agent.summary}
-                        >
-                          <span className="acp-registry-preset-head">
-                            <span className="acp-registry-preset-name">
-                              {agent.name}
+                    {filteredAgents.map((agent) => {
+                      const notice = presetNotice(agent);
+                      return (
+                        <li key={agent.id}>
+                          <button
+                            type="button"
+                            className="acp-registry-preset"
+                            onClick={() => applyRegistryPreset(agent)}
+                            disabled={saving}
+                            title={agent.summary}
+                          >
+                            <span className="acp-registry-preset-head">
+                              <span className="acp-registry-preset-name">
+                                {agent.name}
+                              </span>
+                              <span className="acp-registry-preset-version">
+                                v{agent.version}
+                              </span>
+                              {agent.npx === null && (
+                                <span className="badge">需本机安装</span>
+                              )}
                             </span>
-                            <span className="acp-registry-preset-version">
-                              v{agent.version}
-                            </span>
-                            {agent.npx === null && (
-                              <span className="badge">需本机安装</span>
+                            {agent.summary !== "" && (
+                              <span className="acp-registry-preset-summary">
+                                {agent.summary}
+                              </span>
                             )}
-                          </span>
-                          {agent.summary !== "" && (
-                            <span className="acp-registry-preset-summary">
-                              {agent.summary}
-                            </span>
-                          )}
-                        </button>
-                      </li>
-                    ))}
+                            {notice !== null && (
+                              <span className="acp-registry-preset-summary">
+                                {notice}
+                              </span>
+                            )}
+                          </button>
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
                 <p className="field-hint">

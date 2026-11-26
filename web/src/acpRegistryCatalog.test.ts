@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { CustomHarness } from "@moon/shared";
 import {
+  DEPRECATED_PACKAGES,
+  PRESET_NOTICES,
   buildUpdatedArgs,
   compareVersions,
   indexRegistryByPackage,
   parseNpxPackage,
   parsePackageToken,
+  presetNotice,
   registryPresetValues,
   resolveBinaryCommand,
   resolveEntryUpdateState,
@@ -159,7 +162,7 @@ describe("acpRegistryCatalog", () => {
 
     const unknown: Pick<CustomHarness, "command" | "args"> = {
       command: "npx.cmd",
-      args: ["-y", "@zed-industries/claude-code-acp"],
+      args: ["-y", "@acme/unknown@1.0.0"],
     };
     expect(resolveEntryUpdateState(unknown, registry).kind).toBe(
       "unknown-package",
@@ -187,4 +190,88 @@ describe("acpRegistryCatalog", () => {
     expect(index.has("a")).toBe(true);
     expect(index.has("binary-only")).toBe(false);
   });
+  it("废弃包：映射到新官方包并锁注册表版本", () => {
+    expect(DEPRECATED_PACKAGES["@zed-industries/codex-acp"]?.replacement).toBe(
+      "@agentclientprotocol/codex-acp",
+    );
+
+    const registry = indexRegistryByPackage(
+      payload([
+        agent({
+          id: "codex-acp",
+          version: "2.6.0",
+          npx: { package: "@agentclientprotocol/codex-acp@2.6.0", args: [] },
+        }),
+      ]),
+    );
+    const state = resolveEntryUpdateState(
+      {
+        command: "npx.cmd",
+        args: ["-y", "@zed-industries/codex-acp", "--acp"],
+      },
+      registry,
+    );
+    expect(state).toEqual({
+      kind: "deprecated",
+      currentPackage: "@zed-industries/codex-acp",
+      replacementPackage: "@agentclientprotocol/codex-acp",
+      latestVersion: "2.6.0",
+      updatedArgs: ["-y", "@agentclientprotocol/codex-acp@2.6.0", "--acp"],
+    });
+  });
+
+  it("废弃包：注册表不可用时迁移到不带版本的新包", () => {
+    const state = resolveEntryUpdateState(
+      {
+        command: "npx.cmd",
+        args: ["-y", "@zed-industries/claude-code-acp"],
+      },
+      new Map(),
+    );
+    expect(state).toEqual({
+      kind: "deprecated",
+      currentPackage: "@zed-industries/claude-code-acp",
+      replacementPackage: "@agentclientprotocol/claude-agent-acp",
+      latestVersion: null,
+      updatedArgs: ["-y", "@agentclientprotocol/claude-agent-acp"],
+    });
+  });
+
+  it("废弃映射不误伤未知包与同 scope 其他包", () => {
+    const registry = indexRegistryByPackage(
+      payload([agent({ id: "a", npx: { package: "a@1.0.0", args: [] } })]),
+    );
+    expect(
+      resolveEntryUpdateState(
+        { command: "npx.cmd", args: ["-y", "@acme/unknown@1.0.0"] },
+        registry,
+      ),
+    ).toEqual({ kind: "unknown-package" });
+    expect(
+      resolveEntryUpdateState(
+        { command: "npx.cmd", args: ["-y", "@zed-industries/other@1.0.0"] },
+        registry,
+      ),
+    ).toEqual({ kind: "unknown-package" });
+  });
+
+  it("预设提示按包名命中且未收录返回 undefined", () => {
+    expect(PRESET_NOTICES["@qoder-ai/qodercli"]).toContain("登录");
+    expect(PRESET_NOTICES["@google/gemini-cli"]).toContain("Antigravity");
+    expect(PRESET_NOTICES["@acme/unknown"]).toBeUndefined();
+  });
+  it("预设提示按包名匹配 agent，非 npx 返回 null", () => {
+    const qoder = agent({
+      id: "qoder",
+      npx: { package: "@qoder-ai/qodercli@1.1.96", args: ["--acp"] },
+    });
+    expect(presetNotice(qoder)).toContain("登录");
+    const binary = agent({
+      id: "opencode",
+      windowsBinary: { cmd: "./opencode.exe", args: ["acp"] },
+    });
+    expect(presetNotice(binary)).toBeNull();
+    expect(presetNotice(agent({ npx: { package: "unknown@1.0.0", args: [] } }))).toBeNull();
+  });
 });
+

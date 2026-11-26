@@ -1,8 +1,8 @@
 //! 内建 ACP agent 模板：只预填表单，不自动创建或写入环境变量。
 //!
-//! Claude Code 与 Codex 的命令来自已核实的 Zed 官方 npm 适配器包；
-//! ZCode、Kimi Code、Qoder、DSH 的 ACP 入口尚未核实，只作为占位标签
-//! 预填名称，启动命令需用户自行填写，不编造不可运行的命令。
+//! Claude Code、Codex、Kimi Code、Qoder 的命令来自本机实测可启动的官方
+//! npm 包（其中 Kimi/Qoder 仍需先在各自 CLI 完成登录）；ZCode、DSH 的
+//! ACP 入口尚未核实，只作为占位标签预填名称，启动命令需用户自行填写。
 //! Windows 下 `npx` 需要以 `npx.cmd` 启动，否则后端 spawn 会找不到可执行文件。
 
 export interface AcpHarnessTemplate {
@@ -29,16 +29,16 @@ export const ACP_HARNESS_TEMPLATES: AcpHarnessTemplate[] = [
     id: "claude-code",
     label: "Claude Code",
     name: "Claude Code ACP",
-    description: "Zed 官方 Claude Code ACP 适配器，复用本机 Claude Code 登录",
-    args: ["-y", "@zed-industries/claude-code-acp"],
+    description: "Claude 官方 ACP 适配器，复用本机 Claude Code 登录",
+    args: ["-y", "@agentclientprotocol/claude-agent-acp@0.104.0"],
     prefillCommand: true,
   },
   {
     id: "codex",
     label: "Codex",
     name: "Codex ACP",
-    description: "Zed 官方 Codex ACP 适配器，复用本机 Codex 登录",
-    args: ["-y", "@zed-industries/codex-acp"],
+    description: "Codex 官方 ACP 适配器，复用本机 Codex 登录",
+    args: ["-y", "@agentclientprotocol/codex-acp@2.6.0"],
     prefillCommand: true,
   },
   {
@@ -53,17 +53,17 @@ export const ACP_HARNESS_TEMPLATES: AcpHarnessTemplate[] = [
     id: "kimi-code",
     label: "Kimi Code",
     name: "Kimi Code ACP",
-    description: "Kimi Code 的 ACP 入口未核实：请自行填写启动命令与参数",
-    args: [],
-    prefillCommand: false,
+    description: "Kimi Code 官方 ACP 入口，需先在该 CLI 完成登录或配置 API Key",
+    args: ["-y", "@moonshot-ai/kimi-code@2.7.3", "acp"],
+    prefillCommand: true,
   },
   {
     id: "qoder",
     label: "Qoder",
     name: "Qoder ACP",
-    description: "Qoder 的 ACP 入口未核实：请自行填写启动命令与参数",
-    args: [],
-    prefillCommand: false,
+    description: "Qoder 官方 ACP 入口，需先在 Qoder CLI 完成登录",
+    args: ["-y", "@qoder-ai/qodercli@1.1.96", "--acp"],
+    prefillCommand: true,
   },
   {
     id: "dsh",

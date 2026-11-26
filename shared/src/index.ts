@@ -141,6 +141,14 @@ export interface AcpCapabilities {
   loadSession: boolean;
   /** initialize 宣告 `sessionCapabilities.systemPrompt`。 */
   nativeSystemPrompt: boolean;
+  /** initialize 宣告的认证方式；旧快照为空数组。 */
+  authMethods: AcpAuthMethod[];
+}
+
+/** agent 宣告的一种认证方式。 */
+export interface AcpAuthMethod {
+  id: string;
+  name: string;
 }
 
 export interface AcpMode {
@@ -177,6 +185,7 @@ export interface AcpProbeResponse {
   currentModeId: string | null;
   loadSession: boolean;
   nativeSystemPrompt: boolean;
+  authMethods: AcpAuthMethod[];
   probedAt: number;
 }
 

@@ -24,9 +24,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agent_client_protocol::v1::schema::{
-    ClientCapabilities, ContentBlock, FileSystemCapabilities, InitializeRequest, LoadSessionRequest,
-    NewSessionRequest, PermissionOption, PermissionOptionKind, PromptRequest, ReadTextFileRequest,
-    ReadTextFileResponse, RequestPermissionOutcome, RequestPermissionRequest,
+    AuthMethod, ClientCapabilities, ContentBlock, FileSystemCapabilities, InitializeRequest,
+    LoadSessionRequest, NewSessionRequest, PermissionOption, PermissionOptionKind, PromptRequest,
+    ReadTextFileRequest, ReadTextFileResponse, RequestPermissionOutcome, RequestPermissionRequest,
     RequestPermissionResponse, SelectedPermissionOutcome, SessionConfigId,
     SessionConfigOptionValue, SessionId, SessionModeId, SessionNotification, SessionUpdate,
     SetSessionConfigOptionRequest, SetSessionModeRequest, StopReason, SystemPrompt, TextContent,
@@ -54,7 +54,8 @@ fn resolved_program(command: &str) -> (String, &'static str) {
 
 use crate::domain::agent::{HarnessKind, ModelConfig};
 use crate::domain::harness::{
-    AcpCapabilities, AcpConfigChoice, AcpConfigOption, AcpMode, AcpModelOption, CustomHarness,
+    AcpAuthMethod, AcpCapabilities, AcpConfigChoice, AcpConfigOption, AcpMode, AcpModelOption,
+    CustomHarness,
 };
 use crate::domain::interaction::{
     default_expires_at, InteractionBroker, InteractionDecision, InteractionKind, InteractionOption,
@@ -409,12 +410,20 @@ pub async fn probe_capabilities(
                         .block_task()
                         .await
                         .map_err(|error| protocol_error("ACP initialize 失败", error))?;
+                    let auth_methods = auth_methods_from(&init_response.auth_methods);
 
                     let value = connection
                         .send_request(new_session)
                         .block_task()
                         .await
-                        .map_err(|error| protocol_error("创建 ACP 探测会话失败", error))?;
+                        .map_err(|error| {
+                            let message =
+                                format!("创建 ACP 探测会话失败：{}", error.message);
+                            SdkError::new(
+                                ErrorCode::INTERNAL_ERROR,
+                                auth_methods_hint(message, &auth_methods),
+                            )
+                        })?;
                     value
                         .get("sessionId")
                         .and_then(Value::as_str)
@@ -430,6 +439,7 @@ pub async fn probe_capabilities(
                             .session_capabilities
                             .system_prompt
                             .is_some(),
+                        auth_methods,
                     );
                     Ok::<_, SdkError>(capabilities)
                 },
@@ -929,9 +939,35 @@ fn apply_initialize_declaration(
     capabilities: &mut AcpCapabilities,
     load_session: bool,
     native_system_prompt: bool,
+    auth_methods: Vec<AcpAuthMethod>,
 ) {
     capabilities.load_session = load_session;
     capabilities.native_system_prompt = native_system_prompt;
+    capabilities.auth_methods = auth_methods;
+}
+
+/// SDK 认证方式 → 快照字段；只保留 id 与展示名。
+fn auth_methods_from(methods: &[AuthMethod]) -> Vec<AcpAuthMethod> {
+    methods
+        .iter()
+        .map(|method| AcpAuthMethod {
+            id: method.id().0.to_string(),
+            name: method.name().to_string(),
+        })
+        .collect()
+}
+
+/// 认证类探测失败追加可用认证方式；其他失败保持原样。
+fn auth_methods_hint(message: String, methods: &[AcpAuthMethod]) -> String {
+    if methods.is_empty() || !message.to_lowercase().contains("auth") {
+        return message;
+    }
+    let names = methods
+        .iter()
+        .map(|method| method.name.as_str())
+        .collect::<Vec<_>>()
+        .join("、");
+    format!("{message}；可用认证方式：{names}")
 }
 
 fn model_config_option(capabilities: &AcpCapabilities) -> Option<&AcpConfigOption> {
@@ -1941,5 +1977,67 @@ mod tests {
             Some("gpt-5.5")
         );
         assert_eq!(resolve_declared_model("unknown-model", &capabilities), None);
+    }
+
+    #[test]
+    fn auth_methods_from_maps_sdk_declarations() {
+        let methods: Vec<AuthMethod> = serde_json::from_value(json!([
+            { "id": "oauth-personal", "name": "Log in with Google" },
+            { "id": "gemini-api-key", "name": "Gemini API key" }
+        ]))
+        .expect("认证方式 JSON 应可解析");
+
+        let mapped = auth_methods_from(&methods);
+
+        assert_eq!(mapped.len(), 2);
+        assert_eq!(mapped[0].id, "oauth-personal");
+        assert_eq!(mapped[1].name, "Gemini API key");
+    }
+
+    #[test]
+    fn apply_initialize_declaration_writes_auth_methods() {
+        let mut capabilities = AcpCapabilities::default();
+
+        apply_initialize_declaration(
+            &mut capabilities,
+            true,
+            false,
+            vec![AcpAuthMethod {
+                id: "gemini-api-key".to_string(),
+                name: "Gemini API key".to_string(),
+            }],
+        );
+
+        assert!(capabilities.load_session);
+        assert!(!capabilities.native_system_prompt);
+        assert_eq!(capabilities.auth_methods.len(), 1);
+        assert_eq!(capabilities.auth_methods[0].id, "gemini-api-key");
+    }
+
+    #[test]
+    fn auth_methods_hint_only_for_auth_failures() {
+        let methods = vec![AcpAuthMethod {
+            id: "gemini-api-key".to_string(),
+            name: "Gemini API key".to_string(),
+        }];
+
+        assert_eq!(
+            auth_methods_hint(
+                "创建 ACP 探测会话失败：Authentication required".to_string(),
+                &methods
+            ),
+            "创建 ACP 探测会话失败：Authentication required；可用认证方式：Gemini API key"
+        );
+        assert_eq!(
+            auth_methods_hint(
+                "创建 ACP 探测会话失败：Incoming transport closed".to_string(),
+                &methods
+            ),
+            "创建 ACP 探测会话失败：Incoming transport closed"
+        );
+        assert_eq!(
+            auth_methods_hint("AUTH required".to_string(), &[]),
+            "AUTH required"
+        );
     }
 }

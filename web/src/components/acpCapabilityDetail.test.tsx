@@ -1,11 +1,15 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { AcpCapabilityDetail, formatProbedAt } from "./acpCapabilityDetail";
+import {
+  AcpCapabilityDetail,
+  currentModelName,
+  formatProbedAt,
+} from "./acpCapabilityDetail";
 
 const probed = {
   models: [
     { value: "default", name: "default" },
-    { value: "opus", name: "opus" },
+    { value: "opus", name: "Opus" },
   ],
   modes: [
     { id: "default", name: "Default" },
@@ -16,6 +20,7 @@ const probed = {
   configOptions: [],
   loadSession: true,
   nativeSystemPrompt: false,
+  authMethods: [],
 };
 
 describe("AcpCapabilityDetail", () => {
@@ -42,7 +47,67 @@ describe("AcpCapabilityDetail", () => {
     );
     expect(html).toContain("探测时间：");
     expect(html).toContain("恢复会话：支持；原生系统提示：不支持");
+    expect(html).toContain("当前模型：Opus");
+    expect(html).toContain("认证方式未声明");
     expect(html).not.toContain("尚未探测");
+  });
+
+  it("当前模型名称：命中 value 取 name，找不到回退 value，未声明返回 null", () => {
+    expect(currentModelName(probed)).toBe("Opus");
+    expect(
+      currentModelName({ ...probed, currentModelId: "mystery-model" }),
+    ).toBe("mystery-model");
+    expect(currentModelName({ ...probed, currentModelId: null })).toBeNull();
+  });
+
+  it("认证方式：按宣告名称展示，空数组显示未声明", () => {
+    const html = renderToStaticMarkup(
+      <AcpCapabilityDetail
+        name="Gemini"
+        capability={{
+          ...probed,
+          authMethods: [
+            { id: "oauth-personal", name: "Log in with Google" },
+            { id: "gemini-api-key", name: "Gemini API key" },
+          ],
+        }}
+        probedAt={1_700_000_000_000}
+        probeError={null}
+        onBack={() => {}}
+      />,
+    );
+    expect(html).toContain(
+      "认证方式：Log in with Google、Gemini API key",
+    );
+  });
+
+  it("重新检测：探测中禁用并显示进行中，未探测中显示可点击文案", () => {
+    const idle = renderToStaticMarkup(
+      <AcpCapabilityDetail
+        name="X"
+        capability={probed}
+        probedAt={1_700_000_000_000}
+        probeError={null}
+        onProbe={() => {}}
+        onBack={() => {}}
+      />,
+    );
+    expect(idle).toContain("重新检测");
+    expect(idle).not.toContain("检测中…");
+
+    const busy = renderToStaticMarkup(
+      <AcpCapabilityDetail
+        name="X"
+        capability={probed}
+        probedAt={1_700_000_000_000}
+        probeError={null}
+        onProbe={() => {}}
+        probing={true}
+        onBack={() => {}}
+      />,
+    );
+    expect(busy).toContain("检测中…");
+    expect(busy).toMatch(/<button[^>]*disabled=""[^>]*>检测中…/);
   });
 
   it("未探测：渲染占位文案且无 chips", () => {

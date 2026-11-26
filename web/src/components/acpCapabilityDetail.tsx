@@ -1,5 +1,6 @@
 import type { AcpCapabilities } from "@moon/shared";
 import { CapabilityChips } from "./acpCapabilityChips";
+import { AcpProbeErrorHint } from "./AcpProbeErrorHint";
 
 /** epoch 毫秒 → 本地时间文本；未探测为「未知」。 */
 export function formatProbedAt(value: number | null): string {
@@ -9,22 +10,37 @@ export function formatProbedAt(value: number | null): string {
   return new Date(value).toLocaleString("zh-CN", { hour12: false });
 }
 
+/** 当前模型展示名：按 value 命中取 name，找不到回退 value，未声明返回 null。 */
+export function currentModelName(capability: AcpCapabilities): string | null {
+  const id = capability.currentModelId;
+  if (id === null) {
+    return null;
+  }
+  return capability.models.find((model) => model.value === id)?.name ?? id;
+}
+
 type CapabilityDetailProps = {
   name: string;
   capability: AcpCapabilities | null;
   probedAt: number | null;
   probeError: string | null;
+  /** 提供时显示「重新检测」按钮；探测中由 probing 控制禁用。 */
+  onProbe?: () => void;
+  probing?: boolean;
   onBack: () => void;
 };
 
-/** 探测能力详情视图：模型/权限 chips、探测时间、未探测占位与错误提示。 */
+/** 探测能力详情视图：模型/权限 chips、认证方式、探测时间、重测与错误提示。 */
 export function AcpCapabilityDetail({
   name,
   capability,
   probedAt,
   probeError,
+  onProbe,
+  probing = false,
   onBack,
 }: CapabilityDetailProps) {
+  const modelName = capability === null ? null : currentModelName(capability);
   return (
     <div className="acp-capability-detail">
       <header className="acp-capability-head">
@@ -36,12 +52,18 @@ export function AcpCapabilityDetail({
           返回列表
         </button>
         <h3 className="acp-capability-name">{name}</h3>
+        {onProbe !== undefined && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={onProbe}
+            disabled={probing}
+          >
+            {probing ? "检测中…" : "重新检测"}
+          </button>
+        )}
       </header>
-      {probeError !== null && (
-        <p className="field-error" role="alert">
-          {probeError}
-        </p>
-      )}
+      {probeError !== null && <AcpProbeErrorHint message={probeError} />}
       {capability === null ? (
         <p className="field-hint">
           尚未探测模型与权限模式；运行仍使用 agent 默认值。
@@ -62,14 +84,24 @@ export function AcpCapabilityDetail({
               )?.name ?? null
             }
           />
-          {capability.currentModelId === null && (
+          {modelName === null ? (
             <p className="field-hint">默认模型未声明。</p>
+          ) : (
+            <p className="field-hint">{`当前模型：${modelName}`}</p>
           )}
+          <p className="field-hint">
+            {capability.authMethods.length === 0
+              ? "认证方式未声明"
+              : `认证方式：${capability.authMethods
+                  .map((method) => method.name)
+                  .join("、")}`}
+          </p>
           <p className="field-hint">
             {`恢复会话：${capability.loadSession ? "支持" : "不支持"}；原生系统提示：${
               capability.nativeSystemPrompt ? "支持" : "不支持"
             }`}
-          </p>          <p className="field-hint">探测时间：{formatProbedAt(probedAt)}</p>
+          </p>
+          <p className="field-hint">探测时间：{formatProbedAt(probedAt)}</p>
         </div>
       )}
     </div>

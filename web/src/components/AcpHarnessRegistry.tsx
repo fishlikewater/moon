@@ -3,6 +3,7 @@ import type { CustomHarness } from "@moon/shared";
 import { api, errorMessage } from "../api/client";
 import { AcpCapabilityDetail, formatProbedAt } from "./acpCapabilityDetail";
 import { AcpHarnessFormModal } from "./AcpHarnessFormModal";
+import { AcpProbeErrorHint } from "./AcpProbeErrorHint";
 import {
   indexRegistryByPackage,
   resolveEntryUpdateState,
@@ -274,6 +275,24 @@ export function AcpHarnessRegistry({ onChanged }: AcpHarnessRegistryProps) {
     }
   };
 
+  // 废弃包迁移：确认后写入新官方包参数，并立即重新探测验证可用性。
+  const migrateDeprecated = async (item: CustomHarness, args: string[]) => {
+    if (!window.confirm(`把「${item.name}」迁移到新官方包？`)) {
+      return;
+    }
+    setUpdateError(null);
+    setUpdatingId(item.id);
+    try {
+      const saved = await api.customHarnesses.update(item.id, { args });
+      await reload({ showLoading: false });
+      void probe(saved, PROBE_TIMEOUT_SECS);
+    } catch (cause) {
+      setUpdateError({ id: item.id, message: errorMessage(cause) });
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
   return (
     <section
       className="card harness-registry"
@@ -313,6 +332,8 @@ export function AcpHarnessRegistry({ onChanged }: AcpHarnessRegistryProps) {
               ? probeError.message
               : capabilityItem.probeError
           }
+          onProbe={() => void probe(capabilityItem, PROBE_TIMEOUT_SECS)}
+          probing={probingId === capabilityItem.id}
           onBack={closeCapability}
         />
       ) : (
@@ -369,16 +390,45 @@ export function AcpHarnessRegistry({ onChanged }: AcpHarnessRegistryProps) {
                       </div>
                       <code className="acp-harness-command">{commandLine}</code>
                       {item.probeError !== null && (
-                        <p className="field-hint" role="alert">
-                          {item.probeError}
-                          {item.probeFailedAt !== null &&
-                            `（检测于 ${formatRelativeTime(item.probeFailedAt)}）`}
-                        </p>
+                        <>
+                          <AcpProbeErrorHint message={item.probeError} />
+                          {item.probeFailedAt !== null && (
+                            <p className="field-hint">
+                              {`（检测于 ${formatRelativeTime(item.probeFailedAt)}）`}
+                            </p>
+                          )}
+                        </>
                       )}
                       {inUse && (
                         <p className="field-hint">
                           正被 {item.agentCount} 个智能体引用，先改绑这些智能体后才能删除。
                         </p>
+                      )}
+                      {updateState.kind === "deprecated" && (
+                        <div className="acp-harness-update-row">
+                          <span className="badge">包已废弃</span>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            aria-label={`把 ${item.name} 迁移到 ${updateState.replacementPackage}`}
+                            onClick={() =>
+                              void migrateDeprecated(
+                                item,
+                                updateState.updatedArgs,
+                              )
+                            }
+                            disabled={busy}
+                          >
+                            {updatingId === item.id
+                              ? "迁移中…"
+                              : `迁移到 ${updateState.replacementPackage}`}
+                          </button>
+                          {updateError?.id === item.id && (
+                            <span className="field-hint" role="alert">
+                              {updateError.message}
+                            </span>
+                          )}
+                        </div>
                       )}
                       {updateState.kind === "update-available" && (
                         <div className="acp-harness-update-row">

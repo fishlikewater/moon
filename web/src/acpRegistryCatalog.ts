@@ -42,6 +42,42 @@ export interface RegistryPresetValues {
 
 const NPX_COMMANDS = new Set(["npx", "npx.cmd", "npx.exe"]);
 
+/**
+ * 已废弃包的官方替代包；注册表只收录新包，旧条目靠这张表迁移。
+ *
+ * 只放有明确继任者的包；不确定时不要猜，宁可让条目显示 unknown-package。
+ */
+export const DEPRECATED_PACKAGES: Record<string, { replacement: string }> = {
+  "@zed-industries/codex-acp": {
+    replacement: "@agentclientprotocol/codex-acp",
+  },
+  "@zed-industries/claude-code-acp": {
+    replacement: "@agentclientprotocol/claude-agent-acp",
+  },
+};
+
+/**
+ * 预设列表的已知状态提示；按 npx 包名匹配。
+ *
+ * 供应商策略变化时先更新这里，再同步模板说明。
+ */
+export const PRESET_NOTICES: Record<string, string> = {
+  "@qoder-ai/qodercli": "需先在 Qoder CLI 完成登录",
+  "@google/gemini-cli": "上游已停止支持个人版（会提示迁移 Antigravity）",
+};
+
+/** 预设项提示：按 npx 包名命中 `PRESET_NOTICES`；非 npx 或未收录返回 null。 */
+export function presetNotice(agent: AcpRegistryAgent): string | null {
+  if (agent.npx === null) {
+    return null;
+  }
+  const parsed = parsePackageToken(agent.npx.package);
+  if (parsed === null) {
+    return null;
+  }
+  return PRESET_NOTICES[parsed.package] ?? null;
+}
+
 /** 无 scope 的合法 npm 包名段。 */
 const PACKAGE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 /** `@scope/name` 或 `@scope/name@version`。 */
@@ -162,6 +198,14 @@ export type EntryUpdateState =
   | { kind: "incomparable"; currentVersion: string; latestVersion: string }
   | { kind: "up-to-date"; version: string }
   | {
+      kind: "deprecated";
+      currentPackage: string;
+      replacementPackage: string;
+      /** 注册表可用时的新包最新版本；未知为 null（迁移不锁版本）。 */
+      latestVersion: string | null;
+      updatedArgs: string[];
+    }
+  | {
       kind: "update-available";
       currentVersion: string;
       latestVersion: string;
@@ -198,6 +242,26 @@ export function resolveEntryUpdateState(
     return NPX_COMMANDS.has(entry.command.trim().toLowerCase())
       ? { kind: "no-package" }
       : { kind: "not-npx" };
+  }
+  // 废弃包先于注册表匹配：新包未必在快照里，旧包永远查不到。
+  const deprecated = DEPRECATED_PACKAGES[local.package];
+  if (deprecated !== undefined) {
+    const latestVersion =
+      registryByPackage.get(deprecated.replacement)?.version ?? null;
+    const spec =
+      latestVersion === null
+        ? deprecated.replacement
+        : `${deprecated.replacement}@${latestVersion}`;
+    const updatedArgs = buildUpdatedArgs(entry.args, spec);
+    if (updatedArgs !== null) {
+      return {
+        kind: "deprecated",
+        currentPackage: local.package,
+        replacementPackage: deprecated.replacement,
+        latestVersion,
+        updatedArgs,
+      };
+    }
   }
   if (registryByPackage.size === 0) {
     return { kind: "no-registry" };

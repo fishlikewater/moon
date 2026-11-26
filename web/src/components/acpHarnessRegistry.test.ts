@@ -29,8 +29,12 @@ type CallNode = {
   arguments?: CallArgument[];
 };
 
-/** 解析源码里所有 `probe(...)` 与 `*.probe(...)` 的第二个实参。 */
-function probeCallArguments(file: string): { local: string[]; api: string[] } {
+/** 解析源码里所有 `probe(...)` 与 `*.probe(...)` 的第二个实参，并记录本地 probe 的首个实参。 */
+function probeCallArguments(file: string): {
+  local: string[];
+  localTargets: string[];
+  api: string[];
+} {
   const code = readFileSync(file, "utf8");
   const ast = babel.parseSync(code, {
     filename: file,
@@ -38,7 +42,11 @@ function probeCallArguments(file: string): { local: string[]; api: string[] } {
     babelrc: false,
     parserOpts: { sourceType: "module", plugins: ["jsx", "typescript"] },
   });
-  const calls = { local: [] as string[], api: [] as string[] };
+  const calls = {
+    local: [] as string[],
+    localTargets: [] as string[],
+    api: [] as string[],
+  };
   babel.traverse(ast, {
     CallExpression(path: { node: CallNode }) {
       const callee = path.node.callee;
@@ -52,6 +60,10 @@ function probeCallArguments(file: string): { local: string[]; api: string[] } {
           : (argument?.type ?? "missing");
       if (callee.type === "Identifier" && callee.name === "probe") {
         calls.local.push(argumentName);
+        const target = path.node.arguments?.[0];
+        calls.localTargets.push(
+          target?.type === "Identifier" ? (target.name ?? "missing") : "missing",
+        );
       } else if (
         callee.type === "MemberExpression" &&
         !callee.computed &&
@@ -75,6 +87,7 @@ const READY_CAPABILITIES = {
   configOptions: [],
   loadSession: false,
   nativeSystemPrompt: false,
+  authMethods: [],
 };
 
 describe("resolveAcpAvailability", () => {
@@ -158,7 +171,7 @@ describe("PROBE_TIMEOUT_SECS", () => {
 });
 
 describe("探测超时调用点", () => {
-  it("组件三处探测与智能体页重探都传 PROBE_TIMEOUT_SECS", () => {
+  it("组件五处探测（自动/保存后/废弃包迁移/详情重测/手动）与智能体页重探都传 PROBE_TIMEOUT_SECS", () => {
     const registry = probeCallArguments(
       fileURLToPath(new URL("./AcpHarnessRegistry.tsx", import.meta.url)),
     );
@@ -166,6 +179,16 @@ describe("探测超时调用点", () => {
       "PROBE_TIMEOUT_SECS",
       "PROBE_TIMEOUT_SECS",
       "PROBE_TIMEOUT_SECS",
+      "PROBE_TIMEOUT_SECS",
+      "PROBE_TIMEOUT_SECS",
+    ]);
+    // 调用点身份也要锁住：保存后与迁移后必须 probe(saved)，详情必须 probe(capabilityItem)。
+    expect(registry.localTargets).toEqual([
+      "saved",
+      "target",
+      "saved",
+      "capabilityItem",
+      "item",
     ]);
     // 组件内唯一 API 探测透传调用方传入的超时参数。
     expect(registry.api).toEqual(["timeoutSecs"]);
