@@ -113,6 +113,10 @@ pub struct AgentRun {
     pub token_count: Option<i64>,
     /// harness 的上下文窗口/已用大小；仅 ACP 上报。
     pub context_size: Option<i64>,
+    /// 创建时快照的模型 id；旧运行或未配置模型为空。
+    pub model_id: Option<String>,
+    /// 创建时快照的每百万 token 单价（美元 micros）；未知为空。
+    pub model_price_micros: Option<i64>,
     pub harness_session_id: Option<String>,
     pub created_at: i64,
     pub finished_at: Option<i64>,

@@ -24,6 +24,7 @@ import RoomPage from "./pages/RoomPage";
 import RoomsPage from "./pages/RoomsPage";
 import RunPage from "./pages/RunPage";
 import SessionsPage from "./pages/SessionsPage";
+import UsagePage from "./pages/UsagePage";
 import SettingsPage from "./pages/SettingsPage";
 import TasksPage from "./pages/TasksPage";
 import WorkflowsPage from "./pages/WorkflowsPage";
@@ -570,6 +571,7 @@ function AppShell() {
             <Route path="/tasks" element={<TasksPage />} />
             <Route path="/workflows" element={<WorkflowsPage />} />
             <Route path="/sessions" element={<SessionsPage />} />
+            <Route path="/usage" element={<UsagePage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/rooms/:id/runs" element={<RunPage />} />
             <Route path="/rooms/:id/runs/:runId" element={<RunPage />} />

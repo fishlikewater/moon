@@ -23,6 +23,7 @@ pub mod settings;
 pub mod suggestion;
 pub mod task;
 pub mod timeline;
+pub mod usage;
 pub mod webhook;
 pub mod workflow;
 

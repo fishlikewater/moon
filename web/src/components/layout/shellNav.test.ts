@@ -40,6 +40,7 @@ describe("activeSection", () => {
     expect(activeSection("/workflows")).toBe("workflows");
     expect(activeSection("/workflows/runs/2")).toBe("workflows");
     expect(activeSection("/sessions")).toBe("sessions");
+    expect(activeSection("/usage")).toBe("usage");
     expect(activeSection("/settings")).toBe("settings");
   });
 
@@ -56,13 +57,16 @@ describe("activeSection", () => {
     expect(sectionLabel("tasks")).toBe("任务");
     expect(sectionLabel("workflows")).toBe("工作流");
     expect(sectionLabel("sessions")).toBe("会话");
+    expect(sectionLabel("usage")).toBe("用量");
     expect(sectionLabel("settings")).toBe("设置");
   });
 
-  it("工作流排在任务之后，会话排在工作流之后", () => {
+  it("工作流排在任务之后，会话排在工作流之后，用量在会话与设置之间", () => {
     const sections = SHELL_NAV_ITEMS.map((item) => item.section);
     expect(sections.indexOf("workflows")).toBe(sections.indexOf("tasks") + 1);
     expect(sections.indexOf("sessions")).toBe(sections.indexOf("workflows") + 1);
+    expect(sections.indexOf("usage")).toBe(sections.indexOf("sessions") + 1);
+    expect(sections.indexOf("settings")).toBe(sections.indexOf("usage") + 1);
   });
 
   it("模型排在 Harness 之前，其余顺序不变", () => {
@@ -74,6 +78,7 @@ describe("activeSection", () => {
       "tasks",
       "workflows",
       "sessions",
+      "usage",
       "settings",
     ]);
     expect(SHELL_NAV_ITEMS[0]).toEqual({

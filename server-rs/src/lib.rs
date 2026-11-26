@@ -66,8 +66,9 @@ use crate::services::workflows::WorkflowService;
 use crate::static_web::StaticAssets;
 use crate::store::{
     AgentStore, ApiProviderStore, AttachmentStore, CollaborationStore, CustomHarnessStore,
-    DiscussionStore, MessageStore, QueueStore, RemoteDeviceStore, RoomStore, RunStore,
-    SessionStore, SettingsStore, TaskStore, WebhookStore, WorkflowStore, WorkflowTriggerStore,
+    DiscussionStore, MessageStore, ModelPriceStore, QueueStore, RemoteDeviceStore, RoomStore,
+    RunStore, SessionStore, SettingsStore, TaskStore, WebhookStore, WorkflowStore,
+    WorkflowTriggerStore,
 };
 use crate::ws::RoomSocketHub;
 
@@ -120,6 +121,9 @@ pub struct AppState {
     pub access_guard: Option<AccessGuard>,
     /// 「建议下一提示」生成与内存缓存。
     pub suggestions: Arc<SuggestionService>,
+    /// 模型单价与运行用量聚合。
+    pub model_price_store: crate::store::ModelPriceStore,
+    pub usage_service: Arc<crate::services::usage::UsageService>,
 }
 
 #[derive(Default)]
@@ -150,6 +154,11 @@ impl AppState {
         let room_store = RoomStore::new(db.clone());
         let message_store = MessageStore::new(db.clone());
         let run_store = RunStore::new(db.clone());
+        let model_price_store = ModelPriceStore::new(db.clone());
+        let usage_service = Arc::new(crate::services::usage::UsageService::new(
+            db.clone(),
+            model_price_store.clone(),
+        ));
         let session_store = SessionStore::new(db.clone());
         let task_store = TaskStore::new(db.clone());
         let discussion_store = DiscussionStore::new(db.clone());
@@ -246,6 +255,7 @@ impl AppState {
             interactions: interactions.clone(),
             checkpoints,
             worktrees: worktrees.clone(),
+            model_prices: model_price_store.clone(),
             suggestions: Some(suggestions.clone()),
         }));
 
@@ -407,6 +417,8 @@ impl AppState {
             ws_hub: hub,
             access_guard: options.access_guard,
             suggestions,
+            model_price_store,
+            usage_service,
         })
     }
 }
@@ -433,6 +445,7 @@ pub fn build_app(state: AppState) -> Router {
         .merge(routes::sessions::router())
         .merge(routes::tasks::router())
         .merge(routes::timeline::router())
+        .merge(routes::usage::router())
         .merge(routes::discussions::router())
         .merge(routes::collaborations::router())
         .merge(routes::orchestration::router())

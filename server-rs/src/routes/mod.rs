@@ -19,6 +19,7 @@ pub mod sessions;
 pub mod settings;
 pub mod tasks;
 pub mod timeline;
+pub mod usage;
 pub mod webhooks;
 pub mod workflows;
 

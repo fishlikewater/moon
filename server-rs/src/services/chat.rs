@@ -202,6 +202,8 @@ pub struct ChatServiceOptions {
     pub interactions: Arc<InteractionHub>,
     pub checkpoints: Arc<CheckpointService>,
     pub worktrees: Arc<WorktreeService>,
+    /// 模型单价快照来源；运行创建时读取一次。
+    pub model_prices: crate::store::ModelPriceStore,
     /// 「建议下一提示」生成服务；`None` 表示当前装配不提供。
     pub suggestions: Option<Arc<crate::services::suggestions::SuggestionService>>,
 }
@@ -221,6 +223,7 @@ pub struct ChatService {
     interactions: Arc<InteractionHub>,
     checkpoints: Arc<CheckpointService>,
     worktrees: Arc<WorktreeService>,
+    model_prices: crate::store::ModelPriceStore,
     suggestions: Option<Arc<crate::services::suggestions::SuggestionService>>,
     activity: Arc<RunActivityRegistry>,
     /// 由 AppState 在构造后注入；避免 ChatService ↔ DiscussionService 的初始化环。
@@ -248,6 +251,7 @@ impl ChatService {
             interactions: options.interactions,
             checkpoints: options.checkpoints,
             worktrees: options.worktrees,
+            model_prices: options.model_prices,
             suggestions: options.suggestions,
             activity: Arc::new(RunActivityRegistry::default()),
             discussion_service: Arc::new(RwLock::new(None)),
@@ -1193,6 +1197,29 @@ impl ChatService {
         });
         let collaboration = options.collaboration.clone();
 
+        let model_id = agent
+            .model_config
+            .as_ref()
+            .and_then(|config| config.get("model"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
+            .map(str::to_string);
+        let model_price_micros = match &model_id {
+            Some(model) => match self.model_prices.get(model).await {
+                Ok(price) => price.map(|price| price.price_per_million_micros),
+                Err(error) => {
+                    // 单价只影响成本展示，读取失败不能阻塞运行。
+                    tracing::warn!(
+                        event = "model_price_lookup_failed",
+                        model_id = %model,
+                        error = %error.message
+                    );
+                    None
+                }
+            },
+            None => None,
+        };
         let run = self
             .runs
             .create(crate::store::runs::CreateRunInput {
@@ -1200,6 +1227,8 @@ impl ChatService {
                 agent_id: agent.id,
                 task_id,
                 prompt: prompt.clone(),
+                model_id,
+                model_price_micros,
             })
             .await?;
         let placeholder = self

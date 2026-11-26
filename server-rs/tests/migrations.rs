@@ -565,3 +565,49 @@ async fn v35_adds_idempotency_and_failure_columns_and_replays() {
     assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
     db.close().await;
 }
+
+#[tokio::test]
+async fn v36_adds_usage_snapshot_columns_and_price_table_and_replays() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v36.db");
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+
+    let run_columns: Vec<String> = sqlx::query("PRAGMA table_info(agent_runs)")
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String, _>("name"))
+        .collect();
+    assert!(
+        run_columns.contains(&"model_id".to_string()),
+        "v36 应给 agent_runs 加 model_id 列：{run_columns:?}"
+    );
+    assert!(
+        run_columns.contains(&"model_price_micros".to_string()),
+        "v36 应给 agent_runs 加 model_price_micros 列：{run_columns:?}"
+    );
+
+    let price_columns: Vec<String> = sqlx::query("PRAGMA table_info(model_prices)")
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String, _>("name"))
+        .collect();
+    assert_eq!(
+        price_columns,
+        vec!["model_id", "price_per_million_micros", "updated_at"]
+    );
+
+    // 幂等：回退到 v35 后重新打开，同一迁移可重放。
+    sqlx::raw_sql("PRAGMA user_version = 35;")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    db.close().await;
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+    db.close().await;
+}

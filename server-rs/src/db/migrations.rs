@@ -11,7 +11,7 @@ use sqlx::{Row, SqlitePool, Transaction};
 
 use crate::error::AppResult;
 
-pub const LATEST_VERSION: i64 = 35;
+pub const LATEST_VERSION: i64 = 36;
 
 enum Step {
     /// 一段可包含多条语句的 DDL/DML。
@@ -452,7 +452,34 @@ const MIGRATIONS: &[Migration] = &[
             Step::Sql(V35_MESSAGE_IDEMPOTENCY),
         ],
     },
+    Migration {
+        // v36：用量成本。运行快照模型 id 与单价，历史改价不影响旧运行；
+        // 旧运行两列为空，仍保留 token 但按未定价统计。
+        version: 36,
+        steps: &[
+            Step::AddColumn {
+                table: "agent_runs",
+                column: "model_id",
+                definition: "TEXT",
+            },
+            Step::AddColumn {
+                table: "agent_runs",
+                column: "model_price_micros",
+                definition: "INTEGER",
+            },
+            Step::Sql(V36_MODEL_PRICES),
+        ],
+    },
 ];
+
+/// v36：模型单价表；键为模型 id，金额是每百万 token 的美元 micros。
+const V36_MODEL_PRICES: &str = r#"
+CREATE TABLE IF NOT EXISTS model_prices (
+    model_id TEXT PRIMARY KEY,
+    price_per_million_micros INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+"#;
 
 /// v35：发送幂等键的部分唯一索引；空键不参与唯一约束。
 const V35_MESSAGE_IDEMPOTENCY: &str = r#"

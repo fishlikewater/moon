@@ -26,6 +26,7 @@ import type {
   MessageCleanupResult,
   MessageReaction,
   ModelConfig,
+  ModelPrice,
   PairingCode,
   PairingResponse,
   QueueJob,
@@ -48,6 +49,7 @@ import type {
   TaskPriority,
   TaskStatus,
   TaskTimelineResponse,
+  UsageSummary,
   WorkflowDefinition,
   WorkflowRun,
   WorkflowRunDetail,
@@ -301,6 +303,24 @@ export const api = {
     /** 远程监听状态；仅本机可用。 */
     server: (): Promise<RemoteServerStatus> =>
       requestJson<RemoteServerStatus>("/api/remote/server"),
+  },
+  usage: {
+    summary: (from: number, to: number): Promise<UsageSummary> =>
+      requestJson<UsageSummary>(`/api/usage?from=${from}&to=${to}`),
+    prices: {
+      list: (): Promise<ModelPrice[]> =>
+        requestJson<ModelPrice[]>("/api/usage/prices"),
+      save: (modelId: string, pricePerMillionMicros: number): Promise<ModelPrice> =>
+        requestJson<ModelPrice>("/api/usage/prices", {
+          method: "PUT",
+          body: JSON.stringify({ modelId, pricePerMillionMicros }),
+        }),
+      remove: (modelId: string): Promise<void> =>
+        requestJson<void>(
+          `/api/usage/prices?modelId=${encodeURIComponent(modelId)}`,
+          { method: "DELETE" },
+        ),
+    },
   },
   settings: {
     get: (): Promise<AppSettingsResponse> =>

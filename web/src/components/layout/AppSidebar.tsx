@@ -169,6 +169,26 @@ function SessionsIcon() {
   );
 }
 
+function UsageIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M4 20V10" />
+      <path d="M10 20V4" />
+      <path d="M16 20v-7" />
+      <path d="M22 20V8" />
+    </svg>
+  );
+}
+
 function ModelsIcon() {
   return (
     <svg
@@ -223,6 +243,9 @@ function SectionIcon({ section }: { section: ShellSection }) {
   }
   if (section === "sessions") {
     return <SessionsIcon />;
+  }
+  if (section === "usage") {
+    return <UsageIcon />;
   }
   if (section === "settings") {
     return <SettingsIcon />;

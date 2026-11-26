@@ -161,6 +161,8 @@ async fn timeline_merges_and_orders_entries() {
             agent_id,
             task_id: Some(task_id),
             prompt: "执行任务".to_string(),
+            model_id: None,
+            model_price_micros: None,
         })
         .await
         .unwrap();

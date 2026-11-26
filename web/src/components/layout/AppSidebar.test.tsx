@@ -122,7 +122,9 @@ describe("AppSidebar", () => {
     expect(html).toContain('href="/rooms"');
     expect(html).toContain('href="/tasks"');
     expect(html).toContain('href="/sessions"');
+    expect(html).toContain('href="/usage"');
     expect(html).toContain("会话");
+    expect(html).toContain("用量");
     expect(html.indexOf('href="/models"')).toBeLessThan(
       html.indexOf('href="/harnesses"'),
     );

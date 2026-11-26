@@ -941,10 +941,60 @@ export interface AgentRun {
   checkpointBefore?: string | null;
   /** 运行后检查点提交 SHA；非 Git 工作区或旧运行为 null。 */
   checkpointAfter?: string | null;
+  /** 创建时快照的模型 id；旧运行或未配置模型缺省。 */
+  modelId?: string | null;
+  /** 创建时快照的每百万 token 单价（美元 micros）；旧运行缺省。 */
+  modelPriceMicros?: number | null;
   /** epoch 毫秒 */
   createdAt: number;
   /** 终态时间；运行中为 null，epoch 毫秒 */
   finishedAt: number | null;
+}
+
+/** 用量时间范围内的总量；金额单位是美元 micros。 */
+export interface UsageTotals {
+  runs: number;
+  runsWithUsage: number;
+  tokens: number;
+  costMicros: number;
+  unpricedRuns: number;
+}
+
+/** 按模型/智能体/房间分组的一行。 */
+export interface UsageGroup {
+  key: string;
+  label: string;
+  runs: number;
+  tokens: number;
+  costMicros: number;
+  unpricedRuns: number;
+}
+
+/** 按本地日期分组的一行。 */
+export interface UsageDay {
+  /** YYYY-MM-DD */
+  day: string;
+  runs: number;
+  tokens: number;
+  costMicros: number;
+}
+
+/** 用量聚合结果；成本按运行创建时的单价快照估算。 */
+export interface UsageSummary {
+  from: number;
+  to: number;
+  totals: UsageTotals;
+  byModel: UsageGroup[];
+  byAgent: UsageGroup[];
+  byRoom: UsageGroup[];
+  byDay: UsageDay[];
+}
+
+/** 模型单价；USD/百万 token 的整数 micros。 */
+export interface ModelPrice {
+  modelId: string;
+  pricePerMillionMicros: number;
+  updatedAt: number;
 }
 
 /** 发送前的上下文估算；与真实运行的房间历史压缩共用同一逻辑。 */

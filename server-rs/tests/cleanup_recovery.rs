@@ -432,6 +432,8 @@ async fn cleanup_rejects_room_with_running_run() {
             agent_id,
             task_id: None,
             prompt: "长任务".to_string(),
+            model_id: None,
+            model_price_micros: None,
         })
         .await
         .unwrap();
@@ -483,6 +485,8 @@ async fn recovery_marks_residual_state_and_is_idempotent() {
             agent_id,
             task_id: Some(task_id),
             prompt: "执行中".to_string(),
+            model_id: None,
+            model_price_micros: None,
         })
         .await
         .unwrap();

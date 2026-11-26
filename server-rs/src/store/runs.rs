@@ -8,8 +8,9 @@ use crate::domain::run::{AgentRun, RunFailureKind, RunStatus};
 use crate::error::{AppError, AppResult};
 
 const RUN_COLUMNS: &str = "id, room_id, agent_id, task_id, status, prompt, result, error, \
-     failure_kind, token_count, context_size, harness_session_id, created_at, finished_at, \
-     checkpoint_before, checkpoint_after, checkpoint_workspace";
+     failure_kind, token_count, context_size, model_id, model_price_micros, \
+     harness_session_id, created_at, finished_at, checkpoint_before, checkpoint_after, \
+     checkpoint_workspace";
 
 #[derive(Debug, Clone)]
 pub struct CreateRunInput {
@@ -17,6 +18,10 @@ pub struct CreateRunInput {
     pub agent_id: i64,
     pub task_id: Option<i64>,
     pub prompt: String,
+    /// 创建时快照的模型 id；未配置模型时为空。
+    pub model_id: Option<String>,
+    /// 创建时快照的每百万 token 单价（美元 micros）；未配置时为空。
+    pub model_price_micros: Option<i64>,
 }
 
 /// 运行只能从 `running` 进入终态，因此终态不接受 `running`。
@@ -49,13 +54,15 @@ impl RunStore {
         let result = sqlx::query(
             "INSERT INTO agent_runs
                (room_id, agent_id, task_id, status, prompt, result, error,
-                token_count, context_size, created_at, finished_at)
-             VALUES (?, ?, ?, 'running', ?, NULL, NULL, NULL, NULL, ?, NULL)",
+                token_count, context_size, model_id, model_price_micros, created_at, finished_at)
+             VALUES (?, ?, ?, 'running', ?, NULL, NULL, NULL, NULL, ?, ?, ?, NULL)",
         )
         .bind(input.room_id)
         .bind(input.agent_id)
         .bind(input.task_id)
         .bind(&input.prompt)
+        .bind(&input.model_id)
+        .bind(input.model_price_micros)
         .bind(created_at)
         .execute(self.pool())
         .await?;
@@ -72,6 +79,8 @@ impl RunStore {
             failure_kind: None,
             token_count: None,
             context_size: None,
+            model_id: input.model_id,
+            model_price_micros: input.model_price_micros,
             harness_session_id: None,
             created_at,
             finished_at: None,
@@ -256,6 +265,8 @@ struct RunRow {
     failure_kind: Option<String>,
     token_count: Option<i64>,
     context_size: Option<i64>,
+    model_id: Option<String>,
+    model_price_micros: Option<i64>,
     harness_session_id: Option<String>,
     created_at: i64,
     finished_at: Option<i64>,
@@ -282,6 +293,8 @@ fn map_run_row(row: RunRow) -> AppResult<AgentRun> {
             .and_then(RunFailureKind::parse),
         token_count: row.token_count,
         context_size: row.context_size,
+        model_id: row.model_id,
+        model_price_micros: row.model_price_micros,
         harness_session_id: row.harness_session_id,
         created_at: row.created_at,
         finished_at: row.finished_at,
