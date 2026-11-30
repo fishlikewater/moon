@@ -5,7 +5,10 @@ mod common;
 use std::sync::Arc;
 
 use axum::http::StatusCode;
-use common::{create_agent, create_room, get, post, setup_with_adapter, wait_for_runs, TestApp};
+use common::{
+    create_agent, create_room, get, post, setup_with_adapter, wait_for_runs,
+    wait_for_system_message, TestApp,
+};
 use moon_server::adapters::{AdapterFactory, EventStream, HarnessAdapter};
 use moon_server::domain::agent::{Agent, HarnessKind};
 use moon_server::domain::run_event::{RunEvent, RunInput};
@@ -94,11 +97,9 @@ async fn stream_error_persists_classified_failure() {
     assert_eq!(detail.body["run"]["failureKind"], "rate_limit");
 
     // 房间内的失败提示保持原文，不被分类替换。
-    let messages = get(&app, &format!("/api/rooms/{room_id}/messages")).await;
+    // 运行状态先落 failed、系统消息随后写入：轮询到原文出现再断言，避免竞态。
+    let messages = wait_for_system_message(&app, room_id, "HTTP 429 Too Many Requests").await;
     let system = messages
-        .body
-        .as_array()
-        .unwrap()
         .iter()
         .find(|message| message["senderType"] == "system")
         .expect("失败后应有系统消息");

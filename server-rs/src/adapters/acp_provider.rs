@@ -363,6 +363,7 @@ mod tests {
             probed_at: None,
             probe_error: None,
             probe_failed_at: None,
+            auth_methods: Vec::new(),
         }
     }
 

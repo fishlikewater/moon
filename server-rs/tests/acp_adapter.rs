@@ -1336,9 +1336,9 @@ async fn acp_probe_times_out_and_terminates_agent() {
 
     let error = outcome.expect_err("握手挂起时探测应超时");
     assert!(
-        error.message.contains("能力探测超过"),
+        error.error.message.contains("能力探测超过"),
         "应返回探测超时错误：{}",
-        error.message
+        error.error.message
     );
     let pid_text = std::fs::read_to_string(&pid_path)
         .unwrap_or_else(|error| panic!("读取 PID 文件失败：{error}"));

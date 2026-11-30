@@ -1,15 +1,21 @@
 //! 子进程创建统一入口。
 //!
 //! 桌面端是 GUI 进程，直接 spawn 控制台程序（codex、git、taskkill 等）会让
-//! Windows 新建可见控制台窗口。所有生产子进程必须经 [`command`] 创建。
+//! Windows 新建可见控制台窗口。所有生产子进程必须经 [`command`] 创建；
+//! 唯一例外是用户主动触发的终端登录（[`spawn_visible`]）。
 
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
+use std::path::Path;
 
-use tokio::process::Command;
+use tokio::process::{Child, Command};
 
 /// Windows `CREATE_NO_WINDOW`：GUI 进程 spawn 控制台程序时不创建可见窗口。
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// Windows `CREATE_NEW_CONSOLE`：登录命令必须让用户看到交互提示。
+#[cfg(windows)]
+const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 
 /// 创建 tokio 子进程命令；Windows 上隐藏控制台窗口。
 pub fn command(program: impl AsRef<OsStr>) -> Command {
@@ -17,6 +23,29 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
     #[cfg(windows)]
     command.creation_flags(CREATE_NO_WINDOW);
     command
+}
+
+/// 用户主动登录专用的可见控制台命令；其他任何路径不得使用。
+fn command_visible(program: impl AsRef<OsStr>) -> Command {
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NEW_CONSOLE);
+    command
+}
+
+/// 以可见控制台启动登录命令：继承 stdio、使用条目自身 cwd/env，立即返回子进程。
+pub fn spawn_visible(
+    program: impl AsRef<OsStr>,
+    args: &[String],
+    env: &BTreeMap<String, String>,
+    cwd: &Path,
+) -> std::io::Result<Child> {
+    let mut command = command_visible(program);
+    command.args(args).current_dir(cwd);
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    command.spawn()
 }
 
 #[cfg(test)]
@@ -45,6 +74,31 @@ mod tests {
         assert!(
             offenders.is_empty(),
             "以下生产代码绕过 process::command 创建子进程：{offenders:?}"
+        );
+    }
+
+    #[test]
+    fn visible_console_is_reserved_for_login_service() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        collect_rust_files(&src, &mut files);
+
+        let mut callers = Vec::new();
+        for file in files {
+            if file == src.join("process.rs") {
+                continue;
+            }
+            let source = std::fs::read_to_string(&file).expect("应可读取 Rust 源文件");
+            let production = production_source(&source);
+            if production.contains("spawn_visible(") {
+                let relative = file.strip_prefix(&src).unwrap_or(&file);
+                callers.push(relative.display().to_string().replace('\\', "/"));
+            }
+        }
+        assert_eq!(
+            callers,
+            vec!["services/custom_harnesses.rs".to_string()],
+            "可见控制台只能由登录服务使用：{callers:?}"
         );
     }
 

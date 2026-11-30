@@ -30,6 +30,7 @@ const item = {
   probedAt: null,
   probeError: null,
   probeFailedAt: null,
+  authMethods: [],
 };
 
 function readyRegistry(): AcpRegistryState {

@@ -11,7 +11,7 @@ use sqlx::{Row, SqlitePool, Transaction};
 
 use crate::error::AppResult;
 
-pub const LATEST_VERSION: i64 = 36;
+pub const LATEST_VERSION: i64 = 37;
 
 enum Step {
     /// 一段可包含多条语句的 DDL/DML。
@@ -469,6 +469,16 @@ const MIGRATIONS: &[Migration] = &[
             },
             Step::Sql(V36_MODEL_PRICES),
         ],
+    },
+    Migration {
+        // v37：最近一次 initialize 宣告的认证方式；探测失败也要保留，
+        // 供认证引导生成按钮。旧行为空，按空数组读取。
+        version: 37,
+        steps: &[Step::AddColumn {
+            table: "custom_harnesses",
+            column: "auth_methods_json",
+            definition: "TEXT",
+        }],
     },
 ];
 

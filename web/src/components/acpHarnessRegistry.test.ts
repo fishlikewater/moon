@@ -171,7 +171,7 @@ describe("PROBE_TIMEOUT_SECS", () => {
 });
 
 describe("探测超时调用点", () => {
-  it("组件五处探测（自动/保存后/废弃包迁移/详情重测/手动）与智能体页重探都传 PROBE_TIMEOUT_SECS", () => {
+  it("组件六处探测（自动/保存后/废弃包迁移/详情重测/认证引导重测/手动）与智能体页重探都传 PROBE_TIMEOUT_SECS", () => {
     const registry = probeCallArguments(
       fileURLToPath(new URL("./AcpHarnessRegistry.tsx", import.meta.url)),
     );
@@ -181,13 +181,16 @@ describe("探测超时调用点", () => {
       "PROBE_TIMEOUT_SECS",
       "PROBE_TIMEOUT_SECS",
       "PROBE_TIMEOUT_SECS",
+      "PROBE_TIMEOUT_SECS",
     ]);
-    // 调用点身份也要锁住：保存后与迁移后必须 probe(saved)，详情必须 probe(capabilityItem)。
+    // 调用点身份也要锁住：保存后与迁移后必须 probe(saved)，详情必须 probe(capabilityItem)，
+    // 认证引导与手动检测都针对列表条目。
     expect(registry.localTargets).toEqual([
       "saved",
       "target",
       "saved",
       "capabilityItem",
+      "item",
       "item",
     ]);
     // 组件内唯一 API 探测透传调用方传入的超时参数。

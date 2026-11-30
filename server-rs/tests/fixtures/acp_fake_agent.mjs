@@ -32,6 +32,42 @@ const advertiseSystemPrompt = process.argv.includes("--system-prompt");
 // --echo-env KEY：每轮回复首行回显 `ENV[KEY]=<当前进程环境值>`，
 // 供 Moon 验证 spawn env 注入（供应商 BASE_URL/API_KEY）。
 const echoEnvKey = argValue("--echo-env");
+// --auth-method <kind>:<id>:<name>：在 initialize 宣告认证方式；可重复。
+//   kind 为 agent（缺省语义）或 terminal；terminal 会带 type 字段。
+const authMethods = [];
+for (let index = 0; index < process.argv.length; index += 1) {
+  if (process.argv[index] !== "--auth-method") {
+    continue;
+  }
+  const raw = process.argv[index + 1] ?? "";
+  const first = raw.indexOf(":");
+  const second = raw.indexOf(":", first + 1);
+  if (first < 0 || second < 0) {
+    continue;
+  }
+  const third = raw.indexOf(":", second + 1);
+  authMethods.push({
+    kind: raw.slice(0, first) || "agent",
+    id: raw.slice(first + 1, second),
+    name: third < 0 ? raw.slice(second + 1) : raw.slice(second + 1, third),
+    args:
+      third < 0
+        ? []
+        : raw
+            .slice(third + 1)
+            .split(",")
+            .map((value) => value.trim())
+            .filter(Boolean),
+  });
+}
+// --fail-session-new：initialize 成功后 session/new 返回认证失败。
+const failSessionNew = process.argv.includes("--fail-session-new");
+// --authenticate ok|fail|hang：authenticate 请求行为；缺省成功。
+const authenticateMode = argValue("--authenticate") ?? "ok";
+// --login-exit：用于 /login 端点的终端登录命令，启动后立即退出。
+if (process.argv.includes("--login-exit")) {
+  process.exit(0);
+}
 
 // 供超时测试断言进程确实被终止；写入失败不影响协议行为。
 if (pidPath) {
@@ -163,6 +199,15 @@ function handleMessage(message) {
         id: message.id,
         result: {
           protocolVersion: 1,
+          ...(authMethods.length > 0
+            ? {
+                authMethods: authMethods.map(({ kind, id, name, args }) =>
+                  kind === "terminal"
+                    ? { type: "terminal", id, name, args }
+                    : { id, name },
+                ),
+              }
+            : {}),
           agentCapabilities: {
             loadSession,
             ...(advertiseSystemPrompt
@@ -173,7 +218,34 @@ function handleMessage(message) {
       });
       return;
     }
+    case "authenticate": {
+      if (authenticateMode === "hang") {
+        setInterval(() => {}, 1000);
+        return;
+      }
+      if (authenticateMode === "fail") {
+        send({
+          jsonrpc: "2.0",
+          id: message.id,
+          error: { code: -32000, message: "fake authenticate failed" },
+        });
+        return;
+      }
+      send({ jsonrpc: "2.0", id: message.id, result: {} });
+      return;
+    }
     case "session/new":
+      if (failSessionNew) {
+        send({
+          jsonrpc: "2.0",
+          id: message.id,
+          error: {
+            code: -32000,
+            message: "Authentication required: Authentication is required.",
+          },
+        });
+        return;
+      }
       nextSession += 1;
       send({
         jsonrpc: "2.0",

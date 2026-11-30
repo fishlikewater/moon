@@ -1219,5 +1219,14 @@
   "Qoder 官方 ACP 入口，需先在 Qoder CLI 完成登录": "Official Qoder ACP entry; sign in to Qoder CLI first",
   "当前模型：{0}": "Current model: {0}",
   "认证方式：{0}": "Auth methods: {0}",
-  "认证方式未声明": "No auth method declared"
+  "认证方式未声明": "No auth method declared",
+  "选择一种方式完成登录：": "Choose a way to sign in:",
+  "终端": "Terminal",
+  "复制登录命令": "Copy login command",
+  "正在打开…": "Opening…",
+  "打开终端登录": "Open terminal login",
+  "登录中…": "Signing in…",
+  "尝试自动登录": "Try signing in",
+  "我已登录，重新检测": "I've signed in — re-check",
+  "已打开终端窗口，完成登录后点下方按钮重新检测。": "A terminal window is open; finish signing in, then re-check below."
 }

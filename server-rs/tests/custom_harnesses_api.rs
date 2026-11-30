@@ -357,6 +357,56 @@ async fn probe_capabilities_persist_and_failure_keeps_cache() {
 }
 
 #[tokio::test]
+async fn probe_failure_persists_declared_auth_methods() {
+    require_node();
+    let app = setup().await;
+
+    let created = post(
+        &app,
+        "/api/custom-harnesses",
+        json!({
+            "name": "fake-auth",
+            "command": "node",
+            "args": [
+                FAKE_AGENT_SCRIPT,
+                "--auth-method", "agent:qodercli-login:Use qodercli login",
+                "--auth-method", "terminal:oauth:OAuth",
+                "--fail-session-new",
+            ],
+        }),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    let id = created.body["id"].as_i64().unwrap();
+    assert_eq!(created.body["authMethods"], json!([]), "新建条目没有声明");
+
+    let probe = post_empty(&app, &format!("/api/custom-harnesses/{id}/probe")).await;
+    assert_eq!(
+        probe.status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{:?}",
+        probe.body
+    );
+
+    let fetched = get(&app, &format!("/api/custom-harnesses/{id}")).await;
+    assert_eq!(fetched.status, StatusCode::OK, "{:?}", fetched.body);
+    assert_eq!(fetched.body["capabilities"], Value::Null, "失败不写能力快照");
+    let methods = fetched.body["authMethods"].as_array().unwrap();
+    assert_eq!(methods.len(), 2, "{:?}", fetched.body);
+    assert_eq!(methods[0]["id"], "qodercli-login");
+    assert_eq!(methods[0]["kind"], "agent");
+    assert_eq!(methods[0]["loginCommand"], Value::Null);
+    assert_eq!(methods[1]["id"], "oauth");
+    assert_eq!(methods[1]["kind"], "terminal");
+    assert_eq!(methods[1]["args"], json!([]));
+    let message = fetched.body["probeError"].as_str().unwrap();
+    assert!(
+        message.contains("可用认证方式"),
+        "失败文案应保留认证方式提示：{message}"
+    );
+}
+
+#[tokio::test]
 async fn get_custom_harness_returns_404_when_missing() {
     let app = setup().await;
     let response = get(&app, "/api/custom-harnesses/999").await;
@@ -422,4 +472,125 @@ async fn probe_validates_timeout_secs_and_reports_preflight_issues() {
         cached.body
     );
     assert!(cached.body["probeFailedAt"].as_i64().is_some());
+}
+
+/// 预检失败（命令不存在）没有新声明，不得清空上一次探测写入的认证方式。
+#[tokio::test]
+async fn preflight_failure_keeps_previous_auth_methods() {
+    require_node();
+    let app = setup().await;
+    let created = post(
+        &app,
+        "/api/custom-harnesses",
+        json!({
+            "name": "fake-auth",
+            "command": "node",
+            "args": [
+                FAKE_AGENT_SCRIPT,
+                "--auth-method", "agent:qodercli-login:Use qodercli login",
+                "--auth-method", "terminal:oauth:OAuth",
+            ],
+        }),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    let id = created.body["id"].as_i64().unwrap();
+
+    let probe = post_empty(&app, &format!("/api/custom-harnesses/{id}/probe")).await;
+    assert_eq!(probe.status, StatusCode::OK, "{:?}", probe.body);
+    let probed = get(&app, &format!("/api/custom-harnesses/{id}")).await;
+    assert_eq!(
+        probed.body["authMethods"].as_array().unwrap().len(),
+        2,
+        "成功探测应落库两条声明：{:?}",
+        probed.body
+    );
+
+    // 只改坏命令、保留 args：预检失败且没有新声明可写。
+    let broken = patch(
+        &app,
+        &format!("/api/custom-harnesses/{id}"),
+        json!({"command": "moon-not-installed-agent"}),
+    )
+    .await;
+    assert_eq!(broken.status, StatusCode::OK, "{:?}", broken.body);
+    // PATCH 响应的 loginCommand 按新 command 重算，与随后 GET 一致。
+    let patched_methods = broken.body["authMethods"].as_array().unwrap();
+    let patched_login = patched_methods[1]["loginCommand"].as_str().unwrap();
+    assert!(
+        patched_login.contains("moon-not-installed-agent"),
+        "PATCH 响应应使用新命令派生：{patched_login}"
+    );
+    let fetched_after_patch = get(&app, &format!("/api/custom-harnesses/{id}")).await;
+    assert_eq!(
+        patched_methods[1]["loginCommand"],
+        fetched_after_patch.body["authMethods"][1]["loginCommand"],
+        "PATCH 响应与 GET 的派生结果应一致"
+    );
+
+    let failed = post_empty(&app, &format!("/api/custom-harnesses/{id}/probe")).await;
+    assert_eq!(
+        failed.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        failed.body
+    );
+    assert!(
+        failed.body["error"]["details"]["issues"][0]["kind"] == "commandMissing",
+        "{:?}",
+        failed.body
+    );
+
+    let kept = get(&app, &format!("/api/custom-harnesses/{id}")).await;
+    assert!(
+        kept.body["probeError"]
+            .as_str()
+            .unwrap()
+            .contains("找不到命令"),
+        "失败原因应更新：{:?}",
+        kept.body
+    );
+    let methods = kept.body["authMethods"].as_array().unwrap();
+    assert_eq!(
+        methods.len(),
+        2,
+        "预检失败不得清空旧声明：{:?}",
+        kept.body
+    );
+    assert_eq!(methods[0]["id"], "qodercli-login");
+    assert_eq!(methods[1]["id"], "oauth");
+}
+
+/// 未探测的旧行（auth_methods_json 为 NULL）经 map_row 读出空数组，
+/// 列表与单条一致。
+#[tokio::test]
+async fn unprobed_harness_reads_empty_auth_methods_from_row() {
+    let app = setup().await;
+    let created = post(
+        &app,
+        "/api/custom-harnesses",
+        json!({"name": "未探测", "command": "node", "args": []}),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    let id = created.body["id"].as_i64().unwrap();
+
+    let fetched = get(&app, &format!("/api/custom-harnesses/{id}")).await;
+    assert_eq!(fetched.status, StatusCode::OK, "{:?}", fetched.body);
+    assert_eq!(
+        fetched.body["authMethods"],
+        json!([]),
+        "NULL 列应映射为空数组：{:?}",
+        fetched.body
+    );
+
+    let listed = get(&app, "/api/custom-harnesses").await;
+    let item = listed
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"].as_i64() == Some(id))
+        .expect("列表应包含新建条目");
+    assert_eq!(item["authMethods"], json!([]), "{:?}", item);
 }

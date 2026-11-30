@@ -14,7 +14,17 @@ const capability: AcpCapabilities = {
   configOptions: [],
   loadSession: true,
   nativeSystemPrompt: false,
-  authMethods: [{ id: "api-key", name: "API key" }],
+  authMethods: [
+    {
+      id: "api-key",
+      name: "API key",
+      kind: "agent",
+      description: null,
+      args: [],
+      env: {},
+      loginCommand: null,
+    },
+  ],
 };
 
 describe("AcpCapabilityDetail 重测交互", () => {

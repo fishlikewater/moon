@@ -17,6 +17,7 @@
 //! 与 zcode app-server 传输同构：每次运行 spawn 一个 agent 进程，运行结束
 //! 终止整个进程树；文本经 stdin JSON 传递，不受 Windows 命令行长度限制。
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,9 +25,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agent_client_protocol::v1::schema::{
-    AuthMethod, ClientCapabilities, ContentBlock, FileSystemCapabilities, InitializeRequest,
-    LoadSessionRequest, NewSessionRequest, PermissionOption, PermissionOptionKind, PromptRequest,
-    ReadTextFileRequest, ReadTextFileResponse, RequestPermissionOutcome, RequestPermissionRequest,
+    AuthenticateRequest, AuthMethod, AuthMethodId, ClientCapabilities, ContentBlock,
+    FileSystemCapabilities, InitializeRequest, LoadSessionRequest, NewSessionRequest,
+    PermissionOption, PermissionOptionKind, PromptRequest, ReadTextFileRequest,
+    ReadTextFileResponse, RequestPermissionOutcome, RequestPermissionRequest,
     RequestPermissionResponse, SelectedPermissionOutcome, SessionConfigId,
     SessionConfigOptionValue, SessionId, SessionModeId, SessionNotification, SessionUpdate,
     SetSessionConfigOptionRequest, SetSessionModeRequest, StopReason, SystemPrompt, TextContent,
@@ -45,7 +47,7 @@ use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
 /// 裸命令（如 `npx`）按注册表 PATH + PATHEXT 解析；带路径分隔符的命令原样使用。
 /// 返回实际程序与来源，供启动失败时诊断。
-fn resolved_program(command: &str) -> (String, &'static str) {
+pub(crate) fn resolved_program(command: &str) -> (String, &'static str) {
     match super::locate::resolve_bare_command(command) {
         Some(resolved) => (resolved, "PATH"),
         None => (command.to_string(), "原样命令"),
@@ -54,8 +56,8 @@ fn resolved_program(command: &str) -> (String, &'static str) {
 
 use crate::domain::agent::{HarnessKind, ModelConfig};
 use crate::domain::harness::{
-    AcpAuthMethod, AcpCapabilities, AcpConfigChoice, AcpConfigOption, AcpMode, AcpModelOption,
-    CustomHarness,
+    AcpAuthMethod, AcpAuthMethodKind, AcpCapabilities, AcpConfigChoice, AcpConfigOption, AcpMode,
+    AcpModelOption, CustomHarness, ProbeFailure,
 };
 use crate::domain::interaction::{
     default_expires_at, InteractionBroker, InteractionDecision, InteractionKind, InteractionOption,
@@ -348,11 +350,28 @@ async fn resolve_bound_provider(
 ///
 /// 探测阶段不注册反向请求处理器；agent 在探测期间发起的 fs/权限请求由
 /// SDK 回退 method-not-found（与 terminal/elicitation 同路径）。
+/// 自动认证步骤：在 initialize 之后、session/new 之前发送 `authenticate`。
+#[derive(Debug, Clone)]
+pub struct AuthStep {
+    pub method_id: String,
+    pub timeout: Duration,
+}
+
 pub async fn probe_capabilities(
     harness: &CustomHarness,
     workspace_dir: &str,
     timeout: Duration,
-) -> AppResult<AcpCapabilities> {
+) -> Result<AcpCapabilities, ProbeFailure> {
+    probe_capabilities_with_auth(harness, workspace_dir, timeout, None).await
+}
+
+/// 探测能力；`auth` 为 `Some` 时先完成客户端认证再创建会话。
+pub async fn probe_capabilities_with_auth(
+    harness: &CustomHarness,
+    workspace_dir: &str,
+    timeout: Duration,
+    auth: Option<AuthStep>,
+) -> Result<AcpCapabilities, ProbeFailure> {
     let (program, source) = resolved_program(&harness.command);
     let mut command = crate::process::command(&program);
     command
@@ -366,28 +385,36 @@ pub async fn probe_capabilities(
     }
 
     let mut child = command.spawn().map_err(|error| {
-        AppError::harness_run_failed(format!(
+        probe_failure(AppError::harness_run_failed(format!(
             "无法启动自定义 ACP agent「{}」（程序 {program}，来源 {source}）：{error}",
             harness.name
+        )))
+    })?;
+    let stdin = child.stdin.take().ok_or_else(|| {
+        probe_failure(AppError::harness_run_failed(
+            "无法写入自定义 ACP agent 的标准输入",
         ))
     })?;
-    let stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| AppError::harness_run_failed("无法写入自定义 ACP agent 的标准输入"))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| AppError::harness_run_failed("无法读取自定义 ACP agent 的标准输出"))?;
-    let mut stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| AppError::harness_run_failed("无法读取自定义 ACP agent 的错误输出"))?;
+    let stdout = child.stdout.take().ok_or_else(|| {
+        probe_failure(AppError::harness_run_failed(
+            "无法读取自定义 ACP agent 的标准输出",
+        ))
+    })?;
+    let mut stderr = child.stderr.take().ok_or_else(|| {
+        probe_failure(AppError::harness_run_failed(
+            "无法读取自定义 ACP agent 的错误输出",
+        ))
+    })?;
     let mut stderr_task = tokio::spawn(async move {
         let mut buffer = String::new();
         let _ = stderr.read_to_string(&mut buffer).await;
         buffer
     });
+
+    // initialize 成功后立即记录声明；session/new 失败时也要带出，供认证引导落库。
+    let declared_auth: Arc<Mutex<Vec<AcpAuthMethod>>> = Arc::new(Mutex::new(Vec::new()));
+    let declared_auth_in_init = declared_auth.clone();
+    let auth_in_handshake = auth.clone();
 
     let outcome = tokio::time::timeout(timeout, async {
         let new_session = UntypedMessage::new(
@@ -411,6 +438,34 @@ pub async fn probe_capabilities(
                         .await
                         .map_err(|error| protocol_error("ACP initialize 失败", error))?;
                     let auth_methods = auth_methods_from(&init_response.auth_methods);
+                    if let Ok(mut slot) = declared_auth_in_init.lock() {
+                        *slot = auth_methods.clone();
+                    }
+
+                    if let Some(step) = auth_in_handshake.as_ref() {
+                        let request =
+                            AuthenticateRequest::new(AuthMethodId::new(step.method_id.clone()));
+                        match tokio::time::timeout(
+                            step.timeout,
+                            connection.send_request(request).block_task(),
+                        )
+                        .await
+                        {
+                            Err(_) => {
+                                return Err(SdkError::new(
+                                    ErrorCode::INTERNAL_ERROR,
+                                    format!(
+                                        "客户端登录未在 {} 秒内完成，请改为终端登录",
+                                        step.timeout.as_secs()
+                                    ),
+                                ));
+                            }
+                            Ok(Err(error)) => {
+                                return Err(protocol_error("ACP 认证失败", error));
+                            }
+                            Ok(Ok(_)) => {}
+                        }
+                    }
 
                     let value = connection
                         .send_request(new_session)
@@ -458,22 +513,41 @@ pub async fn probe_capabilities(
         }
     };
 
+    let declarations = declared_auth
+        .lock()
+        .map(|methods| methods.clone())
+        .unwrap_or_default();
     match outcome {
-        Err(_) => Err(AppError::harness_run_failed(format!(
-            "ACP 能力探测超过 {} 秒未完成，已终止",
-            timeout.as_secs()
-        ))),
+        Err(_) => Err(ProbeFailure {
+            error: AppError::harness_run_failed(format!(
+                "ACP 能力探测超过 {} 秒未完成，已终止",
+                timeout.as_secs()
+            )),
+            auth_methods: declarations,
+        }),
         Ok(Err(error)) => {
             let tail = super::tail(&stderr_text);
             let tail = tail.trim();
             let message = error.message;
-            if tail.is_empty() {
-                Err(AppError::harness_run_failed(message))
+            let error = if tail.is_empty() {
+                AppError::harness_run_failed(message)
             } else {
-                Err(AppError::harness_run_failed(format!("{message}：{tail}")))
-            }
+                AppError::harness_run_failed(format!("{message}：{tail}"))
+            };
+            Err(ProbeFailure {
+                error,
+                auth_methods: declarations,
+            })
         }
         Ok(Ok(capabilities)) => Ok(capabilities),
+    }
+}
+
+/// 探测在 initialize 前失败时的统一包装：没有声明可落库。
+fn probe_failure(error: AppError) -> ProbeFailure {
+    ProbeFailure {
+        error,
+        auth_methods: Vec::new(),
     }
 }
 
@@ -946,13 +1020,33 @@ fn apply_initialize_declaration(
     capabilities.auth_methods = auth_methods;
 }
 
-/// SDK 认证方式 → 快照字段；只保留 id 与展示名。
+/// SDK 认证方式 → 快照字段；terminal 保留追加参数与 env，agent 只保留展示信息。
 fn auth_methods_from(methods: &[AuthMethod]) -> Vec<AcpAuthMethod> {
     methods
         .iter()
-        .map(|method| AcpAuthMethod {
-            id: method.id().0.to_string(),
-            name: method.name().to_string(),
+        .map(|method| match method {
+            AuthMethod::Terminal(terminal) => AcpAuthMethod {
+                id: terminal.id.0.to_string(),
+                name: terminal.name.clone(),
+                kind: AcpAuthMethodKind::Terminal,
+                description: terminal.description.clone(),
+                args: terminal.args.clone(),
+                env: terminal
+                    .env
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect(),
+                login_command: None,
+            },
+            _ => AcpAuthMethod {
+                id: method.id().0.to_string(),
+                name: method.name().to_string(),
+                kind: AcpAuthMethodKind::Agent,
+                description: method.description().map(str::to_string),
+                args: Vec::new(),
+                env: BTreeMap::new(),
+                login_command: None,
+            },
         })
         .collect()
 }
@@ -1983,15 +2077,29 @@ mod tests {
     fn auth_methods_from_maps_sdk_declarations() {
         let methods: Vec<AuthMethod> = serde_json::from_value(json!([
             { "id": "oauth-personal", "name": "Log in with Google" },
-            { "id": "gemini-api-key", "name": "Gemini API key" }
+            { "id": "gemini-api-key", "name": "Gemini API key" },
+            {
+                "type": "terminal",
+                "id": "qodercli-login",
+                "name": "Use qodercli login",
+                "description": "Run qodercli login first.",
+                "args": ["login"],
+                "env": { "AUTH_MODE": "browser" }
+            }
         ]))
         .expect("认证方式 JSON 应可解析");
 
         let mapped = auth_methods_from(&methods);
 
-        assert_eq!(mapped.len(), 2);
+        assert_eq!(mapped.len(), 3);
         assert_eq!(mapped[0].id, "oauth-personal");
+        assert_eq!(mapped[0].kind, AcpAuthMethodKind::Agent);
+        assert_eq!(mapped[0].description, None);
         assert_eq!(mapped[1].name, "Gemini API key");
+        assert_eq!(mapped[2].kind, AcpAuthMethodKind::Terminal);
+        assert_eq!(mapped[2].description.as_deref(), Some("Run qodercli login first."));
+        assert_eq!(mapped[2].args, vec!["login".to_string()]);
+        assert_eq!(mapped[2].env.get("AUTH_MODE").map(String::as_str), Some("browser"));
     }
 
     #[test]
@@ -2005,6 +2113,7 @@ mod tests {
             vec![AcpAuthMethod {
                 id: "gemini-api-key".to_string(),
                 name: "Gemini API key".to_string(),
+                ..Default::default()
             }],
         );
 
@@ -2019,6 +2128,7 @@ mod tests {
         let methods = vec![AcpAuthMethod {
             id: "gemini-api-key".to_string(),
             name: "Gemini API key".to_string(),
+            ..Default::default()
         }];
 
         assert_eq!(

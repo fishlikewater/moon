@@ -1,4 +1,6 @@
-import type { AcpCapabilities } from "@moon/shared";
+import type { AcpAuthMethod, AcpCapabilities } from "@moon/shared";
+import { diagnoseProbeError } from "../acpProbeDiagnosis";
+import { AcpAuthGuide } from "./AcpAuthGuide";
 import { CapabilityChips } from "./acpCapabilityChips";
 import { AcpProbeErrorHint } from "./AcpProbeErrorHint";
 
@@ -21,23 +23,32 @@ export function currentModelName(capability: AcpCapabilities): string | null {
 
 type CapabilityDetailProps = {
   name: string;
+  /** 条目 id；与 authMethods 同时提供时渲染认证引导。 */
+  harnessId?: number;
+  /** 条目持久化的认证方式；失败时能力快照为空仍可引导。 */
+  authMethods?: AcpAuthMethod[];
   capability: AcpCapabilities | null;
   probedAt: number | null;
   probeError: string | null;
   /** 提供时显示「重新检测」按钮；探测中由 probing 控制禁用。 */
   onProbe?: () => void;
   probing?: boolean;
+  /** 客户端认证成功后的刷新回调。 */
+  onAuthenticated?: () => void;
   onBack: () => void;
 };
 
 /** 探测能力详情视图：模型/权限 chips、认证方式、探测时间、重测与错误提示。 */
 export function AcpCapabilityDetail({
   name,
+  harnessId,
+  authMethods = [],
   capability,
   probedAt,
   probeError,
   onProbe,
   probing = false,
+  onAuthenticated,
   onBack,
 }: CapabilityDetailProps) {
   const modelName = capability === null ? null : currentModelName(capability);
@@ -64,6 +75,16 @@ export function AcpCapabilityDetail({
         )}
       </header>
       {probeError !== null && <AcpProbeErrorHint message={probeError} />}
+      {probeError !== null &&
+        harnessId !== undefined &&
+        authMethods.length > 0 &&
+        diagnoseProbeError(probeError).kind === "auth" && (
+          <AcpAuthGuide
+            harness={{ id: harnessId, name, authMethods }}
+            onRetryProbe={() => onProbe?.()}
+            onAuthenticated={() => onAuthenticated?.()}
+          />
+        )}
       {capability === null ? (
         <p className="field-hint">
           尚未探测模型与权限模式；运行仍使用 agent 默认值。

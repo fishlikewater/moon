@@ -121,6 +121,15 @@ export interface CustomHarness {
   probeError: string | null;
   /** 最近一次探测失败时间；成功或未探测为 null。 */
   probeFailedAt: number | null;
+  /** 最近一次 initialize 宣告的认证方式；从未宣告为空数组。 */
+  authMethods: AcpAuthMethod[];
+}
+
+/** `POST /api/custom-harnesses/:id/login` 响应；登录进程在可见终端中运行。 */
+export interface CustomHarnessLoginResponse {
+  pid: number;
+  /** 供复制展示的完整登录命令。 */
+  command: string;
 }
 
 /** ACP 预检问题：随探测错误响应的 details.issues 数组下发。 */
@@ -145,10 +154,22 @@ export interface AcpCapabilities {
   authMethods: AcpAuthMethod[];
 }
 
+/** ACP 认证方式类型：`agent` 由客户端调用 authenticate，`terminal` 在终端完成。 */
+export type AcpAuthMethodKind = "agent" | "terminal";
+
 /** agent 宣告的一种认证方式。 */
 export interface AcpAuthMethod {
   id: string;
   name: string;
+  /** 缺失 `type` 的旧声明按 `agent` 读取。 */
+  kind: AcpAuthMethodKind;
+  description: string | null;
+  /** terminal 方式追加到已配置命令后的参数。 */
+  args: string[];
+  /** terminal 方式覆盖的环境变量。 */
+  env: Record<string, string>;
+  /** 服务端派生的可复制登录命令；无法派生时为 null。 */
+  loginCommand: string | null;
 }
 
 export interface AcpMode {

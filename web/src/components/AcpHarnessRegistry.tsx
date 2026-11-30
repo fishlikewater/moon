@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CustomHarness } from "@moon/shared";
 import { api, errorMessage } from "../api/client";
+import { diagnoseProbeError } from "../acpProbeDiagnosis";
+import { AcpAuthGuide } from "./AcpAuthGuide";
 import { AcpCapabilityDetail, formatProbedAt } from "./acpCapabilityDetail";
 import { AcpHarnessFormModal } from "./AcpHarnessFormModal";
 import { AcpProbeErrorHint } from "./AcpProbeErrorHint";
@@ -324,6 +326,8 @@ export function AcpHarnessRegistry({ onChanged }: AcpHarnessRegistryProps) {
       {capabilityItem !== null ? (
         <AcpCapabilityDetail
           name={capabilityItem.name}
+          harnessId={capabilityItem.id}
+          authMethods={capabilityItem.authMethods}
           capability={capabilityItem.capabilities}
           probedAt={capabilityItem.probedAt}
           probeError={
@@ -334,6 +338,10 @@ export function AcpHarnessRegistry({ onChanged }: AcpHarnessRegistryProps) {
           }
           onProbe={() => void probe(capabilityItem, PROBE_TIMEOUT_SECS)}
           probing={probingId === capabilityItem.id}
+          onAuthenticated={() => {
+            setProbeError(null);
+            void reload();
+          }}
           onBack={closeCapability}
         />
       ) : (
@@ -392,6 +400,19 @@ export function AcpHarnessRegistry({ onChanged }: AcpHarnessRegistryProps) {
                       {item.probeError !== null && (
                         <>
                           <AcpProbeErrorHint message={item.probeError} />
+                          {diagnoseProbeError(item.probeError).kind === "auth" &&
+                            item.authMethods.length > 0 && (
+                              <AcpAuthGuide
+                                harness={item}
+                                onRetryProbe={() =>
+                                  void probe(item, PROBE_TIMEOUT_SECS)
+                                }
+                                onAuthenticated={() => {
+                                  setProbeError(null);
+                                  void reload();
+                                }}
+                              />
+                            )}
                           {item.probeFailedAt !== null && (
                             <p className="field-hint">
                               {`（检测于 ${formatRelativeTime(item.probeFailedAt)}）`}

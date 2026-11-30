@@ -14,6 +14,7 @@ import type {
   ContextPreview,
   CustomHarness,
   CustomHarnessCreateInput,
+  CustomHarnessLoginResponse,
   CustomHarnessUpdateInput,
   Discussion,
   HarnessBinariesResponse,
@@ -403,6 +404,33 @@ export const api = {
           timeoutSecs === undefined ? {} : { timeoutSecs },
         ),
       }),
+    /** 打开可见终端运行服务端派生的登录命令。 */
+    login: (id: number, methodId: string): Promise<CustomHarnessLoginResponse> =>
+      requestJson<CustomHarnessLoginResponse>(
+        `/api/custom-harnesses/${id}/login`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ methodId }),
+        },
+      ),
+    /** 让 agent 在客户端完成认证；成功后返回最新能力快照。 */
+    authenticate: (
+      id: number,
+      methodId?: string,
+      timeoutSecs?: number,
+    ): Promise<AcpProbeResponse> =>
+      requestJson<AcpProbeResponse>(
+        `/api/custom-harnesses/${id}/authenticate`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...(methodId === undefined ? {} : { methodId }),
+            ...(timeoutSecs === undefined ? {} : { timeoutSecs }),
+          }),
+        },
+      ),
   },
   apiProviders: {
     list: (): Promise<ApiProvider[]> =>

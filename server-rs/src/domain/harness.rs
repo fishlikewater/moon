@@ -31,14 +31,133 @@ pub struct CustomHarness {
     pub probe_error: Option<String>,
     /// 最近一次探测失败时间（epoch 毫秒）；成功或未探测为 `None`。
     pub probe_failed_at: Option<i64>,
+    /// 最近一次 initialize 宣告的认证方式；从未宣告为空数组。
+    pub auth_methods: Vec<AcpAuthMethod>,
+}
+
+/// `POST /api/custom-harnesses/:id/login` 响应：可见终端中的登录进程。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomHarnessLoginResponse {
+    pub pid: u32,
+    /// 供复制展示的完整登录命令。
+    pub command: String,
+}
+
+/// 一次终端登录的启动参数与展示命令。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginInvocation {
+    pub args: Vec<String>,
+    pub display: String,
+}
+
+/// agent 类型认证方式的终端登录预设：包名、启动参数中要丢弃的旗标、追加的子命令。
+///
+/// 只收已知包；未命中的 agent 方式不能擅自拼命令，必须走 ACP `authenticate`。
+const LOGIN_PRESETS: &[(&str, &[&str], &[&str])] = &[(
+    "@qoder-ai/qodercli",
+    &["--acp"],
+    &["login"],
+)];
+
+/// 从条目命令与认证方式派生终端登录参数；无法提出可靠命令时返回 `None`。
+pub fn login_invocation(
+    command: &str,
+    args: &[String],
+    method: &AcpAuthMethod,
+) -> Option<LoginInvocation> {
+    let login_args: Vec<String> = match method.kind {
+        AcpAuthMethodKind::Terminal => {
+            let mut combined = args.to_vec();
+            combined.extend(method.args.iter().cloned());
+            combined
+        }
+        AcpAuthMethodKind::Agent => {
+            let (_, drop, append) = LOGIN_PRESETS
+                .iter()
+                .find(|(package, _, _)| args.iter().any(|arg| package_token_matches(arg, package)))
+                .copied()?;
+            let mut combined: Vec<String> = args
+                .iter()
+                .filter(|arg| !drop.contains(&arg.as_str()))
+                .cloned()
+                .collect();
+            combined.extend(append.iter().map(|value| value.to_string()));
+            combined
+        }
+    };
+    let display = std::iter::once(command.to_string())
+        .chain(login_args.iter().cloned())
+        .map(quote_shell_arg)
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some(LoginInvocation {
+        args: login_args,
+        display,
+    })
+}
+
+/// 参数里的包 token 允许带 `@version` 后缀，例如 `@qoder-ai/qodercli@1.1.98`。
+fn package_token_matches(arg: &str, package: &str) -> bool {
+    arg == package
+        || arg
+            .strip_prefix(package)
+            .map(|rest| rest.starts_with('@'))
+            .unwrap_or(false)
+}
+
+/// 展示用引号；只影响复制文本，执行仍用参数数组。
+fn quote_shell_arg(value: String) -> String {
+    if value.is_empty() {
+        "\"\"".to_string()
+    } else if value
+        .chars()
+        .any(|character| character.is_whitespace() || character == '"')
+    {
+        format!("\"{}\"", value.replace('"', "\\\""))
+    } else {
+        value
+    }
+}
+
+/// ACP 认证方式类型：`agent` 由客户端调用 `authenticate`，`terminal` 在终端完成。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AcpAuthMethodKind {
+    /// 客户端发送 `authenticate` 请求，由 agent 完成登录。
+    #[default]
+    Agent,
+    /// 客户端运行已配置命令的交互式登录。
+    Terminal,
 }
 
 /// agent 宣告的一种认证方式（来自 initialize 响应）。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcpAuthMethod {
     pub id: String,
     pub name: String,
+    /// 缺失 `type` 的旧声明按 `agent` 读取。
+    #[serde(default)]
+    pub kind: AcpAuthMethodKind,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// terminal 方式追加到已配置命令后的参数。
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// terminal 方式覆盖的环境变量。
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    /// 服务端派生的可复制登录命令；持久化时为空，读取时重算。
+    #[serde(default)]
+    pub login_command: Option<String>,
+}
+
+/// 探测失败：适配器保留 initialize 已宣告的认证方式，服务层负责落库。
+#[derive(Debug)]
+pub struct ProbeFailure {
+    pub error: AppError,
+    pub auth_methods: Vec<AcpAuthMethod>,
 }
 
 /// ACP agent 自报的模式与模型能力快照。
@@ -279,11 +398,113 @@ mod tests {
     }
 
     #[test]
+    fn acp_auth_method_defaults_to_agent_for_old_declarations() {
+        let method: AcpAuthMethod =
+            serde_json::from_value(json!({ "id": "legacy", "name": "Legacy login" }))
+                .expect("缺少 type 的旧声明应可反序列化");
+
+        assert_eq!(method.kind, AcpAuthMethodKind::Agent);
+        assert_eq!(method.description, None);
+        assert!(method.args.is_empty());
+        assert!(method.env.is_empty());
+        assert_eq!(method.login_command, None);
+    }
+
+    #[test]
+    fn acp_auth_method_roundtrips_terminal_declaration() {
+        let method = AcpAuthMethod {
+            id: "oauth".to_string(),
+            name: "OAuth".to_string(),
+            kind: AcpAuthMethodKind::Terminal,
+            description: Some("在终端完成".to_string()),
+            args: vec!["login".to_string()],
+            env: BTreeMap::from([("AUTH_URL".to_string(), "https://example.test".to_string())]),
+            login_command: None,
+        };
+
+        let value = serde_json::to_value(&method).expect("应可序列化");
+        assert_eq!(value["kind"], "terminal");
+        assert_eq!(value["args"][0], "login");
+
+        let restored: AcpAuthMethod = serde_json::from_value(value).expect("应可反序列化");
+        assert_eq!(restored, method);
+    }
+
+    fn auth_method(kind: AcpAuthMethodKind, args: &[&str]) -> AcpAuthMethod {
+        AcpAuthMethod {
+            id: "login".to_string(),
+            name: "Login".to_string(),
+            kind,
+            args: args.iter().map(|value| value.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn login_invocation_appends_terminal_args() {
+        let method = auth_method(AcpAuthMethodKind::Terminal, &["login"]);
+        let invocation = login_invocation("node", &["agent.mjs".to_string()], &method)
+            .expect("terminal 方式应可派生");
+
+        assert_eq!(
+            invocation.args,
+            vec!["agent.mjs".to_string(), "login".to_string()]
+        );
+        assert_eq!(invocation.display, "node agent.mjs login");
+    }
+
+    #[test]
+    fn login_invocation_uses_qoder_preset_and_keeps_version() {
+        let method = auth_method(AcpAuthMethodKind::Agent, &[]);
+        let args = vec![
+            "-y".to_string(),
+            "@qoder-ai/qodercli@1.1.98".to_string(),
+            "--acp".to_string(),
+        ];
+        let invocation = login_invocation("npx.cmd", &args, &method).expect("qoder 预设应命中");
+
+        assert_eq!(
+            invocation.args,
+            vec![
+                "-y".to_string(),
+                "@qoder-ai/qodercli@1.1.98".to_string(),
+                "login".to_string()
+            ]
+        );
+        assert_eq!(invocation.display, "npx.cmd -y @qoder-ai/qodercli@1.1.98 login");
+        assert!(!invocation.args.iter().any(|arg| arg == "--acp"));
+    }
+
+    #[test]
+    fn login_invocation_requires_known_agent_package() {
+        let method = auth_method(AcpAuthMethodKind::Agent, &[]);
+        assert!(login_invocation(
+            "npx.cmd",
+            &["-y".to_string(), "@acme/unknown@1.0.0".to_string()],
+            &method
+        )
+        .is_none());
+
+        let terminal = auth_method(AcpAuthMethodKind::Terminal, &[]);
+        let invocation = login_invocation("agent", &[], &terminal).expect("terminal 无参数也可派生");
+        assert_eq!(invocation.display, "agent");
+    }
+
+    #[test]
+    fn login_invocation_quotes_arguments_with_spaces() {
+        let method = auth_method(AcpAuthMethodKind::Terminal, &["--name", "hello world"]);
+        let invocation = login_invocation("node", &[], &method).expect("应可派生");
+
+        assert_eq!(invocation.display, "node --name \"hello world\"");
+    }
+
+    #[test]
     fn acp_probe_response_carries_auth_methods() {
         let capabilities = AcpCapabilities {
             auth_methods: vec![AcpAuthMethod {
                 id: "gemini-api-key".to_string(),
                 name: "Gemini API key".to_string(),
+                ..Default::default()
             }],
             ..AcpCapabilities::default()
         };

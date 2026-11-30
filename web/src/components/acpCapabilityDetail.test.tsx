@@ -67,8 +67,24 @@ describe("AcpCapabilityDetail", () => {
         capability={{
           ...probed,
           authMethods: [
-            { id: "oauth-personal", name: "Log in with Google" },
-            { id: "gemini-api-key", name: "Gemini API key" },
+            {
+              id: "oauth-personal",
+              name: "Log in with Google",
+              kind: "agent",
+              description: null,
+              args: [],
+              env: {},
+              loginCommand: null,
+            },
+            {
+              id: "gemini-api-key",
+              name: "Gemini API key",
+              kind: "terminal",
+              description: null,
+              args: [],
+              env: {},
+              loginCommand: "gemini login",
+            },
           ],
         }}
         probedAt={1_700_000_000_000}
@@ -168,5 +184,43 @@ describe("AcpCapabilityDetail", () => {
   it("formatProbedAt：null 为「未知」，时间戳为本地文本", () => {
     expect(formatProbedAt(null)).toBe("未知");
     expect(formatProbedAt(0)).not.toBe("未知");
+  });
+
+  it("认证类失败且已声明方式时渲染登录引导；非认证失败不渲染", () => {
+    const authMethod = {
+      id: "qodercli-login",
+      name: "Use qodercli login",
+      kind: "agent" as const,
+      description: null,
+      args: [],
+      env: {},
+      loginCommand: "npx.cmd login",
+    };
+    const withGuide = renderToStaticMarkup(
+      <AcpCapabilityDetail
+        name="Qoder CLI"
+        harnessId={7}
+        authMethods={[authMethod]}
+        capability={null}
+        probedAt={null}
+        probeError="创建 ACP 探测会话失败：Authentication required"
+        onBack={() => {}}
+      />,
+    );
+    expect(withGuide).toContain("打开终端登录");
+    expect(withGuide).toContain("我已登录，重新检测");
+
+    const otherError = renderToStaticMarkup(
+      <AcpCapabilityDetail
+        name="Qoder CLI"
+        harnessId={7}
+        authMethods={[authMethod]}
+        capability={null}
+        probedAt={null}
+        probeError="Incoming transport closed"
+        onBack={() => {}}
+      />,
+    );
+    expect(otherError).not.toContain("打开终端登录");
   });
 });

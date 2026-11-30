@@ -4,13 +4,14 @@ use sqlx::SqlitePool;
 
 use crate::db::Db;
 use crate::domain::harness::{
-    AcpCapabilities, CreateCustomHarnessInput, CustomHarness, UpdateCustomHarnessInput,
+    login_invocation, AcpAuthMethod, AcpCapabilities, CreateCustomHarnessInput, CustomHarness,
+    UpdateCustomHarnessInput,
 };
 use crate::domain::now_ms;
 use crate::error::AppResult;
 
 const CUSTOM_HARNESS_COLUMNS: &str = "h.id, h.name, h.command, h.args_json, h.env_json, h.created_at,
-    h.capabilities_json, h.probed_at, h.probe_error, h.probe_failed_at,
+    h.capabilities_json, h.probed_at, h.probe_error, h.probe_failed_at, h.auth_methods_json,
     (SELECT COUNT(*) FROM agents a WHERE a.custom_harness_id = h.id) AS agent_count";
 
 #[derive(Debug, Clone)]
@@ -55,6 +56,7 @@ impl CustomHarnessStore {
             probed_at: None,
             probe_error: None,
             probe_failed_at: None,
+            auth_methods: Vec::new(),
         })
     }
 
@@ -110,6 +112,14 @@ impl CustomHarnessStore {
 
         let agent_count = self.count_agents_referencing(id).await?;
 
+        // 登录命令由当前 command/args 派生；更新后必须重算，否则 PATCH 响应
+        // 的 loginCommand 与随后 GET 不一致。
+        let mut auth_methods = existing.auth_methods;
+        for method in &mut auth_methods {
+            method.login_command =
+                login_invocation(&command, &args, method).map(|invocation| invocation.display);
+        }
+
         Ok(Some(CustomHarness {
             id,
             name,
@@ -122,6 +132,7 @@ impl CustomHarnessStore {
             probed_at: existing.probed_at,
             probe_error: existing.probe_error,
             probe_failed_at: existing.probe_failed_at,
+            auth_methods,
         }))
     }
 
@@ -133,13 +144,16 @@ impl CustomHarnessStore {
         probed_at: i64,
     ) -> AppResult<bool> {
         let capabilities_json = serde_json::to_string(capabilities)?;
+        let auth_methods_json = serde_json::to_string(&capabilities.auth_methods)?;
         let result = sqlx::query(
             "UPDATE custom_harnesses
-                SET capabilities_json = ?, probed_at = ?, probe_error = NULL, probe_failed_at = NULL
+                SET capabilities_json = ?, probed_at = ?, probe_error = NULL, probe_failed_at = NULL,
+                    auth_methods_json = ?
               WHERE id = ?",
         )
         .bind(capabilities_json)
         .bind(probed_at)
+        .bind(auth_methods_json)
         .bind(id)
         .execute(self.pool())
         .await?;
@@ -147,14 +161,44 @@ impl CustomHarnessStore {
     }
 
     /// 写入最近一次探测失败的分类原因；成功快照保持不变，便于对比修复效果。
-    pub async fn save_probe_failure(&self, id: i64, error: &str, failed_at: i64) -> AppResult<bool> {
+    ///
+    /// `auth_methods` 为 `None` 时保留旧声明（预检失败、握手超时没有新宣告）。
+    pub async fn save_probe_failure(
+        &self,
+        id: i64,
+        error: &str,
+        failed_at: i64,
+        auth_methods: Option<&[AcpAuthMethod]>,
+    ) -> AppResult<bool> {
+        let auth_methods_json = auth_methods
+            .map(serde_json::to_string)
+            .transpose()?;
         let result = sqlx::query(
             "UPDATE custom_harnesses
-                SET probe_error = ?, probe_failed_at = ?
+                SET probe_error = ?, probe_failed_at = ?,
+                    auth_methods_json = COALESCE(?, auth_methods_json)
               WHERE id = ?",
         )
         .bind(error)
         .bind(failed_at)
+        .bind(auth_methods_json)
+        .bind(id)
+        .execute(self.pool())
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// 只更新认证声明，不动探测成功/失败状态。
+    pub async fn save_auth_methods(
+        &self,
+        id: i64,
+        auth_methods: &[AcpAuthMethod],
+    ) -> AppResult<bool> {
+        let auth_methods_json = serde_json::to_string(auth_methods)?;
+        let result = sqlx::query(
+            "UPDATE custom_harnesses SET auth_methods_json = ? WHERE id = ?",
+        )
+        .bind(auth_methods_json)
         .bind(id)
         .execute(self.pool())
         .await?;
@@ -193,6 +237,7 @@ struct CustomHarnessRow {
     probed_at: Option<i64>,
     probe_error: Option<String>,
     probe_failed_at: Option<i64>,
+    auth_methods_json: Option<String>,
     agent_count: i64,
 }
 
@@ -223,6 +268,23 @@ fn map_row(row: CustomHarnessRow) -> AppResult<CustomHarness> {
             ))
         })?;
 
+    let mut auth_methods = row
+        .auth_methods_json
+        .as_deref()
+        .map(serde_json::from_str::<Vec<AcpAuthMethod>>)
+        .transpose()
+        .map_err(|_| {
+            crate::error::AppError::internal(format!(
+                "custom_harnesses.auth_methods_json 不是合法的认证方式数组：id={}",
+                row.id
+            ))
+        })?
+        .unwrap_or_default();
+    for method in &mut auth_methods {
+        method.login_command =
+            login_invocation(&row.command, &args, method).map(|invocation| invocation.display);
+    }
+
     Ok(CustomHarness {
         id: row.id,
         name: row.name,
@@ -235,5 +297,6 @@ fn map_row(row: CustomHarnessRow) -> AppResult<CustomHarness> {
         probed_at: row.probed_at,
         probe_error: row.probe_error,
         probe_failed_at: row.probe_failed_at,
+        auth_methods,
     })
 }

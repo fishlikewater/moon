@@ -6,7 +6,7 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 
-use crate::domain::harness::{AcpProbeResponse, CustomHarness};
+use crate::domain::harness::{AcpProbeResponse, CustomHarness, CustomHarnessLoginResponse};
 use crate::error::{AppError, AppResult};
 use crate::routes::parse_json_body;
 use crate::AppState;
@@ -19,6 +19,11 @@ pub fn router() -> Router<AppState> {
             get(get_one).patch(update).delete(remove),
         )
         .route("/api/custom-harnesses/{id}/probe", post(probe))
+        .route("/api/custom-harnesses/{id}/login", post(login))
+        .route(
+            "/api/custom-harnesses/{id}/authenticate",
+            post(authenticate),
+        )
 }
 
 async fn list(State(state): State<AppState>) -> AppResult<Json<Vec<CustomHarness>>> {
@@ -47,6 +52,52 @@ async fn probe(
         })?),
     };
     Ok(Json(state.custom_harness_service.probe(id, timeout_secs).await?))
+}
+
+/// 打开终端登录：请求体只接受 methodId，命令由服务端从条目声明派生。
+async fn login(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+    body: Bytes,
+) -> AppResult<Json<CustomHarnessLoginResponse>> {
+    let id = crate::services::parse_id(&raw_id)?;
+    let body = require_body_map(&body)?;
+    let method_id = body
+        .get("methodId")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| AppError::validation("methodId 必须是非空字符串"))?;
+    Ok(Json(state.custom_harness_service.login(id, method_id).await?))
+}
+
+async fn authenticate(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+    body: Bytes,
+) -> AppResult<Json<AcpProbeResponse>> {
+    let id = crate::services::parse_id(&raw_id)?;
+    let body = require_body_map(&body)?;
+    let method_id = match body.get("methodId") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(value) => Some(
+            value
+                .as_str()
+                .ok_or_else(|| AppError::validation("methodId 必须是字符串"))?,
+        ),
+    };
+    let timeout_secs = match body.get("timeoutSecs") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(value) => Some(value.as_u64().ok_or_else(|| {
+            AppError::validation("timeoutSecs 必须是 1 到 60 之间的整数")
+        })?),
+    };
+    Ok(Json(
+        state
+            .custom_harness_service
+            .authenticate(id, method_id, timeout_secs)
+            .await?,
+    ))
 }
 
 async fn create(

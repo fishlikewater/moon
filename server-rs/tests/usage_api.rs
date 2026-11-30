@@ -8,6 +8,7 @@ use common::{
     create_agent, create_room, delete, get, patch, post, put, setup_with_adapter, wait_for_runs,
 };
 use moon_server::adapters::{AdapterFactory, EventStream, HarnessAdapter};
+use moon_server::db::migrations::LATEST_VERSION;
 use moon_server::domain::agent::{Agent, HarnessKind};
 use moon_server::domain::run_event::{RunEvent, RunInput};
 use moon_server::error::AppError;
@@ -419,7 +420,7 @@ async fn migration_adds_snapshot_columns_and_price_table() {
         .fetch_one(app.state.db.pool())
         .await
         .unwrap();
-    assert_eq!(version, 36);
+    assert_eq!(version, LATEST_VERSION);
     let columns: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('agent_runs')")
         .fetch_all(app.state.db.pool())
         .await
