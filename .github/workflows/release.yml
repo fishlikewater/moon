@@ -108,14 +108,29 @@ jobs:
 
       # 有 Apple 凭据时由 Tauri 自动导入证书、Developer ID 签名并公证；
       # 没有凭据时降级为 ad-hoc 签名（-），dmg 仍可产出但 Gatekeeper 会拦截。
+      # 变量只在此处按需写入 GITHUB_ENV：空的 APPLE_CERTIFICATE 若作为
+      # 步骤 env 出现，Tauri 仍会尝试导入并以「证书格式无效」失败。
       - name: Configure macOS signing
         if: runner.os == 'macOS'
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           if [ -n "$APPLE_CERTIFICATE" ]; then
-            echo "APPLE_SIGNING_IDENTITY=${APPLE_SIGNING_IDENTITY}" >> "$GITHUB_ENV"
+            {
+              echo "APPLE_CERTIFICATE<<MOON_SIGNING_EOF"
+              echo "$APPLE_CERTIFICATE"
+              echo "MOON_SIGNING_EOF"
+            } >> "$GITHUB_ENV"
+            echo "APPLE_CERTIFICATE_PASSWORD=$APPLE_CERTIFICATE_PASSWORD" >> "$GITHUB_ENV"
+            echo "APPLE_SIGNING_IDENTITY=$APPLE_SIGNING_IDENTITY" >> "$GITHUB_ENV"
+            echo "APPLE_ID=$APPLE_ID" >> "$GITHUB_ENV"
+            echo "APPLE_PASSWORD=$APPLE_PASSWORD" >> "$GITHUB_ENV"
+            echo "APPLE_TEAM_ID=$APPLE_TEAM_ID" >> "$GITHUB_ENV"
             echo "使用 Developer ID 签名与公证" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
@@ -124,12 +139,7 @@ jobs:
 
       - name: Build bundles
         env:
-          # Tauri 读取这些变量完成 macOS 签名与公证；为空时自动跳过。
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # Tauri 读取这些变量完成 macOS 签名与公证；仅在有凭据时由上一步写入。
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npm run tauri -- build --bundles ${{ matrix.bundles }}
