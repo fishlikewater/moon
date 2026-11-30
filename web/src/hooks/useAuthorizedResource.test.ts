@@ -28,7 +28,7 @@ const createObjectURL = vi.fn();
 const revokeObjectURL = vi.fn();
 
 function blobResponse(status = 200): Response {
-  return new Response(new Blob(["asset"], { type: "image/png" }), { status });
+  return new Response("asset", { status, headers: { "content-type": "image/png" } });
 }
 
 beforeEach(() => {

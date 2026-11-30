@@ -490,7 +490,7 @@ describe("DirectMessage 附件", () => {
   it("图片附件经带令牌请求取得对象地址后展示", async () => {
     window.__MOON_API_TOKEN__ = "token-123";
     const fetchMock = vi.fn().mockResolvedValue(
-      new Response(new Blob(["img"], { type: "image/png" }), { status: 200 }),
+      new Response("img", { status: 200, headers: { "content-type": "image/png" } }),
     );
     vi.stubGlobal("fetch", fetchMock);
     Object.assign(URL, {
@@ -539,7 +539,7 @@ describe("DirectMessage 附件", () => {
     window.__MOON_API_BASE__ = "http://127.0.0.1:39001";
     window.__MOON_API_TOKEN__ = "token-123";
     const fetchMock = vi.fn().mockResolvedValue(
-      new Response(new Blob(["img"], { type: "image/png" }), { status: 200 }),
+      new Response("img", { status: 200, headers: { "content-type": "image/png" } }),
     );
     vi.stubGlobal("fetch", fetchMock);
     Object.assign(URL, {

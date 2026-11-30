@@ -673,7 +673,7 @@ describe("MessageCard 附件", () => {
   it("图片附件经带令牌请求取得对象地址后展示", async () => {
     window.__MOON_API_TOKEN__ = "token-123";
     const fetchMock = vi.fn().mockResolvedValue(
-      new Response(new Blob(["img"], { type: "image/png" }), { status: 200 }),
+      new Response("img", { status: 200, headers: { "content-type": "image/png" } }),
     );
     vi.stubGlobal("fetch", fetchMock);
     const createObjectURL = vi.fn(() => "blob:attachment-42");
