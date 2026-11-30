@@ -106,7 +106,7 @@ npm install
 
 npm run dev          # 浏览器界面（HMR），API 在 :3000，Vite 在 :5173
 npm run desktop:dev  # 构建前端并启动 Tauri 窗口
-npm run desktop:build # 生成 Windows 安装包
+npm run desktop:build # 生成当前平台安装包（NSIS / dmg / AppImage+deb）
 npm test             # 构建 shared + web 测试
 npm run test:rust    # Rust 测试
 ```

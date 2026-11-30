@@ -106,7 +106,7 @@ npm install
 
 npm run dev          # browser UI with HMR, API on :3000, Vite on :5173
 npm run desktop:dev  # build the web UI and launch the Tauri window
-npm run desktop:build # produce the Windows installer
+npm run desktop:build # produce the installer for the host platform (NSIS/dmg/AppImage+deb)
 npm test             # shared build + web tests
 npm run test:rust    # Rust tests
 ```

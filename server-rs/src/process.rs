@@ -48,7 +48,7 @@ fn command_visible(program: impl AsRef<OsStr>) -> Command {
 /// - macOS：写临时 `.command` 脚本交给 Terminal.app，避免 AppleScript
 ///   Automation 权限弹窗；脚本一天后由下次登录清理。
 /// - Linux：依次探测 x-terminal-emulator/gnome-terminal/konsole/
-///   xfce4-terminal/xterm，以 `-e sh -c <script>` 启动。
+///   xfce4-terminal/xterm，按各自参数（`-e`/`--`/`-x`）执行 `sh -c <script>`。
 pub fn spawn_visible(
     program: impl AsRef<OsStr>,
     args: &[String],
