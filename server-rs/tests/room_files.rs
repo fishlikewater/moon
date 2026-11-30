@@ -188,13 +188,9 @@ async fn rejects_escapes_unknown_roots_and_directories() {
     let room_id = create_workspace_room(&app, "边界房间", &[&room_dir], &[]).await;
 
     let cases = [
-        // 相对路径穿越
+        // 相对路径穿越；反斜杠在 Unix 是普通文件名字符，由下方按平台断言。
         (
             format!("/api/rooms/{room_id}/files/download?root=room-0&path=..%2Fsecret.txt"),
-            StatusCode::BAD_REQUEST,
-        ),
-        (
-            format!("/api/rooms/{room_id}/files/download?root=room-0&path=..%5Csecret.txt"),
             StatusCode::BAD_REQUEST,
         ),
         // 绝对路径
@@ -236,13 +232,17 @@ async fn rejects_escapes_unknown_roots_and_directories() {
     }
 
     // 反斜杠在 Windows 是分隔符，在 Unix 是普通文件名；两边都不允许读到根外文件。
-    let (backslash_status, _, _) = raw_get(
+    let (backslash_status, _, backslash_bytes) = raw_get(
         &app,
         &format!("/api/rooms/{room_id}/files/download?root=room-0&path=..%5Csecret.txt"),
     )
     .await;
     assert!(
         backslash_status == StatusCode::BAD_REQUEST || backslash_status == StatusCode::NOT_FOUND
+    );
+    assert!(
+        !backslash_bytes.windows(6).any(|window| window == b"secret"),
+        "反斜杠路径不得泄露根外文件"
     );
 
     let unknown_room = get(&app, "/api/rooms/9999/files").await;

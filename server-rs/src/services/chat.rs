@@ -2923,9 +2923,8 @@ impl ChatService {
         }
 
         let remaining = max_chars - fixed_chars;
-        let per_item = (remaining / messages.len())
-            .saturating_add(1)
-            .clamp(1, DIGEST_EXCERPT_CHARS);
+        // 向下取整分正文，避免每条 `+1` 的取整余量叠加后突破 max_chars。
+        let per_item = (remaining / messages.len()).clamp(1, DIGEST_EXCERPT_CHARS);
         let mut lines = vec![header];
         for (message, label) in messages.iter().zip(&labels) {
             lines.push(format!(
@@ -2933,7 +2932,7 @@ impl ChatService {
                 digest_message_line(room, message, label, per_item)
             ));
         }
-        Ok(Some(lines.join("\n")))
+        Ok(Some(truncate_chars(&lines.join("\n"), max_chars)))
     }
 
     async fn resolve_message_label(

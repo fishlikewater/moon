@@ -132,6 +132,19 @@ where
         remaining.remove(0);
         omitted += 1;
     }
+    // 最新一条全文仍超预算时降级为摘要行：保留该条，但不让单条长消息
+    // 撑破预算（调用方按「历史 + 摘要 ≤ 总预算」做硬校验）。
+    if remaining.len() == 1
+        && !remaining[0].compressed
+        && transcript_chars(&remaining, omitted) > options.budget_chars
+    {
+        if let Some(item) = considered.last() {
+            remaining[0] = Entry {
+                line: excerpt_line(item.message, item.label, options.excerpt_chars),
+                compressed: true,
+            };
+        }
+    }
 
     let transcript = join_entries(&remaining, omitted);
     let effective_chars = transcript.chars().count();
@@ -309,6 +322,27 @@ mod tests {
         assert_eq!(lines[19], "#25 用户：消息24");
         assert_eq!(result.compressed, 0);
         assert_eq!(result.omitted, 0);
+    }
+
+    #[test]
+    fn compresses_newest_message_when_full_line_exceeds_budget() {
+        let messages = vec![message(1, 1, &"长".repeat(500))];
+        let options = CompactionOptions {
+            budget_chars: 400,
+            ..CompactionOptions::default()
+        };
+
+        let result = compact_transcript(&labeled("用户", &messages), full_line, &options);
+
+        assert_eq!(
+            result.compressed, 1,
+            "单条全文超预算时应降级为摘要行：{result:?}"
+        );
+        assert!(
+            result.effective_chars <= 400,
+            "降级后仍须守住预算：{result:?}"
+        );
+        assert!(result.transcript.contains("#1 用户："), "{result:?}");
     }
 
     #[test]
