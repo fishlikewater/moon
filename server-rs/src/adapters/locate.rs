@@ -826,4 +826,22 @@ mod tests {
             "展示路径不应混用分隔符：{joined:?}"
         );
     }
+
+    /// `path_directories` 必须经 `process::platform_path()` 取 PATH：
+    /// 进程 PATH 只剩标记目录时，Unix 固定目录仍应并入结果。
+    #[cfg(unix)]
+    #[test]
+    fn path_directories_uses_merged_platform_path() {
+        let original = std::env::var_os("PATH");
+        std::env::set_var("PATH", "/moon-locate-marker");
+        let dirs = path_directories(&FakeRegistry::default());
+        match original {
+            Some(value) => std::env::set_var("PATH", value),
+            None => std::env::remove_var("PATH"),
+        }
+        assert!(
+            dirs.contains(&PathBuf::from("/opt/homebrew/bin")),
+            "应经 platform_path() 合并固定目录：{dirs:?}"
+        );
+    }
 }

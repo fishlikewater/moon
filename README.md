@@ -111,7 +111,7 @@ npm test             # shared build + web tests
 npm run test:rust    # Rust tests
 ```
 
-The installer is written to `desktop/src-tauri/target/release/bundle/nsis/`.
+Installers are written under `desktop/src-tauri/target/release/bundle/` (`nsis/` for Windows, `dmg/` for macOS, `appimage/` and `deb/` for Linux).
 
 ## Contributing
 

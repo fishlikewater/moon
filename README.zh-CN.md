@@ -111,7 +111,7 @@ npm test             # 构建 shared + web 测试
 npm run test:rust    # Rust 测试
 ```
 
-安装包输出到 `desktop/src-tauri/target/release/bundle/nsis/`。
+安装包输出到 `desktop/src-tauri/target/release/bundle/` 下（Windows `nsis/`、macOS `dmg/`、Linux `appimage/` 与 `deb/`）。
 
 ## 贡献
 

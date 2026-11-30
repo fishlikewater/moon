@@ -16,8 +16,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Windows 负责全量测试与安装包构建；Unix 先做编译与前端检查，
-          # 全量 Rust 测试在 Unix 平台用例补齐后打开（见跨平台计划任务 5）。
+          # Windows 负责全量测试与安装包构建；Unix 执行编译检查与
+          # 前端/桌面检查。全量 Rust 测试在 Unix 上执行（--no-fail-fast），
+          # 失败测试名写入 job summary。
           - os: windows-latest
             kind: full
           - os: ubuntu-22.04
