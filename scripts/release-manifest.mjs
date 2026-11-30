@@ -37,8 +37,10 @@ const ARTIFACT_PATTERNS = {
     signature: /\.app\.tar\.gz\.sig$/i,
   },
   "linux-x86_64": {
-    installer: /\.AppImage\.tar\.gz$/i,
-    signature: /\.AppImage\.tar\.gz\.sig$/i,
+    // Tauri 2 的 Linux updater 直接替换 AppImage 本体，签名是独立的
+    // `.AppImage.sig`，不生成 `.AppImage.tar.gz`。
+    installer: /\.AppImage$/i,
+    signature: /\.AppImage\.sig$/i,
   },
 };
 

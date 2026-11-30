@@ -31,9 +31,8 @@ function fixture() {
   writeFixture(root, "darwin-aarch64", "dmg/Moon_0.1.6_aarch64.dmg", "dmg-arm");
   writeFixture(root, "darwin-x86_64", "macos/Moon.app.tar.gz", "intel");
   writeFixture(root, "darwin-x86_64", "macos/Moon.app.tar.gz.sig", "sig-intel");
-  writeFixture(root, "linux-x86_64", "appimage/Moon_0.1.6_amd64.AppImage.tar.gz", "linux");
-  writeFixture(root, "linux-x86_64", "appimage/Moon_0.1.6_amd64.AppImage.tar.gz.sig", "sig-linux");
   writeFixture(root, "linux-x86_64", "appimage/Moon_0.1.6_amd64.AppImage", "appimage");
+  writeFixture(root, "linux-x86_64", "appimage/Moon_0.1.6_amd64.AppImage.sig", "sig-linux");
   writeFixture(root, "linux-x86_64", "deb/Moon_0.1.6_amd64.deb", "deb");
   return root;
 }
@@ -47,6 +46,8 @@ test("collectPlatforms 识别四平台安装包与签名", () => {
   );
   assert.ok(platforms[0].installer.endsWith("Moon_0.1.6_x64-setup.exe"));
   assert.ok(platforms[1].installer.endsWith("Moon.app.tar.gz"));
+  assert.ok(platforms[3].installer.endsWith("Moon_0.1.6_amd64.AppImage"));
+  assert.ok(platforms[3].signature.endsWith("Moon_0.1.6_amd64.AppImage.sig"));
 });
 
 test("stagedName 按 macOS 架构重命名", () => {

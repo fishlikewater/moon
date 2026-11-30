@@ -155,8 +155,7 @@ jobs:
             desktop/src-tauri/target/release/bundle/macos/*.app.tar.gz.sig
             desktop/src-tauri/target/release/bundle/dmg/*.dmg
             desktop/src-tauri/target/release/bundle/appimage/*.AppImage
-            desktop/src-tauri/target/release/bundle/appimage/*.AppImage.tar.gz
-            desktop/src-tauri/target/release/bundle/appimage/*.AppImage.tar.gz.sig
+            desktop/src-tauri/target/release/bundle/appimage/*.AppImage.sig
             desktop/src-tauri/target/release/bundle/deb/*.deb
           if-no-files-found: error
 
