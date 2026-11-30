@@ -237,6 +237,11 @@ async fn rejects_escapes_unknown_roots_and_directories() {
         &format!("/api/rooms/{room_id}/files/download?root=room-0&path=..%5Csecret.txt"),
     )
     .await;
+    // Windows 上反斜杠是分隔符，必须按穿越拒绝；Unix 上是普通文件名，
+    // 404「文件不存在」与 400「路径非法」都不允许读到根外文件。
+    #[cfg(windows)]
+    assert_eq!(backslash_status, StatusCode::BAD_REQUEST);
+    #[cfg(not(windows))]
     assert!(
         backslash_status == StatusCode::BAD_REQUEST || backslash_status == StatusCode::NOT_FOUND
     );
