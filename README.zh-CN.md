@@ -23,12 +23,20 @@ Moon 以 **Tauri 2 桌面应用 + 同进程 Rust 后端**运行，所有数据�
 
 ## 环境要求
 
-- Windows 10/11 x64，带 WebView2（当前 Windows 版本已内置），用于预构建安装包。
+- **Windows 10/11 x64**，带 WebView2（当前 Windows 版本已内置），用于预构建安装包。
+- **macOS 11+**，Apple Silicon（`aarch64`）或 Intel（`x86_64`）。
+- **Linux x64**，需要 WebKitGTK 4.1（`libwebkit2gtk-4.1`）、`libayatana-appindicator3` 与 `librsvg2`；Ubuntu 22.04+ / Debian 12+。
 - 从源码构建需要 Node.js >= 20.19、npm >= 10 与 Rust stable。
 
 ## 安装
 
-从 [Releases](https://github.com/fishlikewater/moon/releases) 下载最新的 `Moon_*_x64-setup.exe` 并运行。
+从 [Releases](https://github.com/fishlikewater/moon/releases) 下载对应平台的最新安装包：
+
+- Windows：`Moon_*_x64-setup.exe`
+- macOS：`Moon_*_aarch64.dmg`（Apple Silicon）或 `Moon_*_x64.dmg`（Intel）
+- Linux：`Moon_*.AppImage` 或 `Moon_*.deb`
+
+macOS 产物如果没有 Developer ID 签名，首次打开会被 Gatekeeper 拦截：右键应用选择「打开」，或执行 `xattr -cr /Applications/Moon.app`。CI 使用的签名 Secrets 见 [`docs/release-signing.md`](docs/release-signing.md)。
 
 Moon 不内置模型额度。请先安装并登录至少一个受支持的 CLI（`zcode`、`codex`），或在应用内登记兼容 ACP 的 CLI。
 

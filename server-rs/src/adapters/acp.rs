@@ -1803,22 +1803,9 @@ impl WorkspaceScope {
     }
 }
 
-/// 与 zcode app-server 相同的收尾策略：Windows 下先按进程树终止，
-/// 避免留下孤儿子进程；再兜底 kill。
+/// 收尾策略：Unix 按进程组 killpg、Windows 按树 taskkill，再兜底 kill。
 async fn terminate_process_tree(child: &mut Child) {
-    #[cfg(windows)]
-    if let Some(pid) = child.id() {
-        let _ = tokio::time::timeout(
-            std::time::Duration::from_secs(2),
-            crate::process::command("taskkill")
-                .args(["/PID", &pid.to_string(), "/T", "/F"])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status(),
-        )
-        .await;
-    }
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), child.kill()).await;
+    crate::process::terminate_tree(child).await;
 }
 
 /// 发送一条 RunEvent；下游关闭时静默结束。

@@ -648,6 +648,7 @@ fn spawn_error(error: std::io::Error, harness: &str) -> AppError {
 }
 
 async fn terminate(child: &mut tokio::process::Child) {
-    let _ = child.kill().await;
+    // 与 ACP/app-server 共用进程树终止：Unix 按进程组，Windows 按树。
+    crate::process::terminate_tree(child).await;
     let _ = child.wait().await;
 }

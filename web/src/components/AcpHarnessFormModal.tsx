@@ -201,13 +201,16 @@ export function AcpHarnessFormModal({
     const values = registryPresetValues(agent, platform);
     setForm((current) => ({
       ...current,
-      ...values,
+      name: values.name,
+      command: values.command,
+      argsText: values.argsText,
     }));
     setFormError(null);
     setTemplateNotice(
-      agent.npx !== null
-        ? null
-        : `「${agent.name}」需要本机安装后才能运行；已预填名称与命令「${values.command}」，请确认 PATH 可用。`,
+      values.notice ??
+        (agent.npx !== null
+          ? null
+          : `「${agent.name}」需要本机安装后才能运行；已预填名称与命令「${values.command}」，请确认 PATH 可用。`),
     );
   };
 

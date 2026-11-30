@@ -58,6 +58,10 @@ tower = { version = "0.5", features = ["util"] }
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"
 
+# Unix 进程组终止（killpg）与可见终端宿主探测。
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 # 本机物理内存与页面文件有限：51 个集成测试套件各自链接完整 lib，
 # full debuginfo 会把单个测试 rlib 推到 240MB，并让全量构建触发 os error 1455。
 # 测试目标不保留 full debuginfo（panic 位置仍由编译期常量提供）；

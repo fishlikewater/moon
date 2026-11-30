@@ -316,11 +316,23 @@ fn path_directories(registry: &dyn RegistryReader) -> Vec<PathBuf> {
         "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment",
         "Path",
     ));
-    push_raw(std::env::var("PATH").ok());
+    // Unix 上 platform_path 已合并登录 shell 与标准安装目录；Windows 上
+    // 原样返回环境 PATH，注册表来源仍在前。
+    push_raw(Some(crate::process::platform_path()));
 
     let mut seen: Vec<String> = Vec::new();
     dirs.retain(|dir| {
-        let key = dir.to_string_lossy().to_lowercase();
+        // Windows 大小写不敏感；Unix 路径大小写敏感，不能折叠。
+        let key = {
+            #[cfg(windows)]
+            {
+                dir.to_string_lossy().to_lowercase()
+            }
+            #[cfg(not(windows))]
+            {
+                dir.to_string_lossy().into_owned()
+            }
+        };
         if seen.contains(&key) {
             false
         } else {
@@ -564,9 +576,16 @@ mod tests {
 
     #[test]
     fn parse_uninstall_and_icon_extract_directories() {
+        // Windows 盘符路径的 parent 只在 Windows 上可解析；Unix 用绝对路径验证同样行为。
+        #[cfg(windows)]
         assert_eq!(
             parse_uninstall_dir(r#""D:\Program Files\ZCode\Uninstall ZCode.exe" /currentuser"#),
             Some(PathBuf::from(r"D:\Program Files\ZCode"))
+        );
+        #[cfg(not(windows))]
+        assert_eq!(
+            parse_uninstall_dir(r#""/opt/zcode/Uninstall ZCode" /currentuser"#),
+            Some(PathBuf::from("/opt/zcode"))
         );
         assert_eq!(
             parse_display_icon(r"D:\Program Files\ZCode\uninstallerIcon.ico,0"),

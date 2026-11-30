@@ -65,6 +65,9 @@ fn desktop_adapter_factory() -> Option<AdapterFactory> {
 }
 
 fn main() {
+    // macOS 从 Finder 启动时 PATH 不含 Homebrew/nvm；必须先合并再创建
+    // 任何子进程或解析 harness 命令。
+    moon_server::process::augment_process_path();
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),

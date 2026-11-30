@@ -7,6 +7,10 @@
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::Path;
+#[cfg(any(unix, test))]
+use std::path::PathBuf;
+#[cfg(unix)]
+use std::sync::OnceLock;
 
 use tokio::process::{Child, Command};
 
@@ -17,11 +21,16 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 #[cfg(windows)]
 const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 
-/// 创建 tokio 子进程命令；Windows 上隐藏控制台窗口。
+/// 创建 tokio 子进程命令；Windows 上隐藏控制台窗口，Unix 上建立独立进程组。
+///
+/// Unix 的 `process_group(0)` 让子进程成为新进程组组长，终止时可用
+/// `killpg` 回收它派生的 MCP/插件子进程；不设时 `-pid` 会误伤 Moon 自己。
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     let mut command = Command::new(program);
     #[cfg(windows)]
     command.creation_flags(CREATE_NO_WINDOW);
+    #[cfg(unix)]
+    command.process_group(0);
     command
 }
 
@@ -33,25 +42,393 @@ fn command_visible(program: impl AsRef<OsStr>) -> Command {
     command
 }
 
-/// 以可见控制台启动登录命令：继承 stdio、使用条目自身 cwd/env，立即返回子进程。
+/// 以可见终端启动登录命令：立即返回终端宿主进程，由调用方后台回收。
+///
+/// - Windows：`CREATE_NEW_CONSOLE` 直接启动命令。
+/// - macOS：写临时 `.command` 脚本交给 Terminal.app，避免 AppleScript
+///   Automation 权限弹窗；脚本一天后由下次登录清理。
+/// - Linux：依次探测 x-terminal-emulator/gnome-terminal/konsole/
+///   xfce4-terminal/xterm，以 `-e sh -c <script>` 启动。
 pub fn spawn_visible(
     program: impl AsRef<OsStr>,
     args: &[String],
     env: &BTreeMap<String, String>,
     cwd: &Path,
 ) -> std::io::Result<Child> {
-    let mut command = command_visible(program);
-    command.args(args).current_dir(cwd);
-    for (key, value) in env {
-        command.env(key, value);
+    let program = program.as_ref();
+    #[cfg(windows)]
+    {
+        let mut command = command_visible(program);
+        command.args(args).current_dir(cwd);
+        for (key, value) in env {
+            command.env(key, value);
+        }
+        command.spawn()
     }
+    #[cfg(target_os = "macos")]
+    {
+        spawn_macos_terminal(program, args, env, cwd)
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        spawn_linux_terminal(program, args, env, cwd)
+    }
+}
+
+/// 结束子进程及其派生进程树：Unix 按独立进程组 `killpg`，Windows 按树 `taskkill`。
+///
+/// 只杀父进程会留下 MCP/插件孤儿子进程；Unix 侧依赖 [`command`] 的
+/// `process_group(0)`，因此这里 `kill(-pid)` 只命中该子进程组。
+pub async fn terminate_tree(child: &mut Child) {
+    #[cfg(unix)]
+    if let Some(pid) = child.id() {
+        // SAFETY: 子进程由 command() 以 process_group(0) 创建为组长，
+        // 负 pid 表示该进程组，不会命中 Moon 自身。
+        unsafe {
+            libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
+        }
+    }
+    #[cfg(windows)]
+    if let Some(pid) = child.id() {
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            command("taskkill")
+                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status(),
+        )
+        .await;
+    }
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), child.kill()).await;
+}
+
+/// 生成终端登录脚本：`cd` → `export` env → `exec` 命令，参数全部单引号转义。
+pub fn login_shell_script(
+    program: &str,
+    args: &[String],
+    env: &BTreeMap<String, String>,
+    cwd: &Path,
+) -> String {
+    let mut parts = vec![format!("cd {}", crate::domain::harness::quote_posix_arg(&cwd.to_string_lossy()))];
+    for (key, value) in env {
+        if is_valid_env_key(key) {
+            parts.push(format!(
+                "export {}={}",
+                key,
+                crate::domain::harness::quote_posix_arg(value)
+            ));
+        }
+    }
+    let mut command = format!("exec {}", crate::domain::harness::quote_posix_arg(program));
+    for arg in args {
+        command.push(' ');
+        command.push_str(&crate::domain::harness::quote_posix_arg(arg));
+    }
+    parts.push(command);
+    parts.join(" && ")
+}
+
+/// 环境变量名必须是合法 POSIX 标识符；非法键跳过，避免脚本注入。
+fn is_valid_env_key(key: &str) -> bool {
+    let mut characters = key.chars();
+    let Some(first) = characters.next() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == '_') {
+        return false;
+    }
+    characters.all(|character| character.is_ascii_alphanumeric() || character == '_')
+}
+
+/// macOS：写临时 `.command` 脚本并交给 Terminal.app。
+#[cfg(target_os = "macos")]
+fn spawn_macos_terminal(
+    program: &OsStr,
+    args: &[String],
+    env: &BTreeMap<String, String>,
+    cwd: &Path,
+) -> std::io::Result<Child> {
+    use std::os::unix::fs::PermissionsExt;
+
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let dir = std::env::temp_dir();
+    cleanup_stale_login_scripts(&dir);
+    let sequence = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = dir.join(format!(
+        "moon-login-{}-{sequence}.command",
+        std::process::id()
+    ));
+    let script = login_shell_script(&program.to_string_lossy(), args, env, cwd);
+    std::fs::write(&path, format!("#!/bin/sh\n{script}\n"))?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))?;
+    let mut command = command_visible("open");
+    command.args(["-a", "Terminal"]).arg(&path);
     command.spawn()
+}
+
+#[cfg(target_os = "macos")]
+fn cleanup_stale_login_scripts(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let cutoff = std::time::SystemTime::now()
+        .checked_sub(std::time::Duration::from_secs(24 * 60 * 60));
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if !name.to_string_lossy().starts_with("moon-login-") {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .map(|modified| cutoff.map(|cutoff| modified < cutoff).unwrap_or(false))
+            .unwrap_or(false);
+        if stale {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Linux 终端模拟器探测顺序：发行版默认 helper 优先，最后 xterm 兜底。
+#[cfg(unix)]
+const LINUX_TERMINALS: &[(&str, &[&str])] = &[
+    ("x-terminal-emulator", &["-e"][..]),
+    ("gnome-terminal", &["--"][..]),
+    ("konsole", &["-e"][..]),
+    ("xfce4-terminal", &["-x"][..]),
+    ("xterm", &["-e"][..]),
+];
+
+/// 按探测函数选择终端；返回 (命令, 前置参数)。
+#[cfg(unix)]
+pub fn pick_linux_terminal_with(
+    available: impl Fn(&str) -> bool,
+) -> (&'static str, &'static [&'static str]) {
+    LINUX_TERMINALS
+        .iter()
+        .find(|(program, _)| available(program))
+        .copied()
+        .unwrap_or(("xterm", &["-e"][..]))
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn spawn_linux_terminal(
+    program: &OsStr,
+    args: &[String],
+    env: &BTreeMap<String, String>,
+    cwd: &Path,
+) -> std::io::Result<Child> {
+    let script = login_shell_script(&program.to_string_lossy(), args, env, cwd);
+    let (terminal, terminal_args) =
+        pick_linux_terminal_with(|name| crate::adapters::locate::resolve_bare_command(name).is_some());
+    let mut command = command_visible(terminal);
+    command
+        .args(terminal_args)
+        .args(["sh", "-c", script.as_str()]);
+    command.spawn().map_err(|error| {
+        std::io::Error::new(
+            error.kind(),
+            format!("无法启动终端 {terminal}：{error}"),
+        )
+    })
+}
+
+/// Unix 登录 shell 的 PATH 只探测一次；Windows 上没有该静态。
+#[cfg(unix)]
+static LOGIN_SHELL_PATH: OnceLock<Option<String>> = OnceLock::new();
+
+/// 启动时调用一次：Unix 上把登录 shell 与常见安装目录并入进程 PATH。
+///
+/// macOS 从 Finder、Linux 从桌面入口启动时，进程 PATH 通常只有
+/// `/usr/bin:/bin:`，Homebrew（`/opt/homebrew/bin`）、nvm 与用户级
+/// bin 都不可见；合并后 `locate` 才能找到 node/npx/codex 等命令。
+/// Windows 上为空操作，注册表 PATH 解析路径不变。
+pub fn augment_process_path() {
+    #[cfg(unix)]
+    {
+        let current = std::env::var("PATH").unwrap_or_default();
+        let shell = LOGIN_SHELL_PATH.get_or_init(login_shell_path);
+        let merged = platform_path_from(&current, shell.as_deref());
+        if merged != current {
+            std::env::set_var("PATH", &merged);
+        }
+    }
+}
+
+/// 读取合并后的 PATH，不修改进程环境；Windows 原样返回环境 PATH。
+///
+/// `locate` 用它兜底，保证即使调用方忘了先执行 [`augment_process_path`]
+/// （测试、嵌入场景），Unix 命令解析仍能命中登录 shell 与标准安装目录。
+pub fn platform_path() -> String {
+    let current = std::env::var("PATH").unwrap_or_default();
+    #[cfg(unix)]
+    {
+        let shell = LOGIN_SHELL_PATH.get_or_init(login_shell_path);
+        platform_path_from(&current, shell.as_deref())
+    }
+    #[cfg(not(unix))]
+    {
+        current
+    }
+}
+
+/// 合并顺序：登录 shell PATH → 当前 PATH → 平台固定目录；去重保序。
+#[cfg(any(unix, test))]
+fn platform_path_from(current: &str, shell: Option<&str>) -> String {
+    let mut ordered: Vec<PathBuf> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    let mut push = |value: &str| {
+        for dir in std::env::split_paths(value) {
+            let key = normalize_path_key(&dir);
+            if !key.is_empty() && !seen.contains(&key) {
+                seen.push(key);
+                ordered.push(dir);
+            }
+        }
+    };
+    if let Some(shell) = shell {
+        push(shell);
+    }
+    push(current);
+    #[cfg(unix)]
+    for extra in unix_extra_paths() {
+        push(&extra.to_string_lossy());
+    }
+    std::env::join_paths(ordered)
+        .map(|value| value.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| current.to_string())
+}
+
+/// Windows 路径大小写不敏感且允许尾部反斜杠；Unix 保持原样。
+#[cfg(any(unix, test))]
+fn normalize_path_key(path: &Path) -> String {
+    #[cfg(windows)]
+    {
+        path.to_string_lossy()
+            .to_lowercase()
+            .trim_end_matches('\\')
+            .to_string()
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_string_lossy().into_owned()
+    }
+}
+
+/// Unix 标准安装目录；顺序即查找优先级。
+#[cfg(unix)]
+fn unix_extra_paths() -> Vec<PathBuf> {
+    let mut dirs = vec![
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+        PathBuf::from("/usr/bin"),
+        PathBuf::from("/bin"),
+    ];
+    if let Some(home) = std::env::var_os("HOME") {
+        let home = PathBuf::from(home);
+        dirs.push(home.join(".local").join("bin"));
+        dirs.push(home.join(".cargo").join("bin"));
+    }
+    dirs
+}
+
+/// 读取登录 shell 导出的 PATH；2 秒超时，失败静默。
+///
+/// 直接 `output()` 在 rc 脚本卡住时会拖住启动，因此轮询 `try_wait`
+/// 并按超时终止。只接受单行、非空、含路径分隔符的结果。
+#[cfg(unix)]
+fn login_shell_path() -> Option<String> {
+    use std::io::Read;
+    use std::time::{Duration, Instant};
+
+    let shell = std::env::var("SHELL").ok()?;
+    if shell.trim().is_empty() {
+        return None;
+    }
+    let mut child = std::process::Command::new(&shell)
+        .args(["-lc", "printf %s \"$PATH\""])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(_) => return None,
+        }
+    }
+
+    let mut output = String::new();
+    child.stdout.take()?.read_to_string(&mut output).ok()?;
+    let trimmed = output.trim();
+    if trimmed.is_empty() || trimmed.contains('\n') || !trimmed.contains('/') {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn platform_path_prefers_shell_then_current_and_dedupes() {
+        let shell = std::env::join_paths(["/shell/bin", "/dup/bin"]).unwrap();
+        let current = std::env::join_paths(["/dup/bin", "/current/bin"]).unwrap();
+        let merged = platform_path_from(
+            &current.to_string_lossy(),
+            Some(&shell.to_string_lossy()),
+        );
+        let dirs: Vec<String> = std::env::split_paths(&merged)
+            .map(|dir| dir.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(dirs[0], "/shell/bin");
+        assert_eq!(dirs[1], "/dup/bin");
+        assert_eq!(dirs[2], "/current/bin");
+        assert_eq!(dirs.iter().filter(|dir| *dir == "/dup/bin").count(), 1);
+    }
+
+    #[test]
+    fn platform_path_handles_empty_inputs() {
+        let merged = platform_path_from("", None);
+        #[cfg(windows)]
+        assert_eq!(merged, "");
+        #[cfg(unix)]
+        {
+            let dirs: Vec<PathBuf> = std::env::split_paths(&merged).collect();
+            assert!(dirs.contains(&PathBuf::from("/usr/bin")));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn platform_path_dedupes_windows_path_case() {
+        let merged = platform_path_from("C:\\Tools\\bin;c:\\TOOLS\\BIN", None);
+        let dirs: Vec<PathBuf> = std::env::split_paths(&merged).collect();
+        assert_eq!(dirs.len(), 1, "Windows 路径去重应忽略大小写：{merged}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn platform_path_includes_standard_unix_directories() {
+        let merged = platform_path_from("/custom/bin", None);
+        let dirs: Vec<PathBuf> = std::env::split_paths(&merged).collect();
+        assert!(dirs.contains(&PathBuf::from("/opt/homebrew/bin")));
+        assert!(dirs.contains(&PathBuf::from("/usr/local/bin")));
+        assert!(dirs.contains(&PathBuf::from("/usr/bin")));
+    }
 
     /// 生产代码必须经 `process::command` 创建子进程；测试模块允许直接构造。
     #[test]

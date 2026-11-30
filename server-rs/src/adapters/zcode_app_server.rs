@@ -148,19 +148,7 @@ pub(crate) async fn run(
 
 /// 结束 app-server 及其 MCP/插件子进程；只杀父进程会留下孤儿进程。
 async fn terminate_process_tree(child: &mut Child) {
-    #[cfg(windows)]
-    if let Some(pid) = child.id() {
-        let _ = tokio::time::timeout(
-            Duration::from_secs(2),
-            crate::process::command("taskkill")
-                .args(["/PID", &pid.to_string(), "/T", "/F"])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status(),
-        )
-        .await;
-    }
-    let _ = tokio::time::timeout(Duration::from_secs(2), child.kill()).await;
+    crate::process::terminate_tree(child).await;
 }
 
 /// 审批等待所需的上下文：模式决定自动策略，broker 承载人工选择。

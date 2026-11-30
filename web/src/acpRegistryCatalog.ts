@@ -38,6 +38,8 @@ export interface RegistryPresetValues {
   name: string;
   command: string;
   argsText: string;
+  /** 非空时由表单展示：说明本平台没有可用预设，需要手动填写。 */
+  notice: string | null;
 }
 
 const NPX_COMMANDS = new Set(["npx", "npx.cmd", "npx.exe"]);
@@ -299,7 +301,8 @@ export function resolveEntryUpdateState(
 /**
  * registry 预设点击后写入表单的值。
  * npx 条目：`npx.cmd`（Windows）/ `npx` + `-y <pkg>@<version>` + registry args。
- * 二进制条目：PATH 裸名 + registry args（需本机已安装）。
+ * 二进制条目：Windows 用 PATH 裸名 + registry args；registry 只提供
+ * Windows 二进制时，其他平台留空并提示手动填写，避免预填 `.exe`。
  */
 export function registryPresetValues(
   agent: AcpRegistryAgent,
@@ -311,15 +314,25 @@ export function registryPresetValues(
       name: agent.name,
       command: isWindows ? "npx.cmd" : "npx",
       argsText: ["-y", agent.npx.package, ...agent.npx.args].join("\n"),
+      notice: null,
+    };
+  }
+  if (agent.windowsBinary !== null && isWindows) {
+    return {
+      name: agent.name,
+      command: resolveBinaryCommand(agent.windowsBinary),
+      argsText: agent.windowsBinary.args.join("\n"),
+      notice: null,
     };
   }
   if (agent.windowsBinary !== null) {
     return {
       name: agent.name,
-      command: resolveBinaryCommand(agent.windowsBinary),
-      argsText: agent.windowsBinary.args.join("\n"),
+      command: "",
+      argsText: "",
+      notice: `「${agent.name}」暂未提供本平台预设，请填写本机命令或改用 npx 条目。`,
     };
   }
   // 两者都缺（理论上不会出现）：只预填名称。
-  return { name: agent.name, command: "", argsText: "" };
+  return { name: agent.name, command: "", argsText: "", notice: null };
 }

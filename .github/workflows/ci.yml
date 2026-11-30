@@ -11,8 +11,22 @@ concurrency:
 
 jobs:
   test:
-    name: Test and package (Windows)
-    runs-on: windows-latest
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Windows 负责全量测试与安装包构建；Unix 先做编译与前端检查，
+          # 全量 Rust 测试在 Unix 平台用例补齐后打开（见跨平台计划任务 5）。
+          - os: windows-latest
+            kind: full
+          - os: ubuntu-22.04
+            kind: check
+          - os: macos-15
+            kind: check
+          - os: macos-15-intel
+            kind: check
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
       CARGO_TERM_COLOR: always
@@ -29,6 +43,20 @@ jobs:
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
+
+      # Tauri 2 在 Linux 上通过 pkg-config 查找 webkit2gtk-4.1；
+      # xterm 让终端登录端点测试在无头 runner 上仍能解析并 spawn 宿主。
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            pkg-config \
+            xterm
 
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
@@ -56,20 +84,40 @@ jobs:
           "ZCODE_PERSONAL_PROVIDER_CONFIG_FILE=$path" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Test Rust backend
+        if: matrix.kind == 'full'
         run: npm run test:rust
+
+      # Unix 先验证编译（含测试目标），再跑全量测试；失败清单用于修平台假设。
+      - name: Check Rust backend (Unix)
+        if: matrix.kind == 'check'
+        run: cargo check --all-targets --manifest-path server-rs/Cargo.toml
+
+      - name: Test Rust backend (Unix)
+        if: matrix.kind == 'check'
+        run: npm run test:rust
+
+      # tauri-build 校验 frontendDist；先产出 web/dist 再检查桌面 crate。
+      - name: Build web assets
+        if: matrix.kind == 'check'
+        run: npm run build -w @moon/web
+
+      - name: Check desktop crate
+        if: matrix.kind == 'check'
+        run: cargo check --manifest-path desktop/src-tauri/Cargo.toml
 
       # createUpdaterArtifacts 开启后每次 tauri build 都需要签名私钥；
       # push main 可以读仓库 Secrets（与 release.yml 一致），pull_request
       # （含同仓库 PR）读不到 Secrets，改用内联 config 禁用更新包工件。
       - name: Build desktop installer
-        if: github.event_name == 'push'
+        if: matrix.kind == 'full' && github.event_name == 'push'
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npm run desktop:build
 
       - name: Build desktop (pull_request, no updater artifacts)
-        if: github.event_name == 'pull_request'
+        if: matrix.kind == 'full' && github.event_name == 'pull_request'
+        shell: pwsh
         run: |
           npm run build:shared
           npm run build -w @moon/web
@@ -78,7 +126,7 @@ jobs:
           npm run tauri -- build --config $config
 
       - name: Upload installer
-        if: github.event_name == 'push'
+        if: matrix.kind == 'full' && github.event_name == 'push'
         uses: actions/upload-artifact@v4
         with:
           name: moon-windows-installer

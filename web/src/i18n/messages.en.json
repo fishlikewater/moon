@@ -52,6 +52,7 @@
   "「{0}」尚未检测能力，运行可能失败。\n仍要保存吗？建议先点「立即检测」。": "\"{0}\" has not been capability-checked; the run may fail.\nSave anyway? Try \"Check now\" first.",
   "「{0}」尚未检测能力；探测成功后才能选择模型与会话模式。": "\"{0}\" has not been capability-checked; models and session modes are available only after a successful probe.",
   "「{0}」是空文件": "\"{0}\" is an empty file",
+  "「{0}」暂未提供本平台预设，请填写本机命令或改用 npx 条目。": "\"{0}\" has no preset for this platform yet; enter a local command or use an npx entry.",
   "「{0}」需要本机安装后才能运行；已预填名称与命令「{1}」，请确认 PATH 可用。": "\"{0}\" requires a local installation to run; the name and command \"{1}\" are prefilled. Verify that it is on PATH.",
   "「{0}」已探测：{1} 个模型、{2} 个会话模式。": "\"{0}\" checked: {1} model(s), {2} session mode(s).",
   "「自定义 ACP agent」注册表": "\"Custom ACP agent\" registry",

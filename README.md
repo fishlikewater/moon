@@ -23,12 +23,20 @@ Moon runs as a **Tauri 2 desktop app with an in-process Rust backend**. All data
 
 ## Requirements
 
-- Windows 10/11 x64 with WebView2 (included in current Windows releases) for the prebuilt installer.
+- **Windows 10/11 x64** with WebView2 (included in current Windows releases) for the prebuilt installer.
+- **macOS 11+** on Apple Silicon (`aarch64`) or Intel (`x86_64`).
+- **Linux x64** with WebKitGTK 4.1 (`libwebkit2gtk-4.1`), `libayatana-appindicator3`, and `librsvg2`; Ubuntu 22.04+ / Debian 12+.
 - To build from source: Node.js >= 20.19, npm >= 10, and Rust stable.
 
 ## Installation
 
-Download the latest `Moon_*_x64-setup.exe` from [Releases](https://github.com/fishlikewater/moon/releases) and run it.
+Download the latest release for your platform from [Releases](https://github.com/fishlikewater/moon/releases):
+
+- Windows: `Moon_*_x64-setup.exe`
+- macOS: `Moon_*_aarch64.dmg` (Apple Silicon) or `Moon_*_x64.dmg` (Intel)
+- Linux: `Moon_*.AppImage` or `Moon_*.deb`
+
+macOS builds without Developer ID signing are blocked by Gatekeeper on first launch: right-click the app and choose **Open**, or run `xattr -cr /Applications/Moon.app`. See [`docs/release-signing.md`](docs/release-signing.md) for the signing secrets used by CI.
 
 Moon does not include model access. Install and sign in to at least one supported CLI (`zcode`, `codex`), or register an ACP-compatible CLI in the app.
 

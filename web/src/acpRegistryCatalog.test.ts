@@ -104,6 +104,7 @@ describe("acpRegistryCatalog", () => {
       name: "Claude Code",
       command: "npx.cmd",
       argsText: "-y\n@agentclientprotocol/claude-agent-acp@0.103.0",
+      notice: null,
     });
     expect(registryPresetValues(npxAgent, "Macintosh").command).toBe("npx");
 
@@ -117,7 +118,35 @@ describe("acpRegistryCatalog", () => {
       name: "OpenCode",
       command: "opencode",
       argsText: "acp",
+      notice: null,
     });
+  });
+
+  it("registry 预设：非 Windows 不预填仅 Windows 二进制条目", () => {
+    const binaryAgent = agent({
+      id: "opencode",
+      name: "OpenCode",
+      version: "2.2.6",
+      windowsBinary: { cmd: "./opencode.exe", args: ["acp"] },
+    });
+
+    const mac = registryPresetValues(
+      binaryAgent,
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+    );
+    expect(mac).toEqual({
+      name: "OpenCode",
+      command: "",
+      argsText: "",
+      notice: "「OpenCode」暂未提供本平台预设，请填写本机命令或改用 npx 条目。",
+    });
+
+    const linux = registryPresetValues(
+      binaryAgent,
+      "Mozilla/5.0 (X11; Linux x86_64)",
+    );
+    expect(linux.command).toBe("");
+    expect(linux.notice).toContain("暂未提供本平台预设");
   });
 
   it("条目版本状态：可更新 / 已是最新 / 未锁版本 / 未知包 / 非 npx", () => {

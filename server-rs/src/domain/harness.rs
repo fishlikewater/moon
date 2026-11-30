@@ -120,6 +120,24 @@ fn quote_shell_arg(value: String) -> String {
     }
 }
 
+/// POSIX shell 单引号转义：用于 macOS/Linux 终端登录脚本。
+///
+/// 单引号内除 `'` 外全部原样；`'` 写成 `'\''` 断开再续接，
+/// 保证命令、参数、env 值与工作目录不会被 shell 二次解释。
+pub fn quote_posix_arg(value: &str) -> String {
+    let mut quoted = String::with_capacity(value.len() + 2);
+    quoted.push('\'');
+    for character in value.chars() {
+        if character == '\'' {
+            quoted.push_str("'\\''");
+        } else {
+            quoted.push(character);
+        }
+    }
+    quoted.push('\'');
+    quoted
+}
+
 /// ACP 认证方式类型：`agent` 由客户端调用 `authenticate`，`terminal` 在终端完成。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -387,6 +405,20 @@ pub struct AcpRegistryPayload {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn quote_posix_arg_wraps_and_escapes_single_quotes() {
+        assert_eq!(quote_posix_arg("plain"), "'plain'");
+        assert_eq!(quote_posix_arg(""), "''");
+        assert_eq!(quote_posix_arg("two words"), "'two words'");
+        assert_eq!(quote_posix_arg("it's"), "'it'\\''s'");
+        assert_eq!(
+            quote_posix_arg("line\nbreak"),
+            "'line\nbreak'",
+            "换行在单引号内原样保留"
+        );
+        assert_eq!(quote_posix_arg("$HOME `whoami`"), "'$HOME `whoami`'");
+    }
 
     #[test]
     fn acp_capabilities_defaults_auth_methods_for_old_snapshot() {
