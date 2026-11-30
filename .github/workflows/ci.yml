@@ -87,14 +87,28 @@ jobs:
         if: matrix.kind == 'full'
         run: npm run test:rust
 
-      # Unix 先验证编译（含测试目标），再跑全量测试；失败清单用于修平台假设。
+      # Unix 先验证编译（含测试目标），再跑全量测试；失败清单写进
+      # job summary，匿名查看 run 页面也能读到（日志需登录）。
       - name: Check Rust backend (Unix)
         if: matrix.kind == 'check'
         run: cargo check --all-targets --manifest-path server-rs/Cargo.toml
 
       - name: Test Rust backend (Unix)
         if: matrix.kind == 'check'
-        run: npm run test:rust
+        shell: bash
+        run: |
+          set +e
+          cargo test --manifest-path server-rs/Cargo.toml --no-fail-fast 2>&1 | tee rust-test.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            {
+              echo "### Rust 测试失败清单（Unix）"
+              echo '```'
+              grep -E '^failures:$|^    [A-Za-z0-9_:-]+$' rust-test.log | sort -u | head -80
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
 
       # tauri-build 校验 frontendDist；先产出 web/dist 再检查桌面 crate。
       - name: Build web assets

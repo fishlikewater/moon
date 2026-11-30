@@ -808,13 +808,15 @@ mod tests {
 
     #[test]
     fn join_relative_uses_native_separators() {
-        let joined = join_relative(Path::new("D:\\ZCode"), "resources/glm/zcode.cjs");
+        // 反斜杠只在 Windows 上是分隔符；Unix 用绝对路径验证同样的拼接行为。
+        #[cfg(windows)]
+        let dir = Path::new("D:\\ZCode");
+        #[cfg(not(windows))]
+        let dir = Path::new("/opt/ZCode");
+        let joined = join_relative(dir, "resources/glm/zcode.cjs");
         assert_eq!(
             joined,
-            Path::new("D:\\ZCode")
-                .join("resources")
-                .join("glm")
-                .join("zcode.cjs")
+            dir.join("resources").join("glm").join("zcode.cjs")
         );
         #[cfg(windows)]
         assert!(
