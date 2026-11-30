@@ -45,4 +45,5 @@ codesign -dv /Applications/Moon.app               # Signature=adhoc
 
 - 凭据只放在 GitHub Secrets，不写入仓库、日志或 job summary。
 - 没有凭据不得让 macOS 构建失败；ad-hoc 必须继续产出产物。
+- Apple 变量只在 `APPLE_CERTIFICATE` 非空时写入 `GITHUB_ENV`，且 `Build bundles` 步骤不得直接注入可能为空的 `APPLE_*` secrets：Tauri 对空字符串的 `APPLE_CERTIFICATE` 仍会尝试 `security import`，并以「证书必须是 .p12 或 PEM」失败。
 - Windows/Linux 构建不受 macOS 签名配置影响。
