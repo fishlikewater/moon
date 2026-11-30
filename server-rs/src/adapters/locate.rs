@@ -612,7 +612,9 @@ mod tests {
         let found = match_path_entry(dir.path(), "tool", &extensions).unwrap();
         assert_eq!(found.file_name().unwrap().to_string_lossy(), "tool");
 
-        let only_ext = temp_dir_with(&["tool.cmd"]);
+        // PATHEXT 补全按注入的扩展名精确匹配；文件名大小写与扩展名一致，
+        // 避免依赖 Windows/macOS 的大小写不敏感文件系统。
+        let only_ext = temp_dir_with(&["tool.CMD"]);
         let found = match_path_entry(only_ext.path(), "tool", &extensions).unwrap();
         assert_eq!(
             found.file_name().unwrap().to_string_lossy().to_lowercase(),
