@@ -193,11 +193,11 @@ fn cleanup_stale_login_scripts(dir: &Path) {
 /// Linux 终端模拟器探测顺序：发行版默认 helper 优先，最后 xterm 兜底。
 #[cfg(unix)]
 const LINUX_TERMINALS: &[(&str, &[&str])] = &[
-    ("x-terminal-emulator", &["-e"][..]),
-    ("gnome-terminal", &["--"][..]),
-    ("konsole", &["-e"][..]),
-    ("xfce4-terminal", &["-x"][..]),
-    ("xterm", &["-e"][..]),
+    ("x-terminal-emulator", &["-e"]),
+    ("gnome-terminal", &["--"]),
+    ("konsole", &["-e"]),
+    ("xfce4-terminal", &["-x"]),
+    ("xterm", &["-e"]),
 ];
 
 /// 按探测函数选择终端；返回 (命令, 前置参数)。
@@ -209,7 +209,7 @@ pub fn pick_linux_terminal_with(
         .iter()
         .find(|(program, _)| available(program))
         .copied()
-        .unwrap_or(("xterm", &["-e"][..]))
+        .unwrap_or(("xterm", &["-e"]))
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
