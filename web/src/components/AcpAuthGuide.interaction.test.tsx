@@ -100,7 +100,7 @@ describe("AcpAuthGuide", () => {
     await waitFor(() => {
       expect(loginMock).toHaveBeenCalledWith(7, "qodercli-login");
     });
-    expect(screen.getByText(/已打开终端窗口/)).toBeTruthy();
+    expect(await screen.findByText(/已打开终端窗口/)).toBeTruthy();
   });
 
   it("登录中禁用按钮并显示进行中", async () => {
@@ -157,8 +157,8 @@ describe("AcpAuthGuide", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "尝试自动登录" })[0]);
     await waitFor(() => {
       expect(authenticateMock).toHaveBeenCalledWith(7, "qodercli-login");
+      expect(onAuthenticated).toHaveBeenCalledTimes(1);
     });
-    expect(onAuthenticated).toHaveBeenCalledTimes(1);
   });
 
   it("自动登录失败显示错误且保留终端登录入口", async () => {
