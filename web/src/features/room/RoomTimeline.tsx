@@ -2,7 +2,7 @@ import { Fragment, type RefObject } from "react";
 import type { Message, Room } from "@moon/shared";
 import { shouldShowRoundDivider } from "../../components/collaborationView";
 import type { GroupedMessage, MessageFilter } from "../../components/messageView";
-import { MessageCard } from "./MessageCard";
+import { MessageRow } from "../chat";
 import { ChevronDownIcon } from "./roomIcons";
 
 const MESSAGE_FILTERS: ReadonlyArray<{ key: MessageFilter; label: string }> = [
@@ -179,7 +179,7 @@ export function RoomTimeline({
                 <span>第 {round} 轮</span>
               </div>
             )}
-            <MessageCard
+            <MessageRow
               message={message}
               name={name}
               isContinuation={isContinuation && !showRoundDivider}

@@ -36,6 +36,7 @@ import {
   DirectSideFacts,
   MessageRow,
   projectChatTimeline,
+  useMessageCopyFeedback,
   useDirectDraft,
   type PendingAttachment,
 } from "../features/chat";
@@ -90,6 +91,10 @@ interface DirectMessageProps {
   onLayoutChange: () => void;
 }
 
+const DIRECT_EMPTY_NAMES: ReadonlyMap<number, string> = new Map();
+const DIRECT_EMPTY_MENTIONS: readonly string[] = [];
+const DIRECT_NOOP = () => {};
+
 /** 直聊消息：薄包装共享 MessageRow，保留既有导出与测试入口。 */
 export const DirectMessage = memo(function DirectMessage({
   message,
@@ -99,14 +104,47 @@ export const DirectMessage = memo(function DirectMessage({
   onInspectRun,
   onLayoutChange,
 }: DirectMessageProps) {
+  const {
+    copiedId,
+    copiedLinkId,
+    copyFailedId,
+    copyLinkFailedId,
+    copyText,
+    copyLink,
+  } = useMessageCopyFeedback();
   return (
     <MessageRow
       message={message}
-      agent={agent}
-      runId={runId}
+      name={message.senderType === "user" ? "我" : agent.name}
       isContinuation={isContinuation}
+      isModerator={false}
+      moderatorId={null}
+      agentNameById={DIRECT_EMPTY_NAMES}
+      quoted={undefined}
+      quotedName={null}
+      replyToId={null}
+      mentionNames={DIRECT_EMPTY_MENTIONS}
+      durationMs={null}
+      runId={runId}
       onInspectRun={onInspectRun}
+      onReply={DIRECT_NOOP}
+      onSideChat={DIRECT_NOOP}
+      onCopy={(item) => void copyText(item)}
+      onCopyLink={(item) => void copyLink(item)}
+      onToggleReaction={DIRECT_NOOP}
+      onJumpToMessage={DIRECT_NOOP}
+      copied={copiedId === message.id}
+      copiedLink={copiedLinkId === message.id}
+      copyFailed={copyFailedId === message.id}
+      copyLinkFailed={copyLinkFailedId === message.id}
+      reactionBusy={false}
+      flash={false}
       onLayoutChange={onLayoutChange}
+      canReply={false}
+      canReact={false}
+      canSideChat={false}
+      alwaysShowActions
+      direct
     />
   );
 });

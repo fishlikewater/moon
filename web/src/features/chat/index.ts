@@ -27,3 +27,4 @@ export {
   projectChatTimeline,
 } from "./projection";
 export type { ProjectionInput } from "./projection";
+export { useMessageCopyFeedback } from "./useMessageCopyFeedback";

@@ -7,8 +7,9 @@ import { describe, expect, it } from "vitest";
 
 const stylesDir = path.dirname(fileURLToPath(import.meta.url));
 // F1-1b token 化后的样式内容基线（归一化为 LF 后的 SHA-256）。
+// F1-7 统一消息行后清理孤儿规则（.direct-streaming/.msg-run/.msg-text），基线随之更新。
 const baselineSha256 =
-  "6a0a076aa961d1888b67376e48e882f5c034811fd29d91d0d0f865aced5ac45a";
+  "f75093dfad4a6429b2f541293a8da608ee47c6664d4235e7d0077da50ada5829";
 
 function normalize(value: string): string {
   return value.replace(/\r\n/g, "\n");

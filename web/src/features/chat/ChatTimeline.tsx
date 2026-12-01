@@ -1,9 +1,14 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
-import type { Agent, TimelineEntry } from "@moon/shared";
+import type { Agent, Message, TimelineEntry } from "@moon/shared";
 import { ActivityGroup } from "./ActivityGroup";
 import { MessageRow } from "./MessageRow";
+import { useMessageCopyFeedback } from "./useMessageCopyFeedback";
 import { formatDayLabel } from "./projection";
+
+const NOOP = () => {};
+const EMPTY_NAMES: ReadonlyMap<number, string> = new Map();
+const EMPTY_MENTIONS: readonly string[] = [];
 
 /** 行数达到该值才启用虚拟化；低于阈值保持普通渲染，便于测试与可访问性。 */
 export const VIRTUALIZE_THRESHOLD = 200;
@@ -45,6 +50,12 @@ interface RowViewProps {
   runDurations: Readonly<Record<number, number>>;
   onInspectRun: (runId: number) => void;
   onLayoutChange: () => void;
+  copiedId: number | null;
+  copiedLinkId: number | null;
+  copyFailedId: number | null;
+  copyLinkFailedId: number | null;
+  onCopy: (message: Message) => void;
+  onCopyLink: (message: Message) => void;
 }
 
 function TimelineRowView({
@@ -54,6 +65,12 @@ function TimelineRowView({
   runDurations,
   onInspectRun,
   onLayoutChange,
+  copiedId,
+  copiedLinkId,
+  copyFailedId,
+  copyLinkFailedId,
+  onCopy,
+  onCopyLink,
 }: RowViewProps) {
   if (row.kind === "date") {
     const label = formatDayLabel(row.at, Date.now());
@@ -79,11 +96,36 @@ function TimelineRowView({
   return (
     <MessageRow
       message={row.message}
-      agent={agent}
-      runId={row.runId}
+      name={row.message.senderType === "user" ? "我" : agent.name}
       isContinuation={row.isContinuation}
+      isModerator={false}
+      moderatorId={null}
+      agentNameById={EMPTY_NAMES}
+      quoted={undefined}
+      quotedName={null}
+      replyToId={null}
+      mentionNames={EMPTY_MENTIONS}
+      durationMs={null}
+      runId={row.runId}
       onInspectRun={onInspectRun}
+      onReply={NOOP}
+      onSideChat={NOOP}
+      onCopy={onCopy}
+      onCopyLink={onCopyLink}
+      onToggleReaction={NOOP}
+      onJumpToMessage={NOOP}
+      copied={copiedId === row.message.id}
+      copiedLink={copiedLinkId === row.message.id}
+      copyFailed={copyFailedId === row.message.id}
+      copyLinkFailed={copyLinkFailedId === row.message.id}
+      reactionBusy={false}
+      flash={false}
       onLayoutChange={onLayoutChange}
+      canReply={false}
+      canReact={false}
+      canSideChat={false}
+      alwaysShowActions
+      direct
     />
   );
 }
@@ -123,12 +165,26 @@ export function ChatTimeline({
     }
     onGeometryChange?.();
   }, [virtual, rows.length, totalSize, onGeometryChange]);
+  const {
+    copiedId,
+    copiedLinkId,
+    copyFailedId,
+    copyLinkFailedId,
+    copyText,
+    copyLink,
+  } = useMessageCopyFeedback();
   const rowProps = {
     agent,
     activeRuns,
     runDurations,
     onInspectRun,
     onLayoutChange,
+    copiedId,
+    copiedLinkId,
+    copyFailedId,
+    copyLinkFailedId,
+    onCopy: (message: Message) => void copyText(message),
+    onCopyLink: (message: Message) => void copyLink(message),
   };
 
   return (

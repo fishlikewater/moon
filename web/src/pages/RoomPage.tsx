@@ -28,9 +28,9 @@ import { CleanupDialog } from "../features/room/CleanupDialog";
 import { RoomSidebar } from "../features/room/RoomSidebar";
 import { RoomTimeline } from "../features/room/RoomTimeline";
 import { RoomComposer } from "../features/room/RoomComposer";
-import { MessageCard } from "../features/room/MessageCard";
+import { MessageRow } from "../features/chat";
 import { RoomQueueList } from "../features/room/RoomQueueList";
-export { MessageCard };
+export { MessageRow as MessageCard };
 export { RoomQueueList };
 export type { RoomQueueListProps } from "../features/room/RoomQueueList";
 
