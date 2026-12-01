@@ -92,6 +92,40 @@ describe("roomChatReducer / 消息流", () => {
     expect(state.messages.find((item) => item.id === 2)?.content).toBe("另一条");
   });
 
+  it("2000 条消息上 300 次增量只替换目标消息对象", () => {
+    const history = Array.from({ length: 2000 }, (_, index) =>
+      message({
+        id: index + 1,
+        seq: index + 1,
+        status: "final",
+        content: `第 ${index + 1} 条`,
+      }),
+    );
+    let state = apply(initialRoomChatState, { kind: "history", messages: history });
+    const before = state.messages;
+
+    for (let index = 0; index < 300; index += 1) {
+      state = apply(
+        state,
+        eventAction({
+          type: "message_delta",
+          roomId: ROOM,
+          messageId: 2000,
+          text: ".",
+        }),
+      );
+    }
+
+    expect(state.messages).toHaveLength(2000);
+    expect(state.messages[1999]?.content).toBe(`第 2000 条${".".repeat(300)}`);
+    // 未命中的消息保持同一引用：流式更新是有界替换，不是全表对象重建。
+    for (let index = 0; index < 1999; index += 1) {
+      expect(state.messages[index]).toBe(before[index]);
+    }
+    expect(state.messages[1999]).not.toBe(before[1999]);
+    expect(state.messages).not.toBe(before);
+  });
+
   it("迟到的 message_final 即使正文更短也覆盖 streaming 版本", () => {
     const streamed = message({
       id: 5,
