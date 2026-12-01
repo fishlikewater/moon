@@ -10,6 +10,7 @@
 
 use std::collections::HashMap;
 use std::process::Stdio;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -64,6 +65,7 @@ impl ProtocolError {
 
 pub(crate) async fn run(
     launch: AppServerLaunch,
+    cancel: Option<Arc<AtomicBool>>,
     sender: mpsc::Sender<AppResult<RunEvent>>,
     interactions: Option<Arc<dyn InteractionBroker>>,
 ) -> AppResult<()> {
@@ -116,6 +118,7 @@ pub(crate) async fn run(
 
     let result = super::with_run_timeout(
         launch.timeout,
+        cancel.as_deref(),
         &clock,
         run_session(&launch, &mut stdin, &mut lines, &context),
     )

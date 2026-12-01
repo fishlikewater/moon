@@ -85,7 +85,7 @@ const directEnv = vi.hoisted(() => {
     runIdByMessageId: {},
     runDurations: {} as Record<number, number>,
     activitiesByRun: {} as Record<number, RunActivity[]>,
-    activeRuns: {} as Record<number, { runId: number }>,
+    activeRuns: {} as Record<number, { runId: number; agentId: number }>,
     pendingInteractions: [],
     resolveInteraction: vi.fn(),
     listRef: { current: null },
@@ -151,6 +151,7 @@ const directEnv = vi.hoisted(() => {
   const uploadAttachment = vi.fn(async () => ({ id: 601 }));
   const removeAttachment = vi.fn(async () => {});
   const removeRoom = vi.fn(async () => {});
+  const cancelRun = vi.fn(async (_roomId: number, _runId: number) => ({ id: 41 }));
   return {
     navigate,
     setChrome,
@@ -164,6 +165,7 @@ const directEnv = vi.hoisted(() => {
     uploadAttachment,
     removeAttachment,
     removeRoom,
+    cancelRun,
   };
 });
 
@@ -212,6 +214,10 @@ vi.mock("../api/client", async (importOriginal) => {
       agents: {
         ...actual.api.agents,
         list: async () => [directEnv.agent as Agent],
+      },
+      runs: {
+        ...actual.api.runs,
+        cancel: directEnv.cancelRun,
       },
       messages: {
         ...actual.api.messages,
@@ -569,7 +575,7 @@ describe("DirectChatPage 时间线", () => {
     directEnv.messages[1] = { ...original, runId: 41 };
     directEnv.chat.activitiesByRun = { 41: activities };
     directEnv.chat.runDurations = { 41: 61_000 };
-    directEnv.chat.activeRuns = { 41: { runId: 41 } };
+    directEnv.chat.activeRuns = { 41: { runId: 41, agentId: 1 } };
     try {
       render(<DirectChatPage />);
       await screen.findByRole("textbox");
@@ -583,6 +589,29 @@ describe("DirectChatPage 时间线", () => {
     } finally {
       directEnv.messages[1] = original;
     }
+  });
+  it("运行中点击停止调用取消接口，失败保留运行态并提示", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    directEnv.chat.activeRuns = { 41: { runId: 41, agentId: 1 } };
+    directEnv.cancelRun.mockResolvedValueOnce({ id: 41 });
+    render(<DirectChatPage />);
+    await screen.findByRole("textbox");
+
+    fireEvent.click(screen.getByRole("button", { name: "停止运行" }));
+    await waitFor(() => expect(directEnv.cancelRun).toHaveBeenCalledWith(20, 41));
+
+    directEnv.cancelRun.mockRejectedValueOnce(new Error("停止失败"));
+    fireEvent.click(screen.getByRole("button", { name: "停止运行" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("停止失败");
+    expect(screen.getByRole("button", { name: "停止运行" })).toBeTruthy();
   });
 });
 

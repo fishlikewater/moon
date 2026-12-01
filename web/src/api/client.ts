@@ -665,6 +665,11 @@ export const api = {
     /** 所有运行中的运行；用于侧栏运行点。 */
     active: (): Promise<AgentRun[]> =>
       requestJson<AgentRun[]>("/api/runs/active"),
+    /** 请求停止运行；非 running 运行幂等返回当前记录。 */
+    cancel: (roomId: number, runId: number): Promise<AgentRun> =>
+      requestJson<AgentRun>(`/api/rooms/${roomId}/runs/${runId}/cancel`, {
+        method: "POST",
+      }),
     /** 房间最近运行，按创建时间倒序；活动只在进程内保留。 */
     list: (roomId: number, limit = 20): Promise<AgentRun[]> =>
       requestJson<AgentRun[]>(`/api/rooms/${roomId}/runs?limit=${limit}`),

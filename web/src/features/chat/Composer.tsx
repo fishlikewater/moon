@@ -11,7 +11,7 @@ import type { RoomSuggestion } from "@moon/shared";
 import { formatFileSize } from "../../components/attachmentView";
 import { composerKeyAction } from "../../components/composerKeys";
 import { SuggestedPromptChip } from "../../components/SuggestedPromptChip";
-import { ArrowUpIcon, PaperclipIcon } from "./icons";
+import { ArrowUpIcon, PaperclipIcon, StopIcon } from "./icons";
 
 export interface PendingAttachment {
   key: string;
@@ -36,6 +36,10 @@ export interface ComposerProps {
   sending: boolean;
   uploading: boolean;
   canSend: boolean;
+  /** 当前智能体有运行中的运行；空输入时发送槽显示停止。 */
+  running: boolean;
+  stopping: boolean;
+  onStop: () => void;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
 }
 
@@ -62,9 +66,15 @@ export function Composer({
   sending,
   uploading,
   canSend,
+  running,
+  stopping,
+  onStop,
   textareaRef,
 }: ComposerProps) {
   const attachmentInputRef = useRef<HTMLInputElement | null>(null);
+  // 有草稿或附件时优先发送；空输入才把同一槽位让给停止。
+  const showStop =
+    running && draft.trim() === "" && pendingAttachments.length === 0;
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
     onKeyDown(event);
@@ -169,15 +179,28 @@ export function Composer({
           rows={1}
           disabled={sending}
         />
-        <button
-          type="submit"
-          className="composer-send"
-          title={uploading ? "上传中…" : sending ? "发送中…" : "发送"}
-          aria-label={uploading ? "上传中" : sending ? "发送中" : "发送"}
-          disabled={!canSend}
-        >
-          <ArrowUpIcon />
-        </button>
+        {showStop ? (
+          <button
+            type="button"
+            className="composer-send composer-stop"
+            title={stopping ? "停止中…" : "停止运行"}
+            aria-label={stopping ? "停止中…" : "停止运行"}
+            onClick={onStop}
+            disabled={stopping}
+          >
+            <StopIcon />
+          </button>
+        ) : (
+          <button
+            type="submit"
+            className="composer-send"
+            title={uploading ? "上传中…" : sending ? "发送中…" : "发送"}
+            aria-label={uploading ? "上传中" : sending ? "发送中" : "发送"}
+            disabled={!canSend}
+          >
+            <ArrowUpIcon />
+          </button>
+        )}
       </div>
       <div className="composer-actions">
         <span className="composer-hint">

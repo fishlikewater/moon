@@ -17,7 +17,7 @@ pub mod zcode_app_server;
 pub mod zcode_config;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -166,6 +166,9 @@ pub struct PauseGuard<'a> {
     clock: &'a RunClock,
 }
 
+/// 取消检查间隔；与运行总时长上限共用同一轮询节奏。
+const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(250);
+
 impl Drop for PauseGuard<'_> {
     fn drop(&mut self) {
         self.clock.resume();
@@ -173,8 +176,11 @@ impl Drop for PauseGuard<'_> {
 }
 
 /// 用总时长上限包裹一次协议运行；等待人工审批的暂停时间不计入上限。
+///
+/// 传入取消标志时每 250ms 检查一次；命中后立即结束等待，调用方随后终止子进程。
 pub(crate) async fn with_run_timeout<F, T>(
     timeout: Option<Duration>,
+    cancel: Option<&AtomicBool>,
     clock: &RunClock,
     future: F,
 ) -> AppResult<T>
@@ -182,11 +188,26 @@ where
     F: std::future::Future<Output = AppResult<T>>,
 {
     let Some(limit) = timeout else {
-        return future.await;
+        let Some(cancel) = cancel else {
+            return future.await;
+        };
+        tokio::pin!(future);
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(AppError::harness_run_failed("运行已停止"));
+            }
+            tokio::select! {
+                result = &mut future => return result,
+                _ = tokio::time::sleep(CANCEL_POLL_INTERVAL) => {}
+            }
+        }
     };
     let started = Instant::now();
     tokio::pin!(future);
     loop {
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(AppError::harness_run_failed("运行已停止"));
+        }
         let elapsed = started.elapsed().saturating_sub(clock.paused());
         if elapsed >= limit {
             return Err(AppError::harness_run_failed(format!(
@@ -196,7 +217,7 @@ where
         }
         let remaining = limit - elapsed;
         let tick = remaining
-            .min(Duration::from_millis(250))
+            .min(CANCEL_POLL_INTERVAL)
             .max(Duration::from_millis(1));
         tokio::select! {
             result = &mut future => return result,
@@ -263,7 +284,7 @@ mod tests {
     #[tokio::test]
     async fn with_run_timeout_reports_limit_and_termination() {
         let clock = RunClock::new();
-        let error = with_run_timeout(Some(Duration::from_millis(20)), &clock, async {
+        let error = with_run_timeout(Some(Duration::from_millis(20)), None, &clock, async {
             tokio::time::sleep(Duration::from_secs(5)).await;
             Ok(())
         })
@@ -285,7 +306,7 @@ mod tests {
     #[tokio::test]
     async fn with_run_timeout_excludes_paused_time() {
         let clock = RunClock::new();
-        let result = with_run_timeout(Some(Duration::from_millis(150)), &clock, async {
+        let result = with_run_timeout(Some(Duration::from_millis(150)), None, &clock, async {
             let pause = clock.pause();
             tokio::time::sleep(Duration::from_millis(400)).await;
             drop(pause);
@@ -295,13 +316,64 @@ mod tests {
         assert!(result.is_ok(), "暂停期间的等待不应计入运行上限");
 
         let clock = RunClock::new();
-        let error = with_run_timeout(Some(Duration::from_millis(150)), &clock, async {
+        let error = with_run_timeout(Some(Duration::from_millis(150)), None, &clock, async {
             tokio::time::sleep(Duration::from_millis(400)).await;
             Ok(())
         })
         .await
         .expect_err("未暂停时同样时长必须超时");
         assert!(error.message.contains("运行超过"), "{}", error.message);
+    }
+
+    #[tokio::test]
+    async fn with_run_timeout_stops_on_cancel() {
+        let clock = RunClock::new();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancel);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            flag.store(true, Ordering::Relaxed);
+        });
+
+        let started = Instant::now();
+        let error = with_run_timeout(None, Some(cancel.as_ref()), &clock, async {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            Ok(())
+        })
+        .await
+        .expect_err("取消后应结束等待");
+
+        assert!(started.elapsed() < Duration::from_secs(1), "取消应立即生效");
+        assert!(error.message.contains("运行已停止"), "{}", error.message);
+    }
+
+    /// 生产默认配置带有总时长上限（1800 秒）；取消必须在等待上限前生效，
+    /// 否则适配器会保留子进程直到超时。该分支与 `timeout=None` 分开覆盖。
+    #[tokio::test]
+    async fn with_run_timeout_stops_on_cancel_with_limit() {
+        let clock = RunClock::new();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancel);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            flag.store(true, Ordering::Relaxed);
+        });
+
+        let started = Instant::now();
+        let error = with_run_timeout(
+            Some(Duration::from_secs(30)),
+            Some(cancel.as_ref()),
+            &clock,
+            async {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                Ok(())
+            },
+        )
+        .await
+        .expect_err("有总时长上限时取消也必须结束等待");
+
+        assert!(started.elapsed() < Duration::from_secs(1), "取消应立即生效");
+        assert!(error.message.contains("运行已停止"), "{}", error.message);
     }
 }
 

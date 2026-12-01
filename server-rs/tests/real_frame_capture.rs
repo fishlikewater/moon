@@ -323,7 +323,7 @@ async fn run_with_broker_and_collect(
     broker: Arc<dyn InteractionBroker>,
 ) -> Vec<RunEvent> {
     let mut events = Vec::new();
-    let mut stream = adapter.run_with_interactions(input, Some(broker));
+    let mut stream = adapter.run_with_interactions(input, Some(broker), None);
     while let Some(item) = stream.next().await {
         match item {
             Ok(event) => events.push(event),

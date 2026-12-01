@@ -12,6 +12,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -462,9 +464,24 @@ impl HarnessAdapter for CodexAdapter {
     }
 
     fn run(&self, input: RunInput) -> EventStream {
+        self.start(input, None)
+    }
+
+    fn run_with_interactions(
+        &self,
+        input: RunInput,
+        _interactions: Option<Arc<dyn crate::domain::interaction::InteractionBroker>>,
+        cancel: Option<Arc<AtomicBool>>,
+    ) -> EventStream {
+        self.start(input, cancel)
+    }
+}
+
+impl CodexAdapter {
+    fn start(&self, input: RunInput, cancel: Option<Arc<AtomicBool>>) -> EventStream {
         let (sender, receiver) = mpsc::channel(128);
         tokio::spawn(async move {
-            if let Err(error) = run_codex(input, sender.clone()).await {
+            if let Err(error) = run_codex(input, cancel, sender.clone()).await {
                 let _ = sender.send(Err(error)).await;
             }
         });
@@ -474,6 +491,7 @@ impl HarnessAdapter for CodexAdapter {
 
 async fn run_codex(
     input: RunInput,
+    cancel: Option<Arc<AtomicBool>>,
     sender: mpsc::Sender<AppResult<RunEvent>>,
 ) -> AppResult<()> {
     let home_plan = plan_codex_home(input.session.as_ref())?;
@@ -549,7 +567,11 @@ async fn run_codex(
     let mut lines = BufReader::new(stdout).lines();
     let clock = super::RunClock::new();
 
-    let read_result = super::with_run_timeout(input.timeout, &clock, async {
+    let read_result = super::with_run_timeout(
+        input.timeout,
+        cancel.as_deref(),
+        &clock,
+        async {
         let mut reported_session = false;
         let mut failure: Option<String> = None;
 

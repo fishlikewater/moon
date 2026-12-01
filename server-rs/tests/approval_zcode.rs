@@ -315,7 +315,7 @@ async fn collect(
     broker: Option<Arc<dyn InteractionBroker>>,
 ) -> Vec<RunEvent> {
     let mut events = Vec::new();
-    let mut stream = adapter.run_with_interactions(input, broker);
+    let mut stream = adapter.run_with_interactions(input, broker, None);
     while let Some(item) = stream.next().await {
         events.push(item.expect("假 app-server 不应返回错误"));
     }

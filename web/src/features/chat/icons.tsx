@@ -128,3 +128,17 @@ export function ArrowUpIcon() {
     </svg>
   );
 }
+
+export function StopIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      stroke="none"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <rect x="7" y="7" width="10" height="10" rx="1.6" />
+    </svg>
+  );
+}

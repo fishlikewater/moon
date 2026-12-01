@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -88,6 +89,8 @@ use crate::store::{AgentStore, MessageStore, RoomStore, RunStore};
 
 /// 流式占位消息落库节流间隔。
 const STREAM_FLUSH_INTERVAL_MS: u64 = 60;
+/// 运行取消检查间隔；适配器内部使用同一节奏。
+const RUN_CANCEL_POLL: Duration = Duration::from_millis(250);
 /// 推理片段合并阈值。
 const REASONING_CHUNK_CHARS: usize = 600;
 /// 阶段总结的最小字符数。
@@ -230,11 +233,28 @@ pub struct ChatService {
     suggestions: Option<Arc<crate::services::suggestions::SuggestionService>>,
     agent_profiles: Arc<AgentProfileService>,
     activity: Arc<RunActivityRegistry>,
+    /// 运行中运行的取消标志；运行结束由 RAII guard 移除。
+    cancellations: Arc<Mutex<HashMap<i64, Arc<AtomicBool>>>>,
     /// 由 AppState 在构造后注入；避免 ChatService ↔ DiscussionService 的初始化环。
     discussion_service: Arc<RwLock<Option<Weak<DiscussionService>>>>,
     task_service: Arc<RwLock<Option<Weak<TaskService>>>>,
     collaborations: Arc<RwLock<Option<Arc<CollaborationService>>>>,
     orchestrator: Arc<RwLock<Option<Weak<OrchestratorEngine>>>>,
+}
+
+/// 运行结束（含提前返回）时移除取消注册。
+struct CancelGuard {
+    cancellations: Arc<Mutex<HashMap<i64, Arc<AtomicBool>>>>,
+    run_id: i64,
+}
+
+impl Drop for CancelGuard {
+    fn drop(&mut self) {
+        self.cancellations
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&self.run_id);
+    }
 }
 
 impl ChatService {
@@ -259,6 +279,7 @@ impl ChatService {
             suggestions: options.suggestions,
             agent_profiles: options.agent_profiles,
             activity: Arc::new(RunActivityRegistry::default()),
+            cancellations: Arc::new(Mutex::new(HashMap::new())),
             discussion_service: Arc::new(RwLock::new(None)),
             task_service: Arc::new(RwLock::new(None)),
             collaborations: Arc::new(RwLock::new(None)),
@@ -322,6 +343,47 @@ impl ChatService {
     /// 所有仍在运行的运行记录；供侧栏读取跨房间运行态。
     pub async fn list_active_runs(&self) -> AppResult<Vec<AgentRun>> {
         self.runs.list_by_status(RunStatus::Running).await
+    }
+
+    /// 请求停止运行；非 running 的运行幂等返回当前记录，跨房间/不存在 404。
+    pub async fn cancel_run(&self, raw_room_id: &str, raw_run_id: &str) -> AppResult<AgentRun> {
+        let room_id = parse_id_label(raw_room_id, "房间")?;
+        self.require_room(room_id).await?;
+        let run_id = parse_id_label(raw_run_id, "运行")?;
+        let Some(run) = self.runs.get_by_id(run_id).await? else {
+            return Err(AppError::not_found(format!("运行不存在：{run_id}")));
+        };
+        if run.room_id != room_id {
+            return Err(AppError::not_found(format!("运行不存在：{run_id}")));
+        }
+        if run.status != RunStatus::Running {
+            return Ok(run);
+        }
+        if let Some(flag) = self
+            .cancellations
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(&run_id)
+        {
+            flag.store(true, Ordering::Relaxed);
+        }
+        Ok(run)
+    }
+
+    /// 注册运行取消标志；guard 在运行结束时移除注册，避免表无限增长。
+    fn begin_cancel(&self, run_id: i64) -> (Arc<AtomicBool>, CancelGuard) {
+        let flag = Arc::new(AtomicBool::new(false));
+        self.cancellations
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(run_id, Arc::clone(&flag));
+        (
+            flag,
+            CancelGuard {
+                cancellations: Arc::clone(&self.cancellations),
+                run_id,
+            },
+        )
     }
 
     /// 单次运行详情；跨房间访问与不存在统一返回 404。
@@ -1249,6 +1311,7 @@ impl ChatService {
                 model_price_micros,
             })
             .await?;
+        let (cancel_flag, _cancel_guard) = self.begin_cancel(run.id);
         let placeholder = self
             .messages
             .append(AppendMessageInput {
@@ -1325,6 +1388,7 @@ impl ChatService {
         let mut checkpoint_workspace: Option<std::path::PathBuf> = None;
         let mut checkpoint_before: Option<String> = None;
         let adapter = (self.adapter_factory)(agent);
+        let mut cancelled = false;
         match adapter {
             Err(error) => {
                 failure = Some((classify_app_error(&error), error.message));
@@ -1395,8 +1459,26 @@ impl ChatService {
                 let broker: Arc<dyn crate::domain::interaction::InteractionBroker> =
                     Arc::new(interactions.clone());
                 let mut pending_interactions: HashMap<String, InteractionRequest> = HashMap::new();
-                let mut stream = adapter.run_with_interactions(input, Some(broker));
-                while let Some(item) = stream.next().await {
+                let mut stream = adapter.run_with_interactions(
+                    input,
+                    Some(broker),
+                    Some(Arc::clone(&cancel_flag)),
+                );
+                let mut cancel_tick = tokio::time::interval(RUN_CANCEL_POLL);
+                loop {
+                    let item = tokio::select! {
+                        item = stream.next() => item,
+                        _ = cancel_tick.tick() => {
+                            if cancel_flag.load(Ordering::Relaxed) {
+                                cancelled = true;
+                                break;
+                            }
+                            continue;
+                        }
+                    };
+                    let Some(item) = item else {
+                        break;
+                    };
                     let event = match item {
                         Ok(event) => event,
                         Err(error) => {
@@ -1631,6 +1713,11 @@ impl ChatService {
                         }
                     }
                 }
+                // 适配器可能先于轮询结束（例如收到取消后自行返回）；
+                // 统一以取消标志判定终态，避免写成成功或失败。
+                if cancel_flag.load(Ordering::Relaxed) {
+                    cancelled = true;
+                }
                 // 运行结束清理残留审批；等待中的 future 会按取消返回。
                 interactions.finish();
             }
@@ -1658,6 +1745,75 @@ impl ChatService {
         } else {
             String::new()
         };
+
+        if cancelled {
+            writer.flush().await;
+            let stopped_content = if content.trim().is_empty() {
+                "（已停止）".to_string()
+            } else {
+                content
+            };
+            let stopped_message = self
+                .messages
+                .update(
+                    current_message.id,
+                    UpdateMessageInput {
+                        content: Some(stopped_content.clone()),
+                        status: Some(MessageStatus::Final),
+                        kind: Some(MessageKind::Reply),
+                    },
+                )
+                .await?
+                .unwrap_or_else(|| {
+                    apply_message_update(
+                        &current_message,
+                        &stopped_content,
+                        MessageStatus::Final,
+                        MessageKind::Reply,
+                    )
+                });
+            let stopped_run = self
+                .runs
+                .finish(
+                    run.id,
+                    crate::store::runs::FinishRunInput {
+                        status: RunStatus::Interrupted,
+                        result: Some(stopped_content),
+                        error: Some("运行已停止".to_string()),
+                        failure_kind: Some(RunFailureKind::Interrupted),
+                    },
+                )
+                .await?
+                .unwrap_or_else(|| run.clone());
+            self.broadcast(room_id, RoomEvent::MessageFinal {
+                room_id,
+                message: stopped_message,
+            });
+            let system_collaboration = collaboration.as_ref().map(|value| {
+                MessageCollaboration {
+                    batch_id: value.batch_id,
+                    round: value.round,
+                    role: CollaborationMessageRole::System,
+                }
+            });
+            self.post_system_message(
+                room_id,
+                &format!("已停止智能体「{}」的运行", agent.name),
+                task_id,
+                discussion.clone(),
+                system_collaboration,
+            )
+            .await?;
+            tracing::info!(
+                event = "agent_run_cancelled",
+                room_id,
+                agent_id = agent.id,
+                run_id = run.id,
+                duration_ms = started_at.elapsed().as_millis() as u64,
+                "agent run cancelled"
+            );
+            return Ok(stopped_run);
+        }
 
         if failure.is_none() && content.trim().is_empty() {
             failure = Some((

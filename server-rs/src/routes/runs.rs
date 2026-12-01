@@ -25,6 +25,10 @@ pub fn router() -> Router<AppState> {
             get(list_interactions).post(resolve_interaction),
         )
         .route(
+            "/api/rooms/{id}/runs/{run_id}/cancel",
+            axum::routing::post(cancel_run),
+        )
+        .route(
             "/api/rooms/{id}/runs/{run_id}/changes",
             get(get_run_changes),
         )
@@ -67,6 +71,14 @@ async fn list_interactions(
     let room_id = parse_id(&id)?;
     let run_id = parse_id(&run_id)?;
     Ok(Json(state.interactions.list(room_id, run_id)))
+}
+
+/// 请求停止运行；非 running 幂等返回当前记录。
+async fn cancel_run(
+    State(state): State<AppState>,
+    Path((id, run_id)): Path<(String, String)>,
+) -> AppResult<Json<AgentRun>> {
+    Ok(Json(state.chat.cancel_run(&id, &run_id).await?))
 }
 
 /// 该运行的文件改动；无检查点时返回 `availability=unavailable`。

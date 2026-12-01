@@ -13,6 +13,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -450,15 +451,16 @@ impl HarnessAdapter for ZcodeAdapter {
     }
 
     fn run(&self, input: RunInput) -> EventStream {
-        self.start(input, None)
+        self.start(input, None, None)
     }
 
     fn run_with_interactions(
         &self,
         input: RunInput,
         interactions: Option<Arc<dyn crate::domain::interaction::InteractionBroker>>,
+        cancel: Option<Arc<AtomicBool>>,
     ) -> EventStream {
-        self.start(input, interactions)
+        self.start(input, interactions, cancel)
     }
 }
 
@@ -467,10 +469,11 @@ impl ZcodeAdapter {
         &self,
         input: RunInput,
         interactions: Option<Arc<dyn crate::domain::interaction::InteractionBroker>>,
+        cancel: Option<Arc<AtomicBool>>,
     ) -> EventStream {
         let (sender, receiver) = mpsc::channel(128);
         tokio::spawn(async move {
-            if let Err(error) = run_zcode(input, sender.clone(), interactions).await {
+            if let Err(error) = run_zcode(input, cancel, sender.clone(), interactions).await {
                 let _ = sender.send(Err(error)).await;
             }
         });
@@ -480,6 +483,7 @@ impl ZcodeAdapter {
 
 async fn run_zcode(
     input: RunInput,
+    cancel: Option<Arc<AtomicBool>>,
     sender: mpsc::Sender<AppResult<RunEvent>>,
     interactions: Option<Arc<dyn crate::domain::interaction::InteractionBroker>>,
 ) -> AppResult<()> {
@@ -490,13 +494,14 @@ async fn run_zcode(
         .ok()
         .is_some_and(|value| value.trim().eq_ignore_ascii_case("cli"))
     {
-        return run_zcode_cli(input, sender).await;
+        return run_zcode_cli(input, cancel, sender).await;
     }
-    run_zcode_app_server(input, sender, interactions).await
+    run_zcode_app_server(input, cancel, sender, interactions).await
 }
 
 async fn run_zcode_app_server(
     input: RunInput,
+    cancel: Option<Arc<AtomicBool>>,
     sender: mpsc::Sender<AppResult<RunEvent>>,
     interactions: Option<Arc<dyn crate::domain::interaction::InteractionBroker>>,
 ) -> AppResult<()> {
@@ -547,7 +552,8 @@ async fn run_zcode_app_server(
         model_selection,
         timeout: input.timeout,
     };
-    let result = crate::adapters::zcode_app_server::run(launch, sender, interactions).await;
+    let result =
+        crate::adapters::zcode_app_server::run(launch, cancel, sender, interactions).await;
     drop(model_override);
     drop(session_plan);
     result
@@ -555,6 +561,7 @@ async fn run_zcode_app_server(
 
 async fn run_zcode_cli(
     input: RunInput,
+    cancel: Option<Arc<AtomicBool>>,
     sender: mpsc::Sender<AppResult<RunEvent>>,
 ) -> AppResult<()> {
     // 只有真正复用 harness 会话时才可省略已投递的 system prompt；
@@ -653,7 +660,11 @@ async fn run_zcode_cli(
     let mut saw_final = false;
     let clock = super::RunClock::new();
 
-    let read_result = super::with_run_timeout(input.timeout, &clock, async {
+    let read_result = super::with_run_timeout(
+        input.timeout,
+        cancel.as_deref(),
+        &clock,
+        async {
         let mut reported_session = false;
         loop {
             match lines.next_line().await {

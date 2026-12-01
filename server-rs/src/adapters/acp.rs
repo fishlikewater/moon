@@ -101,15 +101,16 @@ impl crate::adapters::HarnessAdapter for AcpAdapter {
     }
 
     fn run(&self, input: RunInput) -> EventStream {
-        self.start(input, None)
+        self.start(input, None, None)
     }
 
     fn run_with_interactions(
         &self,
         input: RunInput,
         interactions: Option<Arc<dyn InteractionBroker>>,
+        cancel: Option<Arc<AtomicBool>>,
     ) -> EventStream {
-        self.start(input, interactions)
+        self.start(input, interactions, cancel)
     }
 }
 
@@ -118,6 +119,7 @@ impl AcpAdapter {
         &self,
         input: RunInput,
         interactions: Option<Arc<dyn InteractionBroker>>,
+        cancel: Option<Arc<AtomicBool>>,
     ) -> EventStream {
         let (sender, receiver) = mpsc::channel(128);
         let store = self.store.clone();
@@ -127,7 +129,10 @@ impl AcpAdapter {
             let result = match custom_harness_id {
                 Some(id) => match store.get_by_id(id).await {
                     Ok(Some(harness)) => {
-                        run_with_harness(&harness, &providers, input, &sender, interactions).await
+                        run_with_harness(
+                            &harness, &providers, input, &sender, interactions, cancel,
+                        )
+                        .await
                     }
                     Ok(None) => Err(AppError::harness_run_failed(format!(
                         "自定义 ACP agent 不存在：{id}"
@@ -153,6 +158,7 @@ async fn run_with_harness(
     input: RunInput,
     sender: &mpsc::Sender<AppResult<RunEvent>>,
     interactions: Option<Arc<dyn InteractionBroker>>,
+    cancel: Option<Arc<AtomicBool>>,
 ) -> AppResult<()> {
     // 供应商注入在 spawn 前解析：绑定失效直接失败，不发请求不启动进程。
     // 可桥接的 agent 会生成隔离配置；其余保持纯 env 注入。
@@ -229,6 +235,7 @@ async fn run_with_harness(
     let clock = super::RunClock::new();
     let result = super::with_run_timeout(
         input.timeout,
+        cancel.as_deref(),
         &clock,
         run_protocol(
             &input,

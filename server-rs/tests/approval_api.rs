@@ -63,6 +63,7 @@ impl HarnessAdapter for ApprovalAdapter {
         &self,
         _input: RunInput,
         interactions: Option<Arc<dyn InteractionBroker>>,
+        _cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     ) -> EventStream {
         let broker = interactions.expect("服务层必须为运行注入 broker");
         let request = pending_request();

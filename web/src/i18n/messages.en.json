@@ -785,6 +785,7 @@
   "跳转到被回复的消息": "Jump to the replied message",
   "停止讨论": "Stop discussion",
   "停止委派": "Stop delegation",
+  "停止运行": "Stop run",
   "停止中…": "Stopping…",
   "图片": "Image",
   "图片加载失败：{0}（{1}）": "Failed to load image: {0} ({1})",

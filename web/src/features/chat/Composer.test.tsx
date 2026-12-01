@@ -23,6 +23,9 @@ function baseProps(overrides: Partial<ComposerProps> = {}): ComposerProps {
     sending: false,
     uploading: false,
     canSend: true,
+    running: false,
+    stopping: false,
+    onStop: () => {},
     textareaRef: createRef<HTMLTextAreaElement>(),
     ...overrides,
   };
@@ -114,6 +117,45 @@ describe("Composer", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "关闭建议" }));
     expect(onDismissSuggestion).toHaveBeenCalledTimes(1);
+  });
+
+  it("运行中空输入时发送槽显示停止按钮", () => {
+    const onStop = vi.fn();
+    renderComposer({ draft: "", running: true, canSend: false, onStop });
+
+    const stop = screen.getByRole("button", { name: "停止运行" });
+    fireEvent.click(stop);
+    expect(onStop).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "发送" })).toBeNull();
+  });
+
+  it("运行中有草稿或附件时仍显示发送", () => {
+    renderComposer({ draft: "继续问", running: true });
+    expect(screen.queryByRole("button", { name: "停止运行" })).toBeNull();
+    expect(screen.getByRole("button", { name: "发送" })).toBeTruthy();
+
+    cleanup();
+    renderComposer({
+      draft: "",
+      running: true,
+      pendingAttachments: [
+        {
+          key: "a",
+          file: new File(["x"], "报告.txt", { type: "text/plain" }),
+          previewUrl: null,
+        },
+      ],
+    });
+    expect(screen.queryByRole("button", { name: "停止运行" })).toBeNull();
+  });
+
+  it("停止中禁用停止按钮", () => {
+    renderComposer({ draft: "", running: true, stopping: true });
+
+    const stop = screen.getByRole("button", {
+      name: "停止中…",
+    }) as HTMLButtonElement;
+    expect(stop.disabled).toBe(true);
   });
 
   it("发送中或不可发送时禁用输入与提交", () => {

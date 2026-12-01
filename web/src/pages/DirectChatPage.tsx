@@ -147,6 +147,7 @@ export default function DirectChatPage() {
   const [historyCursor, setHistoryCursor] = useState(-1);
   const [sending, setSending] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const [composerError, setComposerError] = useState<string | null>(null);
   const [pendingAttachments, setPendingAttachments] = useState<
     PendingAttachment[]
@@ -192,6 +193,7 @@ export default function DirectChatPage() {
   });
   const {
     messages,
+    activeRuns,
     runningCount,
     announcement,
     unseenCount,
@@ -210,6 +212,14 @@ export default function DirectChatPage() {
     runDurations,
     activitiesByRun,
   } = chat;
+
+  const activeRun = useMemo(
+    () =>
+      agent === null
+        ? undefined
+        : Object.values(activeRuns).find((run) => run.agentId === agent.id),
+    [activeRuns, agent],
+  );
 
   const displayMessages = useMemo(
     () => [...messages, ...visibleOptimisticMessages(optimisticMessages)],
@@ -626,6 +636,22 @@ export default function DirectChatPage() {
     }
   };
 
+  const stopRun = async () => {
+    if (roomId === null || stopping || activeRun === undefined) {
+      return;
+    }
+    setStopping(true);
+    setComposerError(null);
+    try {
+      await api.runs.cancel(roomId, activeRun.runId);
+    } catch (cause) {
+      // 停止失败不本地清除运行态；让用户看到错误后重试。
+      setComposerError(errorMessage(cause));
+    } finally {
+      setStopping(false);
+    }
+  };
+
   const submitClear = async () => {
     if (roomId === null || clearing) {
       return;
@@ -808,6 +834,9 @@ export default function DirectChatPage() {
             onDismissSuggestion={dismissSuggestion}
             sending={sending}
             uploading={uploading}
+            running={activeRun !== undefined}
+            stopping={stopping}
+            onStop={() => void stopRun()}
             canSend={canSendDirectMessage(
               draft,
               pendingAttachments.length,
