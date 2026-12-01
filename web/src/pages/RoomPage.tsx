@@ -4,10 +4,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type ChangeEvent,
-  type ClipboardEvent,
-  type DragEvent,
-  type FormEvent,
   type KeyboardEvent,
 } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -23,17 +19,7 @@ import type {
   RoomFiles,
 } from "@moon/shared";
 import { api, errorMessage } from "../api/client";
-import {
-  SendKeyTracker,
-  sendSignature,
-  uploadAndSendMessage,
-} from "../api/sendMessage";
 import ApprovalCard from "../components/ApprovalCard";
-import { composerKeyAction } from "../components/composerKeys";
-import {
-  buildPromptHistory,
-  stepPromptHistory,
-} from "../components/composerHistory";
 import {
   nextRoomSideTab,
   persistRoomSideTab,
@@ -43,8 +29,6 @@ import {
 import { canEditQueueJob } from "../components/queueView";
 import {
   DEFAULT_ATTACHMENT_LIMITS,
-  filterPendingFiles,
-  isImageAttachment,
   type AttachmentLimits,
 } from "../components/attachmentView";
 import {
@@ -70,6 +54,7 @@ import {
   isResumableDiscussion,
 } from "../components/discussionView";
 import { useRoomChat } from "../hooks/useRoomChat";
+import { useRoomComposer } from "../hooks/useRoomComposer";
 import {
   HistoryIcon,
   PanelIcon,
@@ -79,10 +64,7 @@ import {
 import { CleanupDialog } from "../features/room/CleanupDialog";
 import { RoomSidebar } from "../features/room/RoomSidebar";
 import { RoomTimeline } from "../features/room/RoomTimeline";
-import {
-  RoomComposer,
-  type RoomPendingAttachment,
-} from "../features/room/RoomComposer";
+import { RoomComposer } from "../features/room/RoomComposer";
 import { MessageCard } from "../features/room/MessageCard";
 import { RoomQueueList } from "../features/room/RoomQueueList";
 export { MessageCard };
@@ -98,72 +80,6 @@ interface MemberView {
   id: number;
   name: string;
   builtinRole: Agent["builtinRole"];
-}
-
-interface CompletionOption {
-  key: string;
-  label: string;
-  description: string;
-  insert: string;
-}
-
-interface ModeratorCommand {
-  name: string;
-  description: string;
-  template: string;
-}
-
-/** `/` 命令只是一段可直接编辑的提示词模板，不读取工作区或执行命令。 */
-const MODERATOR_COMMANDS: readonly ModeratorCommand[] = [
-  {
-    name: "计划",
-    description: "拆解目标、验收标准与验证方式",
-    template:
-      "请为当前目标制定执行计划：\n- 目标：\n- 验收标准：\n- 验证方式：\n- 分工建议：\n",
-  },
-  {
-    name: "委派",
-    description: "安排成员并写清预期产出",
-    template:
-      "请安排合适的成员执行，并写清每位成员的预期产出、验收标准与复核方式。\n",
-  },
-  {
-    name: "总结",
-    description: "汇总进展、风险与下一步",
-    template: "请总结当前进展、已完成项、未完成项、风险与下一步。\n",
-  },
-  {
-    name: "评审",
-    description: "安排复核并给出验收证据",
-    template:
-      "请安排成员复核当前产出，对照验收标准给出通过/不通过结论与可核对证据。\n",
-  },
-];
-
-/**
- * 找出光标前正在输入的 `@成员` 或 `/命令` token。
- *
- * 只识别以 @ 或 / 开头的连续非空白 token，避免把邮箱、路径等误判为补全。
- */
-export function findCompletionTrigger(
-  text: string,
-  cursor: number,
-): { kind: "mention" | "command"; start: number; end: number; query: string } | null {
-  const clamped = Math.max(0, Math.min(cursor, text.length));
-  const before = text.slice(0, clamped);
-  let start = before.length;
-  while (start > 0 && !/\s/.test(before[start - 1] ?? "")) {
-    start -= 1;
-  }
-  const token = before.slice(start);
-
-  if (token.startsWith("@")) {
-    return { kind: "mention", start, end: clamped, query: token.slice(1) };
-  }
-  if (token.startsWith("/")) {
-    return { kind: "command", start, end: clamped, query: token.slice(1) };
-  }
-  return null;
 }
 
 // 合并与房间过滤属于聊天状态机（useRoomChat），这里保留原导出位置。
@@ -187,17 +103,6 @@ export default function RoomPage() {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
-  const [cursor, setCursor] = useState(0);
-  const [historyCursor, setHistoryCursor] = useState(-1);
-  const [completionIndex, setCompletionIndex] = useState(0);
-  const [completionDismissed, setCompletionDismissed] = useState(false);
-  const [sending, setSending] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [composerError, setComposerError] = useState<string | null>(null);
-  const [pendingAttachments, setPendingAttachments] = useState<
-    RoomPendingAttachment[]
-  >([]);
   const [attachmentLimits, setAttachmentLimits] = useState<AttachmentLimits>(
     DEFAULT_ATTACHMENT_LIMITS,
   );
@@ -243,7 +148,6 @@ export default function RoomPage() {
   const [files, setFiles] = useState<RoomFiles | null>(null);
   const [filesError, setFilesError] = useState<string | null>(null);
   const [sideTab, setSideTab] = useState<RoomSideTab>(() => readRoomSideTab());
-  const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [copiedMessageId, setCopiedMessageId] = useState<number | null>(null);
   const [copiedLinkMessageId, setCopiedLinkMessageId] = useState<number | null>(
     null,
@@ -251,19 +155,13 @@ export default function RoomPage() {
   const [reactionBusyId, setReactionBusyId] = useState<number | null>(null);
   const [flashMessageId, setFlashMessageId] = useState<number | null>(null);
   const [messageNotice, setMessageNotice] = useState<string | null>(null);
+  const [composerResetToken, setComposerResetToken] = useState(0);
 
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const cleanupInputRef = useRef<HTMLInputElement | null>(null);
   const sideCloseRef = useRef<HTMLButtonElement | null>(null);
   const sideToggleRef = useRef<HTMLButtonElement | null>(null);
   const sidebarWasOpenRef = useRef(false);
-  const attachmentInputRef = useRef<HTMLInputElement | null>(null);
-  const attachmentKeyRef = useRef(0);
-  const pendingAttachmentsRef = useRef<RoomPendingAttachment[]>([]);
   const reactionBusyRef = useRef<number | null>(null);
-  const queueEditDraftBackup = useRef("");
-  const historyDraftRef = useRef("");
-  const sendKeysRef = useRef(new SendKeyTracker());
 
   // 重同步后只重拉讨论/委派快照，避免整页 loading 闪烁；两者都按 updatedAt 单调接受。
   const refreshRoomState = useCallback(async () => {
@@ -373,20 +271,6 @@ export default function RoomPage() {
     return () => window.clearTimeout(timer);
   }, [flashMessageId]);
 
-  useEffect(() => {
-    pendingAttachmentsRef.current = pendingAttachments;
-  }, [pendingAttachments]);
-
-  // 离开房间时释放仍未发送的图片预览 URL。
-  useEffect(() => {
-    return () => {
-      for (const attachment of pendingAttachmentsRef.current) {
-        if (attachment.previewUrl !== null) {
-          URL.revokeObjectURL(attachment.previewUrl);
-        }
-      }
-    };
-  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -459,7 +343,7 @@ export default function RoomPage() {
     setQueueEditSaving(false);
     setPromotingQueueJobId(null);
     setQueuePauseBusy(false);
-    setReplyTo(null);
+    setComposerResetToken((token) => token + 1);
     setCopiedMessageId(null);
     setReactionBusyId(null);
     setFlashMessageId(null);
@@ -652,71 +536,6 @@ export default function RoomPage() {
 
   const discussionRunning = discussion?.status === "running";
 
-  const clearPendingAttachments = useCallback(() => {
-    for (const attachment of pendingAttachmentsRef.current) {
-      if (attachment.previewUrl !== null) {
-        URL.revokeObjectURL(attachment.previewUrl);
-      }
-    }
-    setPendingAttachments([]);
-  }, []);
-
-  const addAttachments = useCallback(
-    (files: FileList | File[]) => {
-      if (sending || discussionRunning) {
-        return;
-      }
-      const { accepted, errors } = filterPendingFiles(
-        pendingAttachmentsRef.current.length,
-        Array.from(files),
-        attachmentLimits,
-      );
-      setComposerError(errors.length > 0 ? errors.join("；") : null);
-      if (accepted.length === 0) {
-        return;
-      }
-      const next = accepted.map((file) => {
-        attachmentKeyRef.current += 1;
-        return {
-          key: `${Date.now()}-${attachmentKeyRef.current}`,
-          file,
-          previewUrl: isImageAttachment(file.type)
-            ? URL.createObjectURL(file)
-            : null,
-        } satisfies RoomPendingAttachment;
-      });
-      setPendingAttachments((current) => [...current, ...next]);
-    },
-    [attachmentLimits, discussionRunning, sending],
-  );
-
-  const removePendingAttachment = (key: string) => {
-    const target = pendingAttachmentsRef.current.find(
-      (attachment) => attachment.key === key,
-    );
-    if (target?.previewUrl != null) {
-      URL.revokeObjectURL(target.previewUrl);
-    }
-    setPendingAttachments((current) =>
-      current.filter((attachment) => attachment.key !== key),
-    );
-  };
-
-  const handleComposerPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    const files = event.clipboardData.files;
-    if (files.length > 0) {
-      event.preventDefault();
-      addAttachments(files);
-    }
-  };
-
-  const handleComposerDrop = (event: DragEvent<HTMLFormElement>) => {
-    if (event.dataTransfer.files.length === 0) {
-      return;
-    }
-    event.preventDefault();
-    addAttachments(event.dataTransfer.files);
-  };
   const discussionParticipantNames =
     discussion === null
       ? ""
@@ -832,6 +651,24 @@ export default function RoomPage() {
     members.find((member) => member.builtinRole === "moderator") ?? null;
   // 上下文估算优先用内置主持人；没有主持人时用第一位成员。
   const contextAgentId = builtinModerator?.id ?? members[0]?.id ?? null;
+
+  const composer = useRoomComposer({
+    roomId,
+    members,
+    discussionRunning,
+    editingQueueJobId,
+    setEditingQueueJobId,
+    queueEditSaving,
+    setQueueEditSaving,
+    attachmentLimits,
+    dismissSuggestion,
+    messages,
+    mergeMessage,
+    reloadMessages,
+    refreshQueue,
+    onNotice: setMessageNotice,
+    resetToken: composerResetToken,
+  });
 
   useEffect(() => {
     if (roomId === null || contextAgentId === null) {
@@ -971,30 +808,13 @@ export default function RoomPage() {
     if (!canEditQueueJob(job, message) || message === undefined) {
       return;
     }
-    queueEditDraftBackup.current = draft;
     setEditingQueueJobId(job.id);
-    setDraft(message.content);
-    setHistoryCursor(-1);
-    historyDraftRef.current = "";
-    setReplyTo(null);
-    setComposerError(null);
-    setCompletionDismissed(true);
-    clearPendingAttachments();
-    window.requestAnimationFrame(() => {
-      const textarea = textareaRef.current;
-      if (textarea !== null) {
-        textarea.focus();
-        textarea.setSelectionRange(message.content.length, message.content.length);
-      }
-    });
+    composer.beginQueueJobEdit(message);
   };
 
   const cancelQueueJobEdit = () => {
     setEditingQueueJobId(null);
-    setDraft(queueEditDraftBackup.current);
-    setHistoryCursor(-1);
-    historyDraftRef.current = "";
-    setComposerError(null);
+    composer.restoreAfterQueueJobEdit();
   };
 
   const promoteQueueJob = async (jobId: number) => {
@@ -1028,12 +848,6 @@ export default function RoomPage() {
       focusSideTab(next);
     }
   };
-
-  const startReply = useCallback((message: Message) => {
-    setReplyTo(message);
-    setMessageNotice(null);
-    textareaRef.current?.focus();
-  }, []);
 
   // 边聊：复用或创建成员直聊，把引用原文交给直聊 composer 预填。
   const startSideChat = useCallback(
@@ -1148,10 +962,6 @@ export default function RoomPage() {
     setFlashMessageId(messageId);
   }, []);
 
-  const promptHistory = useMemo(
-    () => buildPromptHistory(messages),
-    [messages],
-  );
 
   const runningRuns = useMemo(
     () =>
@@ -1176,259 +986,6 @@ export default function RoomPage() {
     [visibleMessages],
   );
 
-  const trigger = useMemo(
-    () => findCompletionTrigger(draft, cursor),
-    [draft, cursor],
-  );
-
-  const completionOptions = useMemo<CompletionOption[]>(() => {
-    if (trigger === null) {
-      return [];
-    }
-    const query = trigger.query.trim().toLowerCase();
-
-    if (trigger.kind === "mention") {
-      return members
-        .filter((member) => member.name.toLowerCase().includes(query))
-        .map((member) => ({
-          key: `mention-${member.id}`,
-          label: `@${member.name}`,
-          description:
-            member.builtinRole === "moderator"
-              ? "内置主持人 · 自动接管或编排"
-              : "房间成员",
-          insert: `@${member.name} `,
-        }));
-    }
-
-    return MODERATOR_COMMANDS.filter(
-      (command) =>
-        command.name.toLowerCase().includes(query) ||
-        command.description.toLowerCase().includes(query),
-    ).map((command) => ({
-      key: `command-${command.name}`,
-      label: `/${command.name}`,
-      description: command.description,
-      insert: command.template,
-    }));
-  }, [trigger, members]);
-
-  const completionOpen =
-    trigger !== null && !completionDismissed && completionOptions.length > 0;
-  const activeCompletionIndex = Math.min(
-    completionIndex,
-    Math.max(0, completionOptions.length - 1),
-  );
-
-  const commitDraft = (value: string, nextCursor: number) => {
-    setDraft(value);
-    setCursor(nextCursor);
-    setCompletionDismissed(false);
-    setCompletionIndex(0);
-    requestAnimationFrame(() => {
-      const textarea = textareaRef.current;
-      if (textarea !== null) {
-        textarea.focus();
-        textarea.setSelectionRange(nextCursor, nextCursor);
-      }
-    });
-  };
-
-  const insertMention = (name: string) => {
-    const next =
-      draft === ""
-        ? `@${name} `
-        : `${draft.replace(/\s*$/, " ")}@${name} `;
-    commitDraft(next, next.length);
-  };
-
-  const applyCompletion = (option: CompletionOption) => {
-    if (trigger === null) {
-      return;
-    }
-    const next = `${draft.slice(0, trigger.start)}${option.insert}${draft.slice(trigger.end)}`;
-    commitDraft(next, trigger.start + option.insert.length);
-  };
-
-  const handleComposerChange = (
-    event: ChangeEvent<HTMLTextAreaElement>,
-  ): void => {
-    setDraft(event.target.value);
-    setCursor(event.target.selectionStart);
-    setCompletionDismissed(false);
-    setCompletionIndex(0);
-    setHistoryCursor(-1);
-  };
-
-  const handleComposerKeyDown = (
-    event: KeyboardEvent<HTMLTextAreaElement>,
-  ): void => {
-    const historyAllowed =
-      !event.shiftKey &&
-      !event.nativeEvent.isComposing &&
-      !completionOpen &&
-      editingQueueJobId === null;
-    if (historyAllowed && event.key === "ArrowUp") {
-      // 首次进入要求输入为空；已在历史中时继续向上，不受回填文本影响。
-      const canStartHistory = draft === "" && pendingAttachments.length === 0;
-      if (historyCursor >= 0 || canStartHistory) {
-        if (historyCursor < 0) {
-          historyDraftRef.current = draft;
-        }
-        const step = stepPromptHistory(
-          promptHistory,
-          historyCursor,
-          historyDraftRef.current,
-          "up",
-        );
-        if (step !== null) {
-          event.preventDefault();
-          setHistoryCursor(step.cursor);
-          commitDraft(step.text, step.text.length);
-          return;
-        }
-      }
-    }
-    if (
-      historyAllowed &&
-      event.key === "ArrowDown" &&
-      historyCursor >= 0
-    ) {
-      const step = stepPromptHistory(
-        promptHistory,
-        historyCursor,
-        historyDraftRef.current,
-        "down",
-      );
-      if (step !== null) {
-        event.preventDefault();
-        setHistoryCursor(step.cursor);
-        commitDraft(step.text, step.text.length);
-        return;
-      }
-    }
-    const keyAction = composerKeyAction({
-      key: event.key,
-      shiftKey: event.shiftKey,
-      isComposing: event.nativeEvent.isComposing,
-      completionOpen,
-    });
-    if (keyAction === "send") {
-      event.preventDefault();
-      event.currentTarget.form?.requestSubmit();
-      return;
-    }
-    if (keyAction === "completion") {
-      event.preventDefault();
-      const option = completionOptions[activeCompletionIndex];
-      if (option !== undefined) {
-        applyCompletion(option);
-      }
-      return;
-    }
-    if (keyAction === "newline" || !completionOpen) {
-      return;
-    }
-
-    if (event.key === "ArrowDown") {
-      event.preventDefault();
-      setCompletionIndex((current) =>
-        (current + 1) % completionOptions.length,
-      );
-      return;
-    }
-    if (event.key === "ArrowUp") {
-      event.preventDefault();
-      setCompletionIndex(
-        (current) =>
-          (current - 1 + completionOptions.length) %
-          completionOptions.length,
-      );
-      return;
-    }
-    if (event.key === "Tab") {
-      event.preventDefault();
-      const option = completionOptions[activeCompletionIndex];
-      if (option !== undefined) {
-        applyCompletion(option);
-      }
-      return;
-    }
-    if (event.key === "Escape") {
-      event.preventDefault();
-      setCompletionDismissed(true);
-    }
-  };
-
-  const send = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (roomId === null || sending || discussionRunning) {
-      return;
-    }
-    if (editingQueueJobId !== null) {
-      const content = draft.trim();
-      if (content === "" || queueEditSaving) {
-        return;
-      }
-      setQueueEditSaving(true);
-      setComposerError(null);
-      try {
-        await api.rooms.patchQueueJob(roomId, editingQueueJobId, content);
-        setEditingQueueJobId(null);
-        setDraft("");
-        setHistoryCursor(-1);
-        historyDraftRef.current = "";
-        refreshQueue();
-        await reloadMessages();
-      } catch (cause) {
-        setComposerError(errorMessage(cause));
-      } finally {
-        setQueueEditSaving(false);
-      }
-      return;
-    }
-    const content = draft.trim();
-    const attachments = pendingAttachmentsRef.current;
-    if (content === "" && attachments.length === 0) {
-      return;
-    }
-
-    setSending(true);
-    setUploading(attachments.length > 0);
-    setComposerError(null);
-    const files = attachments.map((attachment) => attachment.file);
-    const replyToId = replyTo?.id ?? null;
-    const idempotencyKey = sendKeysRef.current.keyFor(
-      sendSignature(content, files, replyToId),
-    );
-    try {
-      const userMessage = await uploadAndSendMessage(
-        {
-          upload: api.attachments.upload,
-          send: api.messages.send,
-          remove: api.attachments.remove,
-        },
-        roomId,
-        content,
-        files,
-        { replyToId, idempotencyKey },
-      );
-      sendKeysRef.current.clear();
-      mergeMessage(userMessage);
-      refreshQueue();
-      setDraft("");
-      setHistoryCursor(-1);
-      historyDraftRef.current = "";
-      setReplyTo(null);
-      clearPendingAttachments();
-    } catch (cause) {
-      setComposerError(errorMessage(cause));
-    } finally {
-      setUploading(false);
-      setSending(false);
-    }
-  };
-
   if (loading || historyLoading) {
     return (
       <section className="page">
@@ -1449,13 +1006,6 @@ export default function RoomPage() {
       </section>
     );
   }
-
-  /** 点击建议：填入草稿、聚焦输入框并关闭建议条。 */
-  const applySuggestion = (text: string) => {
-    setDraft(text);
-    dismissSuggestion();
-    requestAnimationFrame(() => textareaRef.current?.focus());
-  };
 
   return (
     <section className="page room-page page-fixed">
@@ -1561,7 +1111,7 @@ export default function RoomPage() {
             reactionBusyId={reactionBusyId}
             flashMessageId={flashMessageId}
             onInspectRun={openRunPage}
-            onReply={startReply}
+            onReply={composer.startReply}
             onSideChat={startSideChat}
             onCopy={copyMessage}
             onCopyLink={copyMessageLink}
@@ -1574,9 +1124,9 @@ export default function RoomPage() {
             onSelect={resolveInteraction}
           />
 
-          {composerError !== null && (
+          {composer.composerError !== null && (
             <p className="banner error" role="alert">
-              {composerError}
+              {composer.composerError}
             </p>
           )}
 
@@ -1590,33 +1140,35 @@ export default function RoomPage() {
             editingQueueJobId={editingQueueJobId}
             queueEditSaving={queueEditSaving}
             onCancelQueueJobEdit={cancelQueueJobEdit}
-            attachmentInputRef={attachmentInputRef}
-            onFilesPicked={(files) => addAttachments(files)}
-            pendingAttachments={pendingAttachments}
-            onRemoveAttachment={removePendingAttachment}
-            sending={sending}
+            attachmentInputRef={composer.attachmentInputRef}
+            onFilesPicked={composer.addAttachments}
+            pendingAttachments={composer.pendingAttachments}
+            onRemoveAttachment={composer.removePendingAttachment}
+            sending={composer.sending}
             suggestion={suggestion}
-            onUseSuggestion={applySuggestion}
+            onUseSuggestion={composer.applySuggestion}
             onDismissSuggestion={dismissSuggestion}
             discussionRunning={discussionRunning}
-            replyTo={replyTo}
-            replyToName={replyTo === null ? "" : senderName(replyTo)}
-            onCancelReply={() => setReplyTo(null)}
-            textareaRef={textareaRef}
-            draft={draft}
-            onChange={handleComposerChange}
-            onKeyDown={handleComposerKeyDown}
-            onPaste={handleComposerPaste}
-            onCursorChange={setCursor}
-            onSubmit={send}
-            onDrop={handleComposerDrop}
+            replyTo={composer.replyTo}
+            replyToName={
+              composer.replyTo === null ? "" : senderName(composer.replyTo)
+            }
+            onCancelReply={() => composer.setReplyTo(null)}
+            textareaRef={composer.textareaRef}
+            draft={composer.draft}
+            onChange={composer.handleComposerChange}
+            onKeyDown={composer.handleComposerKeyDown}
+            onPaste={composer.handleComposerPaste}
+            onCursorChange={composer.setCursor}
+            onSubmit={composer.send}
+            onDrop={composer.handleComposerDrop}
             room={room}
-            completionOpen={completionOpen}
-            completionKind={trigger?.kind ?? null}
-            completionOptions={completionOptions}
-            activeCompletionIndex={activeCompletionIndex}
-            onApplyCompletion={applyCompletion}
-            uploading={uploading}
+            completionOpen={composer.completionOpen}
+            completionKind={composer.completionKind}
+            completionOptions={composer.completionOptions}
+            activeCompletionIndex={composer.activeCompletionIndex}
+            onApplyCompletion={composer.applyCompletion}
+            uploading={composer.uploading}
             builtinModeratorName={builtinModerator?.name ?? null}
           />
         </div>
@@ -1677,7 +1229,7 @@ export default function RoomPage() {
           filesError={filesError}
           onRefreshFiles={() => void refreshFiles()}
           onFilesError={setFilesError}
-          onInsertMention={insertMention}
+          onInsertMention={composer.insertMention}
         />
       </div>
 

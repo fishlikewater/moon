@@ -59,7 +59,7 @@ export interface RoomComposerProps {
   builtinModeratorName: string | null;
 }
 
-/** 房间输入区：附件、建议、回复、补全与发送按钮；状态与请求由页面持有。 */
+/** 房间输入区：附件、建议、回复、补全与发送按钮；状态与请求由 useRoomComposer 持有。 */
 export function RoomComposer({
   editingQueueJobId,
   queueEditSaving,
