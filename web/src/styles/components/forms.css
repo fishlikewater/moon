@@ -2,7 +2,7 @@
 .form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 16px;
+  gap: var(--space-3) var(--space-4);
 }
 
 .form-span-2 {
@@ -17,7 +17,7 @@
 
 .field {
   display: grid;
-  gap: 6px;
+  gap: var(--space-1-5);
   min-width: 0;
   /* 网格行被相邻较高字段拉伸时，内容保持自然高度，避免选择框被拉高下移。 */
   align-content: start;
@@ -25,7 +25,7 @@
 
 .field-label {
   color: var(--color-text-secondary);
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-weight: 600;
 }
 
@@ -34,14 +34,14 @@
 .field textarea,
 .input {
   width: 100%;
-  min-height: 40px;
-  padding: 9px 12px;
+  min-height: var(--control-height);
+  padding: 9px var(--space-3);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--text-base);
   color: var(--color-text);
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   transition: border-color var(--duration-fast) var(--ease),
     box-shadow var(--duration-fast) var(--ease);
 }
@@ -89,12 +89,12 @@
 
 .field-hint {
   color: var(--color-text-muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .field-error {
   color: var(--color-danger-strong);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 /* 完全访问模式的风险提示：比普通 hint 更醒目，但不抢占表单主操作。 */
@@ -108,7 +108,7 @@
   display: block;
   margin-top: 2px;
   color: var(--color-text-muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .form-stack {

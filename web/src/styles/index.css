@@ -12,6 +12,7 @@
 @import "./components/sessions.css";
 @import "./components/feedback.css";
 @import "./components/approval.css";
+@import "./components/ui.css";
 @import "./pages/agents.css";
 @import "./pages/rooms.css";
 @import "./pages/chat/layout.css";

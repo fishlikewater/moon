@@ -6,9 +6,9 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const stylesDir = path.dirname(fileURLToPath(import.meta.url));
-// 拆分前单文件样式表归一化为 LF 后的 SHA-256。
-const legacySha256 =
-  "ad6866cd2bec844f7ddcf10d1a38c0d4555232d9295a3a9e080b74dd2768ec0a";
+// F1-1b token 化后的样式内容基线（归一化为 LF 后的 SHA-256）。
+const baselineSha256 =
+  "65fb702612decf1744e1b8d9ec763c043cd199d3f04c8bf3c15636766a09e07c";
 
 function normalize(value: string): string {
   return value.replace(/\r\n/g, "\n");
@@ -41,7 +41,7 @@ function cssFiles(dir: string): string[] {
 }
 
 describe("styles split", () => {
-  it("concatenated_css_matches_legacy_hash", () => {
+  it("concatenated_css_matches_baseline_hash", () => {
     const files = importedFiles();
     expect(files.length).toBeGreaterThan(0);
 
@@ -52,7 +52,7 @@ describe("styles split", () => {
       .update(normalize(concatenated), "utf8")
       .digest("hex");
 
-    expect(hash).toBe(legacySha256);
+    expect(hash).toBe(baselineSha256);
   });
 
   it("all_css_files_are_imported_once", () => {

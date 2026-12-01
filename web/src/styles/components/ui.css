@@ -1,0 +1,166 @@
+/* ===== 设计系统控件补充样式 ===== */
+
+/* 图标按钮：正方形触达区，视觉复用 .btn 的变体与状态。 */
+.btn-icon {
+  width: var(--control-height);
+  min-height: var(--control-height);
+  padding: 0;
+  border-radius: var(--radius-control);
+}
+
+.btn-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* Tabs：容器 + 可选中标签 + 面板。 */
+.tabs {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  background: var(--color-surface-muted);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--color-text);
+  background: var(--color-surface);
+}
+
+.tab[aria-selected="true"] {
+  color: var(--color-primary-deep);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.tab:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.tab-count {
+  min-width: 18px;
+  padding: 0 var(--space-1-5);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.6;
+  color: var(--color-text-secondary);
+  text-align: center;
+  background: var(--color-surface-muted);
+  border-radius: var(--radius-pill);
+}
+
+.tab-panel {
+  padding-top: var(--space-3);
+}
+
+.tab-panel[hidden] {
+  display: none;
+}
+
+/* Tip：轻量 tooltip，跟随锚点上方/下方。 */
+.tip-anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.tip-bubble {
+  position: absolute;
+  left: 50%;
+  z-index: 60;
+  max-width: 240px;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--color-code-fg);
+  white-space: normal;
+  background: var(--color-code-bg);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-float);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.tip-top {
+  bottom: calc(100% + var(--space-2));
+}
+
+.tip-bottom {
+  top: calc(100% + var(--space-2));
+}
+
+/* Card header：标题与操作并排。 */
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.card-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* Banner 色调：全部复用现有语义 token，暗色主题自动适配。 */
+.banner-info {
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent-border);
+}
+
+.banner-success {
+  color: var(--color-success);
+  background: var(--status-done-bg);
+  border-color: var(--color-success);
+}
+
+.banner-warning {
+  color: var(--status-progress-fg);
+  background: var(--status-progress-bg);
+  border-color: var(--status-progress-fg);
+}
+
+.banner-error {
+  color: var(--color-danger-strong);
+  background: var(--color-danger-soft);
+  border-color: var(--color-danger-border);
+}
+
+.banner-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.banner-dismiss {
+  margin-left: auto;
+}
+
+.banner-dismiss .btn-icon {
+  width: 28px;
+  min-height: 28px;
+}
+
+.banner-action {
+  margin-left: var(--space-2);
+}

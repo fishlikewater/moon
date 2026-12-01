@@ -8,7 +8,7 @@
 }
 
 .card-title {
-  font-size: 15px;
+  font-size: var(--text-md);
   font-weight: 650;
 }
 
@@ -17,8 +17,8 @@
   align-items: center;
   gap: 5px;
   min-height: 22px;
-  padding: 2px 8px;
-  font-size: 12px;
+  padding: 2px var(--space-2);
+  font-size: var(--text-xs);
   font-weight: 600;
   line-height: 1.6;
   color: var(--color-text-secondary);
@@ -54,8 +54,8 @@
 .acp-onboarding-steps {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin: 8px 0 0;
+  gap: var(--space-1-5);
+  margin: var(--space-2) 0 0;
   padding-left: 20px;
   color: var(--color-text-secondary);
 }
@@ -63,8 +63,8 @@
 .status-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 1px 8px;
+  gap: var(--space-1);
+  padding: 1px var(--space-2);
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
