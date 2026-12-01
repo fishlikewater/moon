@@ -15,7 +15,12 @@ import AgentsPage from "./AgentsPage";
 
 vi.mock("../api/client", () => ({
   api: {
-    agents: { list: vi.fn(), remove: vi.fn() },
+    agents: {
+      list: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      remove: vi.fn(),
+    },
     apiProviders: { list: vi.fn() },
     customHarnesses: { list: vi.fn() },
     harnesses: { models: vi.fn() },
@@ -47,6 +52,8 @@ function LocationProbe() {
 
 function renderPage(agents: Agent[]) {
   vi.mocked(api.agents.list).mockResolvedValue(agents);
+  vi.mocked(api.agents.create).mockResolvedValue(agent());
+  vi.mocked(api.agents.update).mockResolvedValue(agent());
   vi.mocked(api.agents.remove).mockResolvedValue(undefined);
   vi.mocked(api.apiProviders.list).mockResolvedValue([]);
   vi.mocked(api.customHarnesses.list).mockResolvedValue([]);
@@ -87,6 +94,8 @@ function menuLabels(menu: HTMLElement): (string | undefined)[] {
 describe("AgentsPage 右键菜单", () => {
   beforeEach(() => {
     vi.mocked(api.agents.list).mockReset();
+    vi.mocked(api.agents.create).mockReset();
+    vi.mocked(api.agents.update).mockReset();
     vi.mocked(api.agents.remove).mockReset();
     vi.mocked(api.apiProviders.list).mockReset();
     vi.mocked(api.customHarnesses.list).mockReset();
@@ -166,6 +175,64 @@ describe("AgentsPage 右键菜单", () => {
         ) as HTMLTextAreaElement
       ).value,
     ).toBe("回答并给出结论。");
+  });
+
+  it("Esc 关闭编辑对话框并归还焦点", async () => {
+    renderPage([agent()]);
+
+    const editButton = await screen.findByRole("button", {
+      name: "编辑智能体 小助手",
+    });
+    editButton.focus();
+    fireEvent.click(editButton);
+
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(editButton);
+  });
+
+  it("保存中 Esc 与关闭按钮不关闭对话框", async () => {
+    let resolveUpdate: (value: Agent) => void = () => {};
+    renderPage([agent()]);
+    vi.mocked(api.agents.update).mockImplementation(
+      () =>
+        new Promise<Agent>((resolve) => {
+          resolveUpdate = resolve;
+        }),
+    );
+
+    const menu = await openItemMenu("小助手");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "编辑" }));
+    const dialog = await screen.findByRole("dialog");
+
+    const form = dialog.querySelector("form");
+    expect(form).not.toBeNull();
+    fireEvent.submit(form as HTMLFormElement);
+
+    await waitFor(() => expect(api.agents.update).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(
+        (
+          within(dialog).getByRole("button", {
+            name: "保存中…",
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(true),
+    );
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.getByRole("dialog")).toBeTruthy();
+
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "关闭智能体表单" }),
+    );
+    expect(screen.getByRole("dialog")).toBeTruthy();
+
+    resolveUpdate(agent());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("删除复用确认与接口调用", async () => {

@@ -796,3 +796,6 @@ export function useAgentForm({
     reprobeError,
   };
 }
+
+/** 表单控制器：模态组件接收 useAgentForm 的完整返回。 */
+export type AgentFormController = ReturnType<typeof useAgentForm>;
