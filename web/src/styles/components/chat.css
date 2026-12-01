@@ -1,0 +1,144 @@
+/* 直聊会话时间线：日期分隔、用户/智能体行与运行活动组。 */
+
+.timeline-day {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  margin: var(--space-2) 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.timeline-day::before,
+.timeline-day::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--color-border);
+}
+
+.timeline-day span {
+  flex: none;
+  padding: 2px var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+}
+
+/* 智能体消息占满正文宽度；用户消息靠右形成气泡。 */
+.msg.is-agent {
+  align-self: stretch;
+  width: 100%;
+  max-width: 100%;
+}
+
+.msg.is-agent .msg-body {
+  flex: 1 1 auto;
+}
+
+.msg.is-user {
+  align-self: flex-end;
+  flex-direction: row-reverse;
+}
+
+.msg.is-user .msg-body {
+  align-items: flex-end;
+}
+
+/* 用户消息保留右侧气泡；智能体消息保持全宽正文。 */
+.msg.is-user .msg-body > .markdown-body,
+.msg.is-user .msg-body > .msg-text {
+  max-width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-primary-border);
+  border-radius: var(--radius-md) var(--space-1) var(--radius-md)
+    var(--radius-md);
+  background: var(--color-primary-soft);
+  color: var(--color-primary-deep);
+}
+
+/* 一次运行的活动组：默认折叠，运行中露出最近 5 条。 */
+.activity-group {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.activity-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-muted);
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+.activity-summary:hover {
+  border-color: var(--color-border-strong);
+}
+
+.activity-summary:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.activity-toggle {
+  flex: none;
+  color: var(--color-primary);
+}
+
+.activity-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+  padding: 0 0 0 var(--space-3);
+  list-style: none;
+}
+
+.activity-item {
+  min-width: 0;
+  padding-left: var(--space-2);
+  border-left: 2px solid var(--color-primary-border, var(--color-border));
+}
+
+.activity-title {
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.activity-detail {
+  margin: var(--space-1) 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 虚拟化时间线：行绝对定位，按测量高度铺排；间距由行内边距模拟。 */
+.message-list.is-virtual {
+  display: block;
+}
+
+.chat-virtual {
+  position: relative;
+  width: 100%;
+}
+
+.chat-virtual-row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  padding-bottom: var(--space-3);
+}

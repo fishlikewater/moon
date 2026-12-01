@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { Message, RoomEvent, RoomState } from "@moon/shared";
+import type {
+  Message,
+  RoomEvent,
+  RoomState,
+  RunActivity,
+} from "@moon/shared";
 import {
   initialRoomChatState,
   mergeMessages,
@@ -43,6 +48,17 @@ function eventAction(
     roomId: ROOM,
     atBottom,
     now,
+  };
+}
+
+function activityAction(payload: RoomEvent): RoomChatAction {
+  return {
+    kind: "event",
+    event: payload,
+    roomId: ROOM,
+    atBottom: true,
+    now: 1_000,
+    collectActivities: true,
   };
 }
 
@@ -783,5 +799,123 @@ describe("roomChatReducer / 建议下一提示", () => {
     const dismissed = apply(pending, { kind: "dismiss_suggestion" });
     expect(dismissed.suggestion).toBeNull();
     expect(dismissed.pendingSuggestion).toBeNull();
+  });
+});
+
+function activity(
+  runId: number,
+  seq: number,
+  title = `动作 ${seq}`,
+): RunActivity {
+  return {
+    runId,
+    seq,
+    kind: "tool",
+    title,
+    detail: null,
+    at: seq,
+  };
+}
+
+describe("roomChatReducer / 运行活动", () => {
+  it("同一运行按 seq 去重升序，超过 300 条保留最新", () => {
+    let state = apply(
+      initialRoomChatState,
+      activityAction({
+        type: "run_activity",
+        roomId: ROOM,
+        activity: activity(41, 2),
+      }),
+    );
+    state = apply(
+      state,
+      activityAction({
+        type: "run_activity",
+        roomId: ROOM,
+        activity: activity(41, 1),
+      }),
+    );
+    state = apply(
+      state,
+      activityAction({
+        type: "run_activity",
+        roomId: ROOM,
+        activity: activity(41, 2, "覆盖后的标题"),
+      }),
+    );
+
+    expect(state.activitiesByRun[41]?.map((item) => item.seq)).toEqual([1, 2]);
+    expect(state.activitiesByRun[41]?.[1]?.title).toBe("覆盖后的标题");
+
+    for (let seq = 3; seq <= 301; seq += 1) {
+      state = apply(
+        state,
+        activityAction({
+          type: "run_activity",
+          roomId: ROOM,
+          activity: activity(41, seq),
+        }),
+      );
+    }
+
+    expect(state.activitiesByRun[41]).toHaveLength(300);
+    expect(state.activitiesByRun[41]?.[0]?.seq).toBe(2);
+    expect(state.activitiesByRun[41]?.at(-1)?.seq).toBe(301);
+  });
+
+  it("run_started 只初始化目标运行，不影响其它运行", () => {
+    let state = apply(
+      initialRoomChatState,
+      activityAction({
+        type: "run_activity",
+        roomId: ROOM,
+        activity: activity(41, 1),
+      }),
+    );
+    state = apply(
+      state,
+      eventAction({
+        type: "run_started",
+        roomId: ROOM,
+        runId: 42,
+        agentId: 7,
+        messageId: 2,
+        message: message({ id: 2, seq: 2, runId: 42 }),
+      }),
+    );
+
+    expect(state.activitiesByRun[41]).toHaveLength(1);
+    expect(state.activitiesByRun[42]).toEqual([]);
+  });
+
+  it("resync 清空活动，避免展示无法补齐的旧活动", () => {
+    const state = apply(
+      initialRoomChatState,
+      activityAction({
+        type: "run_activity",
+        roomId: ROOM,
+        activity: activity(41, 1),
+      }),
+    );
+    const resynced = apply(state, {
+      kind: "resync",
+      messages: [],
+      now: 1,
+    });
+
+    expect(resynced.activitiesByRun).toEqual({});
+  });
+
+  it("未启用活动收集时丢弃 run_activity（房间页默认）", () => {
+    const state = apply(
+      initialRoomChatState,
+      eventAction({
+        type: "run_activity",
+        roomId: ROOM,
+        activity: activity(41, 1),
+      }),
+    );
+
+    expect(state.activitiesByRun).toEqual({});
   });
 });

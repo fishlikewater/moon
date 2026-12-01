@@ -9,7 +9,13 @@ import {
   type RefObject,
   type SetStateAction,
 } from "react";
-import type { Message, RoomEvent, RoomState, RoomSuggestion } from "@moon/shared";
+import type {
+  Message,
+  RoomEvent,
+  RoomState,
+  RoomSuggestion,
+  RunActivity,
+} from "@moon/shared";
 import { api, errorMessage } from "../api/client";
 import { useRoomEvents } from "../ws/useRoomEvents";
 import {
@@ -33,6 +39,15 @@ export interface RoomChatOptions {
   onResync?: () => void;
   /** 历史消息加载或重拉失败时上报，由页面决定错误条展示。 */
   onError?: (message: string) => void;
+  /** 是否收集 `run_activity`；默认关闭，房间页不因活动重渲染。 */
+  collectActivities?: boolean;
+  /**
+   * 虚拟化列表：滚动停止后再判定贴底。
+   *
+   * 虚拟化测量会跨多帧改变总高并钳制 scrollTop，瞬时 distance 会把贴底误判成
+   * 上滚；默认关闭，房间页保持逐事件判定。
+   */
+  deferScrollSettle?: boolean;
 }
 
 /**
@@ -66,6 +81,8 @@ export interface RoomChat {
   activeRuns: Record<number, ActiveRun>;
   runDurations: Record<number, number>;
   runIdByMessageId: Record<number, number>;
+  /** 运行 id → 本次连接收到的活动；历史运行没有活动。 */
+  activitiesByRun: Record<number, RunActivity[]>;
   announcement: string;
   unseenCount: number;
   /** 待审批交互，按过期时间升序；卡片据此渲染。 */
@@ -98,6 +115,10 @@ export interface RoomChat {
   jumpToLatest: () => void;
   /** 筛选变化后回到最新并清零未读数。 */
   resetStick: () => void;
+  /** 虚拟化总高变化：进入几何稳定窗口，期间忽略瞬时滚动位置。 */
+  beginGeometrySettle: () => void;
+  /** 用户开始滚动：结束几何稳定窗口；上滚时立即取消贴底。 */
+  endGeometrySettle: (up: boolean) => void;
   mergeMessage: (incoming: Message) => void;
   reloadMessages: () => Promise<void>;
 }
@@ -123,6 +144,10 @@ export function useRoomChat(
 
   const messagesRef = useRef<Message[]>(initialRoomChatState.messages);
   const stickRef = useRef(true);
+  const scrollSettleRef = useRef<number | null>(null);
+  const geometrySettleRef = useRef<number | null>(null);
+  const lastScrollHeightRef = useRef<number | null>(null);
+  const lastScrollTopRef = useRef<number | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const optionsRef = useRef(options);
   const reloadMessagesRef = useRef<() => Promise<void>>(async () => {});
@@ -224,6 +249,7 @@ export function useRoomChat(
         roomId,
         atBottom: stickRef.current,
         now: Date.now(),
+        collectActivities: optionsRef.current.collectActivities === true,
       });
     },
     [dispatchAction, roomId],
@@ -426,7 +452,7 @@ export function useRoomChat(
     scrollToBottom();
   }, [runningCount, scrollToBottom]);
 
-  const onListScroll = useCallback(() => {
+  const applyScrollState = useCallback(() => {
     const list = listRef.current;
     if (list === null) {
       return;
@@ -440,11 +466,137 @@ export function useRoomChat(
     }
   }, [dispatchAction]);
 
+  const endGeometrySettle = useCallback(
+    (up: boolean) => {
+      if (geometrySettleRef.current !== null) {
+        window.clearTimeout(geometrySettleRef.current);
+        geometrySettleRef.current = null;
+      }
+      // 用户开始滚动：以当前几何为新基线，后续事件按真实方向判定。
+      const list = listRef.current;
+      if (list !== null) {
+        lastScrollHeightRef.current = list.scrollHeight;
+        lastScrollTopRef.current = list.scrollTop;
+      }
+      // 上滚意图先取消贴底，防止新挂载行的 Markdown 回调在滚动事件到达前
+      // 把列表拉回底部；回到底部时 scroll 事件会立即恢复。
+      if (up) {
+        stickRef.current = false;
+        setStickToBottom(false);
+      }
+    },
+    [],
+  );
+
+  const beginGeometrySettle = useCallback(() => {
+    if (!optionsRef.current.deferScrollSettle || !stickRef.current) {
+      return;
+    }
+    if (geometrySettleRef.current !== null) {
+      window.clearTimeout(geometrySettleRef.current);
+    }
+    // 虚拟化测量会跨多帧调整总高与 scrollTop；窗口内忽略瞬时位置，
+    // 稳定后若仍贴底则重新贴底，避免把测量调整误判成用户上滚。
+    geometrySettleRef.current = window.setTimeout(() => {
+      geometrySettleRef.current = null;
+      if (stickRef.current) {
+        scrollToBottom();
+      }
+    }, 250);
+  }, [scrollToBottom]);
+
+  const scheduleScrollSettle = useCallback(() => {
+    if (scrollSettleRef.current !== null) {
+      window.clearTimeout(scrollSettleRef.current);
+    }
+    scrollSettleRef.current = window.setTimeout(() => {
+      scrollSettleRef.current = null;
+      const list = listRef.current;
+      if (list === null) {
+        return;
+      }
+      const distance = list.scrollHeight - list.scrollTop - list.clientHeight;
+      if (distance < 80) {
+        applyScrollState();
+        return;
+      }
+      // 几何已稳定但仍不在底部：原本贴底时重新贴底，避免测量改变锚点；
+      // 已上滚时保持不贴底，等用户自己回到最新。
+      if (stickRef.current) {
+        scrollToBottom();
+      }
+    }, 150);
+  }, [applyScrollState, scrollToBottom]);
+
+  const onListScroll = useCallback(() => {
+    const list = listRef.current;
+    if (list === null) {
+      return;
+    }
+    if (geometrySettleRef.current !== null) {
+      return;
+    }
+    if (!optionsRef.current.deferScrollSettle) {
+      applyScrollState();
+      return;
+    }
+    const height = list.scrollHeight;
+    const top = list.scrollTop;
+    const previousHeight = lastScrollHeightRef.current;
+    const previousTop = lastScrollTopRef.current;
+    lastScrollHeightRef.current = height;
+    lastScrollTopRef.current = top;
+    const distance = height - top - list.clientHeight;
+    if (distance < 80) {
+      // 已到真实底部：立即恢复贴底，不等几何稳定。
+      if (scrollSettleRef.current !== null) {
+        window.clearTimeout(scrollSettleRef.current);
+        scrollSettleRef.current = null;
+      }
+      applyScrollState();
+      return;
+    }
+    if (previousHeight === null) {
+      // 首次事件可能仍在测量中，先等几何稳定。
+      scheduleScrollSettle();
+      return;
+    }
+    const geometryChanged = previousHeight !== height;
+    const moved = previousTop !== null && previousTop !== top;
+    if (!geometryChanged && moved) {
+      // 总高不变而位置变化是用户滚动：立即更新贴底/回到最新。
+      if (scrollSettleRef.current !== null) {
+        window.clearTimeout(scrollSettleRef.current);
+        scrollSettleRef.current = null;
+      }
+      applyScrollState();
+      return;
+    }
+    // 总高变化（虚拟化测量/钳制）或位置未动：等停止后再判定，
+    // 避免测量期瞬时 distance 把贴底永久置为 false。
+    scheduleScrollSettle();
+  }, [applyScrollState, scheduleScrollSettle]);
+
+  useEffect(() => {
+    return () => {
+      if (scrollSettleRef.current !== null) {
+        window.clearTimeout(scrollSettleRef.current);
+        scrollSettleRef.current = null;
+      }
+      if (geometrySettleRef.current !== null) {
+        window.clearTimeout(geometrySettleRef.current);
+        geometrySettleRef.current = null;
+      }
+    };
+  }, []);
+
   const jumpToLatest = useCallback(() => {
     stickRef.current = true;
     setStickToBottom(true);
     dispatchAction({ kind: "mark_seen" });
-    scrollToBottom("smooth");
+    // 虚拟化列表的总高随测量变化，平滑滚动会被锚点调整打断；
+    // 直接跳到末尾，下一帧由虚拟窗口补齐末行。
+    scrollToBottom(optionsRef.current.deferScrollSettle ? "auto" : "smooth");
   }, [dispatchAction, scrollToBottom]);
 
   const onMessageLayout = useCallback(() => {
@@ -480,6 +632,7 @@ export function useRoomChat(
     activeRuns: state.activeRuns,
     runDurations: state.runDurations,
     runIdByMessageId: state.runIdByMessageId,
+    activitiesByRun: state.activitiesByRun,
     announcement: state.announcement,
     unseenCount: state.unseenCount,
     pendingInteractions,
@@ -501,6 +654,8 @@ export function useRoomChat(
     onMessageLayout,
     jumpToLatest,
     resetStick,
+    beginGeometrySettle,
+    endGeometrySettle,
     mergeMessage,
     reloadMessages,
   };

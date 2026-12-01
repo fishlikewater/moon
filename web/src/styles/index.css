@@ -38,6 +38,7 @@
 @import "./pages/settings.css";
 @import "./components/command-palette.css";
 @import "./components/attachments.css";
+@import "./components/chat.css";
 @import "./components/acp-registry.css";
 @import "./components/api-providers.css";
 @import "./components/sidebar.css";

@@ -9,14 +9,22 @@ import {
 } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Agent, Message, Room, RoomSuggestion } from "@moon/shared";
+import type {
+  Agent,
+  Message,
+  Room,
+  RoomSuggestion,
+  RunActivity,
+} from "@moon/shared";
 import DirectChatPage, {
   canSendDirectMessage,
-  DirectChatSideFacts,
-  DirectDeleteDialog,
   DirectEmptyState,
   DirectMessage,
 } from "./DirectChatPage";
+import {
+  DirectDeleteDialog,
+  DirectSideFacts,
+} from "../features/chat";
 
 // 整页渲染只替换网络与聊天状态机；边聊预填、路由 state 清理与历史键盘保持真实接线。
 const directEnv = vi.hoisted(() => {
@@ -26,7 +34,7 @@ const directEnv = vi.hoisted(() => {
     pathname: string;
     state: { sideChat?: { roomId?: number; messageId?: number; excerpt?: string } } | null;
   } = { pathname: "/chat/room/20", state: null };
-  const messages = [
+  const messages: Message[] = [
     {
       id: 1,
       roomId: 20,
@@ -63,6 +71,9 @@ const directEnv = vi.hoisted(() => {
     historyLoading: false,
     connected: true,
     runIdByMessageId: {},
+    runDurations: {} as Record<number, number>,
+    activitiesByRun: {} as Record<number, RunActivity[]>,
+    activeRuns: {} as Record<number, { runId: number }>,
     pendingInteractions: [],
     resolveInteraction: vi.fn(),
     listRef: { current: null },
@@ -133,6 +144,7 @@ const directEnv = vi.hoisted(() => {
     location,
     messages,
     chat,
+    chatOptions: null as Record<string, unknown> | null,
     room,
     agent,
     sendMessage,
@@ -161,7 +173,10 @@ vi.mock("react-router-dom", async (importOriginal) => {
 vi.mock("../hooks/useRoomChat", () => ({
   isEventForRoom: () => true,
   mergeMessages: (value: unknown) => value,
-  useRoomChat: () => directEnv.chat,
+  useRoomChat: (_roomId: number, options: Record<string, unknown>) => {
+    directEnv.chatOptions = options;
+    return directEnv.chat;
+  },
 }));
 
 vi.mock("../components/layout/roomChrome", () => ({
@@ -366,6 +381,86 @@ describe("DirectChatPage 建议下一提示", () => {
   });
 });
 
+describe("DirectChatPage 时间线", () => {
+  const activities: RunActivity[] = [
+    {
+      runId: 41,
+      seq: 1,
+      kind: "tool",
+      title: "读取文件",
+      detail: null,
+      at: 3,
+    },
+  ];
+
+  afterEach(() => {
+    cleanup();
+    directEnv.chat.activitiesByRun = {};
+    directEnv.chat.activeRuns = {};
+    directEnv.chat.runDurations = {};
+  });
+
+  it("跨日消息之间插入日期分隔，运行入口回退到消息 runId", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const original = directEnv.messages[1];
+    directEnv.messages[1] = {
+      ...original,
+      runId: 41,
+      createdAt: original.createdAt + 24 * 60 * 60 * 1000,
+    };
+    try {
+      render(<DirectChatPage />);
+      await screen.findByRole("textbox");
+
+      const separators = screen.getAllByRole("separator");
+      expect(separators).toHaveLength(2);
+      expect(separators[0].textContent).toMatch(/^1970年1月1日$/);
+      expect(separators[1].textContent).toMatch(/^1970年1月2日$/);
+
+      fireEvent.click(screen.getByRole("button", { name: "运行详情" }));
+      expect(directEnv.navigate).toHaveBeenCalledWith("/rooms/20/runs/41");
+    } finally {
+      directEnv.messages[1] = original;
+    }
+  });
+
+  it("运行中的活动组锚定到该运行的最后一条消息", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const original = directEnv.messages[1];
+    directEnv.messages[1] = { ...original, runId: 41 };
+    directEnv.chat.activitiesByRun = { 41: activities };
+    directEnv.chat.runDurations = { 41: 61_000 };
+    directEnv.chat.activeRuns = { 41: { runId: 41 } };
+    try {
+      render(<DirectChatPage />);
+      await screen.findByRole("textbox");
+
+      expect(
+        screen.getByRole("button", { name: /已工作 01:01 · 1 个动作/ }),
+      ).toBeTruthy();
+      expect(screen.getByText("读取文件")).toBeTruthy();
+      expect(screen.getByRole("region", { name: "运行活动" })).toBeTruthy();
+      expect(directEnv.chatOptions?.collectActivities).toBe(true);
+    } finally {
+      directEnv.messages[1] = original;
+    }
+  });
+});
+
 describe("DirectEmptyState", () => {
   it("展示智能体人设与独立沙盒说明", () => {
     const html = renderToStaticMarkup(<DirectEmptyState agent={AGENT} />);
@@ -396,10 +491,10 @@ function directRoom(): Room {
   };
 }
 
-describe("DirectChatSideFacts", () => {
+describe("DirectSideFacts", () => {
   it("展示连接、运行、harness、模型、沙盒与权限", () => {
     const html = renderToStaticMarkup(
-      <DirectChatSideFacts
+      <DirectSideFacts
         agent={{
           ...AGENT,
           modelConfig: { model: "deepseek-v4", reasoningLevel: "max" },
@@ -424,7 +519,7 @@ describe("DirectChatSideFacts", () => {
 
   it("重连中与空闲状态不显示运行数量", () => {
     const html = renderToStaticMarkup(
-      <DirectChatSideFacts
+      <DirectSideFacts
         agent={AGENT}
         room={directRoom()}
         connected={false}

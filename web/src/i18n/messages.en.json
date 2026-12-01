@@ -1244,5 +1244,11 @@
   "编辑智能体每次运行前注入的规则与记忆。": "Edit the rules and memory injected before each agent run.",
   "还没有工作方法与长期记忆。写下这个智能体每次运行前应该记住的规则；保存后下一次运行生效。": "No working method or long-term memory yet. Write the rules this agent should remember before each run; changes take effect on the next run.",
   "长期记忆（MEMORY.md）": "Long-term memory (MEMORY.md)",
-  "，已超过上限，保存会被拒绝。": ", over the limit; saving will be rejected."
+  "，已超过上限，保存会被拒绝。": ", over the limit; saving will be rejected.",
+  "今天": "Today",
+  "昨天": "Yesterday",
+  "{0}年{1}月{2}日": "{0}-{1}-{2}",
+  "已工作 {0} · {1} 个动作": "Worked {0} · {1} action(s)",
+  "运行活动": "Run activities",
+  "展开全部": "Expand all"
 }

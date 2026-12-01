@@ -5,6 +5,7 @@ import type {
   RoomEvent,
   RoomState,
   RoomSuggestion,
+  RunActivity,
 } from "@moon/shared";
 
 /** 进行中的运行：运行状态条与耗时展示用。 */
@@ -29,6 +30,8 @@ export interface RoomChatState {
   runDurations: Record<number, number>;
   /** 消息 id → 运行 id；阶段消息没有 runId 时用它回溯所属运行。 */
   runIdByMessageId: Record<number, number>;
+  /** 运行 id → 本次连接收到的活动；进程内数据，历史为空。 */
+  activitiesByRun: Record<number, RunActivity[]>;
   /** 屏幕阅读器播报文案。 */
   announcement: string;
   unseenCount: number;
@@ -80,6 +83,8 @@ export type RoomChatAction =
       /** 收到事件时列表是否贴底；不贴底才累积未读数。 */
       atBottom: boolean;
       now: number;
+      /** 直聊启用活动收集；房间默认关闭，避免逐条活动触发重渲染。 */
+      collectActivities?: boolean;
     };
 
 export interface RoomChatResult {
@@ -150,12 +155,34 @@ export const initialRoomChatState: RoomChatState = {
   activeRuns: {},
   runDurations: {},
   runIdByMessageId: {},
+  activitiesByRun: {},
   announcement: "",
   unseenCount: 0,
   pendingInteractions: {},
   suggestion: null,
   pendingSuggestion: null,
 };
+
+/** 与服务端运行活动注册表一致：单运行最多保留 300 条。 */
+export const MAX_ACTIVITIES_PER_RUN = 300;
+
+/** 同一运行内按 seq 去重升序，并保留最新 300 条。 */
+function mergeRunActivities(
+  current: readonly RunActivity[],
+  incoming: RunActivity,
+): RunActivity[] {
+  const bySeq = new Map<number, RunActivity>();
+  for (const activity of current) {
+    bySeq.set(activity.seq, activity);
+  }
+  bySeq.set(incoming.seq, incoming);
+  const sorted = [...bySeq.values()].sort(
+    (left, right) => left.seq - right.seq,
+  );
+  return sorted.length > MAX_ACTIVITIES_PER_RUN
+    ? sorted.slice(sorted.length - MAX_ACTIVITIES_PER_RUN)
+    : sorted;
+}
 
 /** 消息状态优先级：终态（final/failed）高于流式中的占位消息。 */
 const MESSAGE_STATUS_PRIORITY: Record<MessageStatus, number> = {
@@ -345,6 +372,8 @@ function applyResync(
       messages: merged,
       activeRuns: runs,
       runIdByMessageId: byMessage,
+      // 活动不落库：重同步无法补齐旧活动，清空后只展示后续事件。
+      activitiesByRun: {},
       ...applyHistorySuggestion(state, merged),
     },
     effects,
@@ -367,9 +396,24 @@ function applyEvent(
     return { state, effects: [{ kind: "state", state: event.state }] };
   }
 
-  // 运行活动由独立运行详情页消费，聊天面板不保留活动状态。
+  // 运行活动只保留本次连接收到的部分；按 runId + seq 有序合并，供直聊活动组消费。
+  // 房间页未启用活动组，默认丢弃以保持既有行为与渲染量。
   if (event.type === "run_activity") {
-    return { state, effects: [] };
+    if (action.collectActivities !== true) {
+      return { state, effects: [] };
+    }
+    const { activity } = event;
+    const current = state.activitiesByRun[activity.runId] ?? [];
+    return {
+      state: {
+        ...state,
+        activitiesByRun: {
+          ...state.activitiesByRun,
+          [activity.runId]: mergeRunActivities(current, activity),
+        },
+      },
+      effects: [],
+    };
   }
 
   // 待审批：同 id 重复投递保持后者；结果事件按 id 移除。
@@ -468,6 +512,10 @@ function applyEvent(
         runIdByMessageId: {
           ...state.runIdByMessageId,
           [event.messageId]: event.runId,
+        },
+        activitiesByRun: {
+          ...state.activitiesByRun,
+          [event.runId]: [],
         },
         announcement: "成员开始回复",
         // 用户发出了新消息：旧建议与暂存的补拉建议都已过期。
