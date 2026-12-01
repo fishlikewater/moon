@@ -9,9 +9,7 @@ import {
 import { Link, useNavigate, useParams } from "react-router-dom";
 import type {
   Agent,
-  CollaborationBatch,
   ContextPreview,
-  Discussion,
   Message,
   QueueJob,
   QueueSnapshot,
@@ -43,18 +41,9 @@ import {
   groupMessages,
   type MessageFilter,
 } from "../components/messageView";
-import {
-  assignmentsForRound,
-  collaborationStopReasonLabel,
-  countAssignments,
-} from "../components/collaborationView";
-import {
-  discussionStopReasonLabel,
-  formatParticipantNames,
-  isResumableDiscussion,
-} from "../components/discussionView";
 import { useRoomChat } from "../hooks/useRoomChat";
 import { useRoomComposer } from "../hooks/useRoomComposer";
+import { useRoomDiscussion } from "../hooks/useRoomDiscussion";
 import {
   HistoryIcon,
   PanelIcon,
@@ -106,16 +95,6 @@ export default function RoomPage() {
   const [attachmentLimits, setAttachmentLimits] = useState<AttachmentLimits>(
     DEFAULT_ATTACHMENT_LIMITS,
   );
-  const [discussion, setDiscussion] = useState<Discussion | null>(null);
-  const [stoppingDiscussion, setStoppingDiscussion] = useState(false);
-  const [resumingDiscussion, setResumingDiscussion] = useState(false);
-  const [discussionError, setDiscussionError] = useState<string | null>(null);
-  const [collaboration, setCollaboration] =
-    useState<CollaborationBatch | null>(null);
-  const [stoppingCollaboration, setStoppingCollaboration] = useState(false);
-  const [collaborationError, setCollaborationError] = useState<string | null>(
-    null,
-  );
   const [messageFilter, setMessageFilter] = useState<MessageFilter>("all");
   const [agentFilter, setAgentFilter] = useState<number | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -163,34 +142,40 @@ export default function RoomPage() {
   const sidebarWasOpenRef = useRef(false);
   const reactionBusyRef = useRef<number | null>(null);
 
-  // 重同步后只重拉讨论/委派快照，避免整页 loading 闪烁；两者都按 updatedAt 单调接受。
-  const refreshRoomState = useCallback(async () => {
-    if (roomId === null) {
-      return;
+  const agentNameById = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const agent of agents) {
+      map.set(agent.id, agent.name);
     }
-    try {
-      const [latestDiscussion, latestCollaboration] = await Promise.all([
-        api.discussions.latest(roomId),
-        api.collaborations.latest(roomId),
-      ]);
-      setDiscussion((previous) =>
-        latestDiscussion === null ||
-        (previous !== null && latestDiscussion.updatedAt < previous.updatedAt)
-          ? previous
-          : latestDiscussion,
-      );
-      setCollaboration((previous) =>
-        latestCollaboration === null ||
-        (previous !== null && latestCollaboration.updatedAt < previous.updatedAt)
-          ? previous
-          : latestCollaboration,
-      );
-    } catch (cause) {
-      setError(errorMessage(cause));
-    }
-  }, [roomId]);
+    return map;
+  }, [agents]);
 
-  // 聊天状态机（消息/运行/实时事件）由 hook 承担；讨论与委派快照仍由本页持有。
+  const {
+    discussion,
+    collaboration,
+    discussionError,
+    collaborationError,
+    stoppingDiscussion,
+    resumingDiscussion,
+    stoppingCollaboration,
+    discussionRunning,
+    discussionParticipantNames,
+    discussionStopReason,
+    collaborationRunning,
+    collaborationRoundAssignments,
+    collaborationCounts,
+    collaborationStopReason,
+    collaborationSummary,
+    reset: resetDiscussionState,
+    initialize: initializeDiscussionState,
+    refreshSnapshots: refreshDiscussionSnapshots,
+    applyState: applyDiscussionState,
+    stopDiscussion,
+    resumeDiscussion,
+    stopCollaboration,
+  } = useRoomDiscussion({ roomId, agentNameById, onError: setError });
+
+  // 聊天状态机（消息/运行/实时事件）由 hook 承担；讨论与委派快照由 useRoomDiscussion 持有。
   const {
     messages,
     setMessages,
@@ -223,26 +208,8 @@ export default function RoomPage() {
   } = useRoomChat(roomId, {
     // 讨论/委派快照按 updatedAt 丢弃迟到广播，与重拉保持同一规则。
     // task 快照由任务页消费，房间页不保留副本。
-    onState: (state) => {
-      if (state.unit === "discussion") {
-        const discussion = state.snapshot;
-        setDiscussion((previous) =>
-          previous === null || discussion.updatedAt >= previous.updatedAt
-            ? discussion
-            : previous,
-        );
-        return;
-      }
-      if (state.unit === "collaboration") {
-        const collaboration = state.snapshot;
-        setCollaboration((previous) =>
-          previous === null || collaboration.updatedAt >= previous.updatedAt
-            ? collaboration
-            : previous,
-        );
-      }
-    },
-    onResync: refreshRoomState,
+    onState: applyDiscussionState,
+    onResync: refreshDiscussionSnapshots,
     onError: setError,
   });
 
@@ -348,11 +315,7 @@ export default function RoomPage() {
     setReactionBusyId(null);
     setFlashMessageId(null);
     setMessageNotice(null);
-    setDiscussion(null);
-    setDiscussionError(null);
-    setCollaboration(null);
-    setCollaborationError(null);
-    setStoppingCollaboration(false);
+    resetDiscussionState();
     setMessageFilter("all");
     setAgentFilter(null);
 
@@ -370,16 +333,8 @@ export default function RoomPage() {
         }
         setAgents(agentList);
         setRoom(roomList.find((candidate) => candidate.id === roomId) ?? null);
-        setDiscussion(latestDiscussion);
-        // 快照可能晚于已到达的 WS 事件；只在它更新时覆盖，避免状态回退。
-        setCollaboration((previous) =>
-          latestCollaboration === null
-            ? previous
-            : previous === null ||
-                latestCollaboration.updatedAt >= previous.updatedAt
-              ? latestCollaboration
-              : previous,
-        );
+        // 快照可能晚于已到达的 WS 事件；委派只在它更新时覆盖，避免状态回退。
+        initializeDiscussionState(latestDiscussion, latestCollaboration);
       } catch (cause) {
         if (!cancelled) {
           setError(errorMessage(cause));
@@ -394,7 +349,7 @@ export default function RoomPage() {
     return () => {
       cancelled = true;
     };
-  }, [roomId]);
+  }, [roomId, resetDiscussionState, initializeDiscussionState]);
 
   /** 房间内直接切换权限模式；保存成功后用服务端结果回填。 */
   const changePermissionMode = async (mode: Room["permissionMode"]) => {
@@ -499,14 +454,6 @@ export default function RoomPage() {
     return () => clearInterval(timer);
   }, [runningCount]);
 
-  const agentNameById = useMemo(() => {
-    const map = new Map<number, string>();
-    for (const agent of agents) {
-      map.set(agent.id, agent.name);
-    }
-    return map;
-  }, [agents]);
-
   const senderName = useCallback(
     (message: Message): string => {
       if (message.senderType === "user") {
@@ -533,98 +480,6 @@ export default function RoomPage() {
     }
     return map;
   }, [messages]);
-
-  const discussionRunning = discussion?.status === "running";
-
-  const discussionParticipantNames =
-    discussion === null
-      ? ""
-      : formatParticipantNames(discussion.participantIds, (agentId) =>
-          agentNameById.get(agentId),
-        );
-  const discussionStopReason =
-    discussion === null ? null : discussionStopReasonLabel(discussion.stopReason);
-  const collaborationRunning = collaboration?.status === "running";
-  const collaborationRoundAssignments =
-    collaboration === null
-      ? []
-      : assignmentsForRound(collaboration.assignments, collaboration.currentRound);
-  const collaborationCounts = countAssignments(collaborationRoundAssignments);
-  const collaborationStopReason =
-    collaboration === null
-      ? null
-      : collaborationStopReasonLabel(collaboration.stopReason);
-  const collaborationSummary = collaboration?.summary?.trim() ?? "";
-
-  /** 停止是检查点语义：当前成员与汇总运行结束后不再派发下一轮。 */
-  const stopCollaboration = async (): Promise<void> => {
-    if (
-      roomId === null ||
-      collaboration === null ||
-      collaboration.status !== "running" ||
-      collaboration.stopRequested ||
-      stoppingCollaboration
-    ) {
-      return;
-    }
-
-    setStoppingCollaboration(true);
-    setCollaborationError(null);
-    try {
-      const updated = await api.collaborations.stop(roomId, collaboration.id);
-      setCollaboration(updated);
-    } catch (cause) {
-      setCollaborationError(errorMessage(cause));
-    } finally {
-      setStoppingCollaboration(false);
-    }
-  };
-
-  /** 停止是检查点语义：服务端在本次发言结束后不再派发下一轮。 */
-  const stopDiscussion = async (): Promise<void> => {
-    if (
-      roomId === null ||
-      discussion === null ||
-      discussion.status !== "running" ||
-      stoppingDiscussion
-    ) {
-      return;
-    }
-
-    setStoppingDiscussion(true);
-    setDiscussionError(null);
-    try {
-      const updated = await api.discussions.stop(roomId, discussion.id);
-      setDiscussion(updated);
-    } catch (cause) {
-      setDiscussionError(errorMessage(cause));
-    } finally {
-      setStoppingDiscussion(false);
-    }
-  };
-
-  /** 续跑失败讨论：复用同一讨论从断点继续，不新建讨论。 */
-  const resumeDiscussion = async (): Promise<void> => {
-    if (
-      roomId === null ||
-      discussion === null ||
-      !isResumableDiscussion(discussion.status) ||
-      resumingDiscussion
-    ) {
-      return;
-    }
-
-    setResumingDiscussion(true);
-    setDiscussionError(null);
-    try {
-      const updated = await api.discussions.resume(roomId, discussion.id);
-      setDiscussion(updated);
-    } catch (cause) {
-      setDiscussionError(errorMessage(cause));
-    } finally {
-      setResumingDiscussion(false);
-    }
-  };
 
   const members = useMemo<MemberView[]>(    () =>
       (room?.memberIds ?? [])
