@@ -1,0 +1,174 @@
+// @vitest-environment jsdom
+import { createRef } from "react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Message, Room } from "@moon/shared";
+import { groupMessages } from "../../components/messageView";
+import { RoomTimeline, type RoomTimelineProps } from "./RoomTimeline";
+
+const room: Room = {
+  id: 1,
+  name: "测试房间",
+  roomType: "group",
+  workspaceDir: "E:/workspace/room-1",
+  workspaceDirs: ["E:/workspace/room-1"],
+  moderatorAgentId: null,
+  memberIds: [2],
+  replyMode: "mentions",
+  discussionMaxRounds: 3,
+  permissionMode: "auto",
+  createdAt: 1,
+  lastActivityAt: null,
+};
+
+function message(overrides: Partial<Message> = {}): Message {
+  return {
+    id: 1,
+    roomId: 1,
+    seq: 1,
+    senderType: "agent",
+    senderAgentId: 2,
+    status: "final",
+    kind: "reply",
+    runId: null,
+    content: "第一条回复",
+    taskId: null,
+    createdAt: 1,
+    ...overrides,
+  };
+}
+
+function renderTimeline(
+  overrides: Partial<RoomTimelineProps> = {},
+  messages: Message[] = [message()],
+) {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const props: RoomTimelineProps = {
+    room,
+    messages,
+    groupedMessages: groupMessages(messages),
+    messageById: new Map(messages.map((item) => [item.id, item])),
+    agentNameById: new Map([[2, "成员2"]]),
+    builtinModeratorId: 3,
+    mentionNames: ["成员2"],
+    runDurations: {},
+    runIdByMessageId: {},
+    senderName: (item) => (item.senderType === "user" ? "我" : "成员2"),
+    messageFilter: "all",
+    agentFilter: null,
+    members: [{ id: 2, name: "成员2" }],
+    onMessageFilterChange: vi.fn(),
+    onAgentFilterChange: vi.fn(),
+    listRef: createRef<HTMLDivElement>(),
+    onScroll: vi.fn(),
+    onLayoutChange: vi.fn(),
+    stickToBottom: true,
+    unseenCount: 0,
+    onJumpToLatest: vi.fn(),
+    copiedMessageId: null,
+    copiedLinkMessageId: null,
+    reactionBusyId: null,
+    flashMessageId: null,
+    onInspectRun: vi.fn(),
+    onReply: vi.fn(),
+    onSideChat: vi.fn(),
+    onCopy: vi.fn(),
+    onCopyLink: vi.fn(),
+    onToggleReaction: vi.fn(),
+    onJumpToMessage: vi.fn(),
+    ...overrides,
+  };
+  render(<RoomTimeline {...props} />);
+  return props;
+}
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("RoomTimeline", () => {
+  it("点击筛选按钮只把目标筛选交给页面，由页面负责清除成员筛选", () => {
+    const props = renderTimeline();
+    fireEvent.click(screen.getByRole("button", { name: "主持人" }));
+    expect(props.onMessageFilterChange).toHaveBeenCalledWith("moderator");
+    expect(props.onAgentFilterChange).not.toHaveBeenCalled();
+  });
+
+  it("选择成员时只把成员交给页面，由页面负责清空消息筛选", () => {
+    const props = renderTimeline();
+    fireEvent.change(screen.getByLabelText("按成员筛选"), {
+      target: { value: "2" },
+    });
+    expect(props.onAgentFilterChange).toHaveBeenCalledWith(2);
+    expect(props.onMessageFilterChange).not.toHaveBeenCalled();
+  });
+
+  it("没有消息时展示房间引导文案", () => {
+    renderTimeline({}, []);
+    expect(screen.getByText(/还没有消息/)).toBeTruthy();
+  });
+
+  it("筛选后没有可见消息时给出清除筛选入口", () => {
+    const props = renderTimeline({
+      groupedMessages: [],
+      messages: [message()],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "清除筛选" }));
+    expect(props.onMessageFilterChange).toHaveBeenCalledWith("all");
+    expect(props.onAgentFilterChange).toHaveBeenCalledWith(null);
+  });
+
+  it("委派轮次变化时插入轮次分隔", () => {
+    const first = message({
+      id: 1,
+      collaboration: { batchId: 5, round: 1, role: "assignment" },
+    });
+    const second = message({
+      id: 2,
+      seq: 2,
+      content: "第二轮回复",
+      collaboration: { batchId: 5, round: 2, role: "assignment" },
+    });
+    renderTimeline({}, [first, second]);
+    expect(screen.getByText("第 2 轮")).toBeTruthy();
+  });
+
+  it("消息卡的边聊与表情反应回调透传给页面", () => {
+    const props = renderTimeline();
+    fireEvent.click(screen.getByRole("button", { name: "与 成员2 边聊" }));
+    expect(props.onSideChat).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 1 }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "添加表情反应" }));
+    fireEvent.click(screen.getByRole("button", { name: "添加 👍 反应" }));
+    expect(props.onToggleReaction).toHaveBeenCalledWith(1, "👍");
+  });
+
+  it("离开底部时显示回到最新并按未读数标注", () => {
+    const props = renderTimeline({
+      stickToBottom: false,
+      unseenCount: 120,
+    });
+    const button = screen.getByRole("button", { name: /回到最新/ });
+    expect(button.getAttribute("aria-label")).toBe("回到最新，120 条未读");
+    expect(screen.getByText("99+")).toBeTruthy();
+    fireEvent.click(button);
+    expect(props.onJumpToLatest).toHaveBeenCalledTimes(1);
+  });
+
+  it("滚动消息列表时通知页面", () => {
+    const props = renderTimeline();
+    fireEvent.scroll(document.querySelector(".message-list")!);
+    expect(props.onScroll).toHaveBeenCalledTimes(1);
+  });
+});

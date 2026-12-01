@@ -1,5 +1,4 @@
 import {
-  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -66,7 +65,6 @@ import {
   assignmentsForRound,
   collaborationStopReasonLabel,
   countAssignments,
-  shouldShowRoundDivider,
 } from "../components/collaborationView";
 import {
   discussionStopReasonLabel,
@@ -76,7 +74,6 @@ import {
 import { useRoomChat } from "../hooks/useRoomChat";
 import { ArrowUpIcon, PaperclipIcon } from "../features/chat/icons";
 import {
-  ChevronDownIcon,
   HistoryIcon,
   PanelIcon,
   SessionsIcon,
@@ -84,6 +81,7 @@ import {
 } from "../features/room/roomIcons";
 import { CleanupDialog } from "../features/room/CleanupDialog";
 import { RoomSidebar } from "../features/room/RoomSidebar";
+import { RoomTimeline } from "../features/room/RoomTimeline";
 import { MessageCard } from "../features/room/MessageCard";
 import { RoomQueueList } from "../features/room/RoomQueueList";
 export { MessageCard };
@@ -177,13 +175,6 @@ interface PendingAttachment {
 }
 
 /** 消息筛选分组：按钮只切换类别，成员下拉是更细的覆盖条件。 */
-const MESSAGE_FILTERS: ReadonlyArray<{ key: MessageFilter; label: string }> = [
-  { key: "all", label: "全部" },
-  { key: "moderator", label: "主持人" },
-  { key: "members", label: "成员" },
-  { key: "system", label: "系统" },
-];
-
 /**
  * 房间聊天页：历史消息 + 实时增量 + 发送框。
  *
@@ -637,18 +628,24 @@ export default function RoomPage() {
     return map;
   }, [agents]);
 
-  const senderName = (message: Message): string => {
-    if (message.senderType === "user") {
-      return "我";
-    }
-    if (message.senderType === "system") {
-      return "系统";
-    }
-    if (message.senderAgentId === null) {
-      return "智能体";
-    }
-    return agentNameById.get(message.senderAgentId) ?? `智能体#${message.senderAgentId}`;
-  };
+  const senderName = useCallback(
+    (message: Message): string => {
+      if (message.senderType === "user") {
+        return "我";
+      }
+      if (message.senderType === "system") {
+        return "系统";
+      }
+      if (message.senderAgentId === null) {
+        return "智能体";
+      }
+      return (
+        agentNameById.get(message.senderAgentId) ??
+        `智能体#${message.senderAgentId}`
+      );
+    },
+    [agentNameById],
+  );
 
   const messageById = useMemo(() => {
     const map = new Map<number, Message>();
@@ -1534,155 +1531,48 @@ export default function RoomPage() {
 
       <div className="chat-shell">
         <div className="chat-panel">
-          <div className="message-filter" role="toolbar" aria-label="消息筛选">
-            {MESSAGE_FILTERS.map((filter) => {
-              const active = messageFilter === filter.key && agentFilter === null;
-              return (
-                <button
-                  key={filter.key}
-                  type="button"
-                  className={active ? "filter-chip is-active" : "filter-chip"}
-                  aria-pressed={active}
-                  onClick={() => {
-                    setMessageFilter(filter.key);
-                    setAgentFilter(null);
-                  }}
-                >
-                  {filter.label}
-                </button>
-              );
-            })}
-            <label className="message-filter-agent">
-              <span className="sr-only">按成员筛选</span>
-              <select
-                value={agentFilter === null ? "" : String(agentFilter)}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  if (value === "") {
-                    setAgentFilter(null);
-                    return;
-                  }
-                  setAgentFilter(Number(value));
-                  setMessageFilter("all");
-                }}
-              >
-                <option value="">全部成员</option>
-                {members.map((member) => (
-                  <option key={member.id} value={member.id}>
-                    @{member.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          <div
-            className="message-list"
-            ref={messageListRef}
-            onScroll={handleMessageListScroll}
-          >
-            {messages.length === 0 ? (
-              <div className="empty-state">
-                <p>
-                  {room?.replyMode === "moderator"
-                    ? "直接发送消息即可：内置主持人会判断直接回答、委派成员或创建任务；输入 @ 可指定成员。"
-                    : "还没有消息。输入「@成员名 + 内容」即可让智能体在该房间工作目录中开工；需要讨论时请 @主持人 说明主题。"}
-                </p>
-              </div>
-            ) : groupedMessages.length === 0 ? (
-              <div className="empty-state">
-                <p>当前筛选没有消息。</p>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => {
-                    setMessageFilter("all");
-                    setAgentFilter(null);
-                  }}
-                >
-                  清除筛选
-                </button>
-              </div>
-            ) : (
-              groupedMessages.map(({ message, isContinuation }, index) => {
-                const name = senderName(message);
-                const replyToId =
-                  message.replyToMessageId ??
-                  message.discussion?.replyToMessageId ??
-                  null;
-                const quoted =
-                  replyToId === null ? undefined : messageById.get(replyToId);
-                const previous =
-                  index === 0 ? null : groupedMessages[index - 1]!.message;
-                const showRoundDivider = shouldShowRoundDivider(
-                  message,
-                  previous,
-                );
-                const round = message.collaboration?.round ?? null;
-                return (
-                  <Fragment key={message.id}>
-                    {showRoundDivider && round !== null && (
-                      <div className="round-divider" role="separator">
-                        <span>第 {round} 轮</span>
-                      </div>
-                    )}
-                    <MessageCard
-                      message={message}
-                      name={name}
-                      isContinuation={isContinuation && !showRoundDivider}
-                      isModerator={
-                        builtinModerator !== null &&
-                        message.senderAgentId === builtinModerator.id
-                      }
-                      moderatorId={builtinModerator?.id ?? null}
-                      agentNameById={agentNameById}
-                      quoted={quoted}
-                      quotedName={quoted === undefined ? null : senderName(quoted)}
-                      replyToId={replyToId}
-                      mentionNames={mentionNames}
-                      durationMs={
-                        runDurations[runIdByMessageId[message.id] ?? -1] ?? null
-                      }
-                      runId={runIdByMessageId[message.id] ?? null}
-                      onInspectRun={openRunPage}
-                      onReply={startReply}
-                      onSideChat={startSideChat}
-                      onCopy={copyMessage}
-                      onCopyLink={copyMessageLink}
-                      onToggleReaction={toggleReaction}
-                      onJumpToMessage={jumpToMessage}
-                      copied={copiedMessageId === message.id}
-                      copiedLink={copiedLinkMessageId === message.id}
-                      reactionBusy={reactionBusyId === message.id}
-                      flash={flashMessageId === message.id}
-                      onLayoutChange={handleMessageLayoutChange}
-                    />
-                  </Fragment>
-                );
-              })
-            )}
-          </div>
-
-          {!stickToBottom && (
-            <button
-              type="button"
-              className="jump-latest"
-              onClick={jumpToLatest}
-              aria-label={
-                unseenCount > 0
-                  ? `回到最新，${unseenCount} 条未读`
-                  : "回到最新"
+          <RoomTimeline
+            room={room}
+            messages={messages}
+            groupedMessages={groupedMessages}
+            messageById={messageById}
+            agentNameById={agentNameById}
+            builtinModeratorId={builtinModerator?.id ?? null}
+            mentionNames={mentionNames}
+            runDurations={runDurations}
+            runIdByMessageId={runIdByMessageId}
+            senderName={senderName}
+            messageFilter={messageFilter}
+            agentFilter={agentFilter}
+            members={members}
+            onMessageFilterChange={(filter) => {
+              setMessageFilter(filter);
+              setAgentFilter(null);
+            }}
+            onAgentFilterChange={(agentId) => {
+              setAgentFilter(agentId);
+              if (agentId !== null) {
+                setMessageFilter("all");
               }
-              title="回到最新"
-            >
-              <ChevronDownIcon />
-              {unseenCount > 0 && (
-                <span className="jump-latest-count">
-                  {unseenCount > 99 ? "99+" : unseenCount}
-                </span>
-              )}
-            </button>
-          )}
+            }}
+            listRef={messageListRef}
+            onScroll={handleMessageListScroll}
+            onLayoutChange={handleMessageLayoutChange}
+            stickToBottom={stickToBottom}
+            unseenCount={unseenCount}
+            onJumpToLatest={jumpToLatest}
+            copiedMessageId={copiedMessageId}
+            copiedLinkMessageId={copiedLinkMessageId}
+            reactionBusyId={reactionBusyId}
+            flashMessageId={flashMessageId}
+            onInspectRun={openRunPage}
+            onReply={startReply}
+            onSideChat={startSideChat}
+            onCopy={copyMessage}
+            onCopyLink={copyMessageLink}
+            onToggleReaction={toggleReaction}
+            onJumpToMessage={jumpToMessage}
+          />
 
           <ApprovalCard
             pending={pendingInteractions}

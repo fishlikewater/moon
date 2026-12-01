@@ -462,6 +462,41 @@ describe("RoomPage 建议下一提示", () => {
   });
 });
 
+describe("RoomPage 消息筛选接线", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  function renderPage() {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    render(<RoomPage />);
+  }
+
+  it("选择成员后只保留该成员消息，清除筛选后恢复全部", async () => {
+    renderPage();
+    const select = await screen.findByLabelText("按成员筛选");
+    const list = document.querySelector(".message-list") as HTMLElement;
+    expect(await within(list).findByText("第一条待编辑")).toBeTruthy();
+
+    fireEvent.change(select, { target: { value: "2" } });
+    expect(await within(list).findByText("当前筛选没有消息。")).toBeTruthy();
+    expect(within(list).queryByText("第一条待编辑")).toBeNull();
+
+    fireEvent.click(within(list).getByRole("button", { name: "清除筛选" }));
+    expect(await within(list).findByText("第一条待编辑")).toBeTruthy();
+    expect(within(list).queryByText("当前筛选没有消息。")).toBeNull();
+  });
+});
+
 function message(overrides: Partial<Message> = {}): Message {
   return {
     id: 301,
