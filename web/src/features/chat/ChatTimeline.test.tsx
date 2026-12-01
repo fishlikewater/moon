@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
 import { createRef } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { Agent, Message, RunActivity } from "@moon/shared";
+import type { Agent, Message, RunActivity, TimelineEntry } from "@moon/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ChatTimeline,
   VIRTUALIZE_THRESHOLD,
 } from "./ChatTimeline";
-import type { ChatTimelineRow } from "./projection";
 
 vi.mock("../../components/MarkdownContent", () => ({
   default: ({ text }: { text: string }) => (
@@ -43,7 +42,7 @@ function message(id: number): Message {
   };
 }
 
-function messageRow(id: number): ChatTimelineRow {
+function messageRow(id: number): TimelineEntry {
   return {
     kind: "message",
     key: `msg:${id}`,
@@ -63,7 +62,7 @@ const activity: RunActivity = {
   at: 1,
 };
 
-function renderTimeline(rows: readonly ChatTimelineRow[]): void {
+function renderTimeline(rows: readonly TimelineEntry[]): void {
   render(
     <ChatTimeline
       rows={rows}

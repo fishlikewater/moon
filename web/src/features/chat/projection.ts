@@ -1,4 +1,10 @@
-import type { Message, RunActivity } from "@moon/shared";
+import type {
+  ActivityView,
+  ChatMessageView,
+  Message,
+  RunActivity,
+  TimelineEntry,
+} from "@moon/shared";
 import { groupMessages } from "../../components/messageView";
 
 /** 投影输入：消息已按 seq 合并，活动按 runId 分组。 */
@@ -8,29 +14,6 @@ export interface ProjectionInput {
   runDurations?: Readonly<Record<number, number>>;
   activitiesByRun?: Readonly<Record<number, readonly RunActivity[]>>;
 }
-
-export type ChatTimelineRow =
-  | {
-      kind: "date";
-      key: string;
-      dayKey: string;
-      at: number;
-    }
-  | {
-      kind: "message";
-      key: string;
-      message: Message;
-      isContinuation: boolean;
-      runId: number | null;
-      durationMs: number | null;
-    }
-  | {
-      kind: "activities";
-      key: string;
-      runId: number;
-      activities: readonly RunActivity[];
-      at: number;
-    };
 
 function pad(value: number): string {
   return String(value).padStart(2, "0");
@@ -72,18 +55,17 @@ function normalizeActivities(
 function activityRow(
   runId: number,
   activities: readonly RunActivity[],
-): ChatTimelineRow | null {
+): TimelineEntry | null {
   const normalized = normalizeActivities(activities);
   if (normalized.length === 0) {
     return null;
   }
-  return {
-    kind: "activities",
-    key: `run:${runId}`,
+  const view: ActivityView = {
     runId,
     activities: normalized,
     at: normalized[0]!.at,
   };
+  return { kind: "activities", key: `run:${runId}`, ...view };
 }
 
 /**
@@ -94,14 +76,14 @@ function activityRow(
  * - 活动组按运行锚定到该运行最后一条可见消息之后；没有消息的运行追加到末尾。
  * - 纯函数：不修改输入，不读取当前时间。
  */
-export function projectChatTimeline(input: ProjectionInput): ChatTimelineRow[] {
+export function projectChatTimeline(input: ProjectionInput): TimelineEntry[] {
   const { messages } = input;
   if (messages.length === 0) {
     return [];
   }
 
   const grouped = groupMessages(messages);
-  const rows: ChatTimelineRow[] = [];
+  const rows: TimelineEntry[] = [];
   const lastMessageRowIndexByRun = new Map<number, number>();
   let previousDay: string | null = null;
 
@@ -123,14 +105,13 @@ export function projectChatTimeline(input: ProjectionInput): ChatTimelineRow[] {
     const durationMs =
       runId === null ? null : (input.runDurations?.[runId] ?? null);
     const rowIndex = rows.length;
-    rows.push({
-      kind: "message",
-      key: `msg:${message.id}`,
+    const view: ChatMessageView = {
       message,
       isContinuation: isContinuation && !dayChanged,
       runId,
       durationMs,
-    });
+    };
+    rows.push({ kind: "message", key: `msg:${message.id}`, ...view });
     if (runId !== null) {
       lastMessageRowIndexByRun.set(runId, rowIndex);
     }
@@ -140,8 +121,8 @@ export function projectChatTimeline(input: ProjectionInput): ChatTimelineRow[] {
     return rows;
   }
 
-  const insertions = new Map<number, ChatTimelineRow[]>();
-  const tail: ChatTimelineRow[] = [];
+  const insertions = new Map<number, TimelineEntry[]>();
+  const tail: TimelineEntry[] = [];
   for (const [rawRunId, activities] of Object.entries(
     input.activitiesByRun,
   )) {
@@ -163,14 +144,14 @@ export function projectChatTimeline(input: ProjectionInput): ChatTimelineRow[] {
     }
   }
 
-  const byActivityTime = (left: ChatTimelineRow, right: ChatTimelineRow) =>
+  const byActivityTime = (left: TimelineEntry, right: TimelineEntry) =>
     left.kind === "activities" && right.kind === "activities"
       ? left.at === right.at
         ? (left.runId ?? 0) - (right.runId ?? 0)
         : left.at - right.at
       : 0;
 
-  const result: ChatTimelineRow[] = [];
+  const result: TimelineEntry[] = [];
   for (let index = 0; index < rows.length; index += 1) {
     result.push(rows[index]!);
     const bucket = insertions.get(index);

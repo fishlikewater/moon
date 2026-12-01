@@ -1083,8 +1083,8 @@ export interface QueueSnapshot {
   jobs: QueueJob[];
 }
 
-/** 时间线条目类型：任务审计事件 / 消息 / harness 运行。 */
-export type TimelineEntryKind = "task_event" | "message" | "run";
+/** 任务时间线条目类型：任务审计事件 / 消息 / harness 运行。 */
+export type TaskTimelineEntryKind = "task_event" | "message" | "run";
 
 /**
  * 任务时间线条目。
@@ -1092,7 +1092,7 @@ export type TimelineEntryKind = "task_event" | "message" | "run";
  * 统一按 `createdAt` 升序；同一毫秒内按 `task_event → run → message`
  * 排序，再按各自 `id` 升序，保证前后端看到同一稳定次序。
  */
-export type TimelineEntry =
+export type TaskTimelineEntry =
   | {
       kind: "task_event";
       /** 来源表 `task_events.id` */
@@ -1121,7 +1121,7 @@ export type TimelineEntry =
 /** `GET /api/tasks/:id/timeline` 响应。 */
 export interface TaskTimelineResponse {
   taskId: number;
-  entries: TimelineEntry[];
+  entries: TaskTimelineEntry[];
 }
 
 /** 运行活动类型：推理、工具调用、用量、审批与阶段状态。 */
@@ -1144,6 +1144,44 @@ export interface RunActivity {
   /** epoch 毫秒 */
   at: number;
 }
+
+/** 会话时间线的消息行视图：消息本体 + 投影派生字段。 */
+export interface ChatMessageView {
+  message: Message;
+  /** 与上一条为同一发送者且无日期分隔时，不再重复头像与名称。 */
+  isContinuation: boolean;
+  /** 该消息所属运行；历史消息与用户消息为 null。 */
+  runId: number | null;
+  /** 所属运行的持续毫秒数；未知为 null。 */
+  durationMs: number | null;
+}
+
+/** 会话时间线的活动组视图：一次运行的活动按 seq 排序后成组。 */
+export interface ActivityView {
+  runId: number;
+  activities: readonly RunActivity[];
+  /** 组内最早活动时间，用于插入排序。 */
+  at: number;
+}
+
+/** 会话时间线条目类型：日期分隔 / 消息 / 活动组。 */
+export type TimelineEntryKind = "date" | "message" | "activities";
+
+/**
+ * 会话时间线条目（房间与直聊共用）。
+ *
+ * 统一按投影顺序渲染；消息分支携带 `ChatMessageView`，活动组携带
+ * `ActivityView`。interaction / queue / notice 等分支由对应功能任务追加。
+ */
+export type TimelineEntry =
+  | {
+      kind: "date";
+      key: string;
+      dayKey: string;
+      at: number;
+    }
+  | ({ kind: "message"; key: string } & ChatMessageView)
+  | ({ kind: "activities"; key: string } & ActivityView);
 
 /** `GET /api/rooms/:id/runs/:runId` 响应。 */
 export interface RunDetailResponse {

@@ -26,7 +26,4 @@ export {
   formatDayLabel,
   projectChatTimeline,
 } from "./projection";
-export type {
-  ChatTimelineRow,
-  ProjectionInput,
-} from "./projection";
+export type { ProjectionInput } from "./projection";

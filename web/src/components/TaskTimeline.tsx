@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import type {
   Agent,
   TaskStatus,
-  TimelineEntry,
-  TimelineEntryKind,
+  TaskTimelineEntry,
+  TaskTimelineEntryKind,
 } from "@moon/shared";
 import { api, errorMessage } from "../api/client";
 import { formatModeratorTranscript } from "./moderatorProtocol";
@@ -35,7 +35,7 @@ const RUN_STATUS_LABELS: Record<string, string> = {
   interrupted: "已中断",
 };
 
-const KIND_LABELS: Record<TimelineEntryKind, string> = {
+const KIND_LABELS: Record<TaskTimelineEntryKind, string> = {
   task_event: "事件",
   message: "消息",
   run: "运行",
@@ -75,7 +75,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function senderLabel(
-  entry: Extract<TimelineEntry, { kind: "message" }>,
+  entry: Extract<TaskTimelineEntry, { kind: "message" }>,
   agentNames: ReadonlyMap<number, string>,
 ): string {
   const { message } = entry;
@@ -94,7 +94,7 @@ function senderLabel(
 }
 
 function describeTaskEvent(
-  entry: Extract<TimelineEntry, { kind: "task_event" }>,
+  entry: Extract<TaskTimelineEntry, { kind: "task_event" }>,
   agentNames: ReadonlyMap<number, string>,
 ): { text: string; detail: string | null } {
   const payload = entry.event.payload ?? {};
@@ -203,7 +203,7 @@ function describeTaskEvent(
 }
 
 function describeEntry(
-  entry: TimelineEntry,
+  entry: TaskTimelineEntry,
   agentNames: ReadonlyMap<number, string>,
   moderatorIds: ReadonlySet<number>,
 ): { text: string; detail: string | null } {
@@ -256,7 +256,7 @@ export default function TaskTimeline({
   taskId,
   refreshToken = 0,
 }: TaskTimelineProps) {
-  const [entries, setEntries] = useState<TimelineEntry[]>([]);
+  const [entries, setEntries] = useState<TaskTimelineEntry[]>([]);
   const [agentNames, setAgentNames] = useState<ReadonlyMap<number, string>>(
     new Map(),
   );

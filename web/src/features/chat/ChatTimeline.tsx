@@ -1,18 +1,15 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
-import type { Agent } from "@moon/shared";
+import type { Agent, TimelineEntry } from "@moon/shared";
 import { ActivityGroup } from "./ActivityGroup";
 import { MessageRow } from "./MessageRow";
-import {
-  formatDayLabel,
-  type ChatTimelineRow,
-} from "./projection";
+import { formatDayLabel } from "./projection";
 
 /** 行数达到该值才启用虚拟化；低于阈值保持普通渲染，便于测试与可访问性。 */
 export const VIRTUALIZE_THRESHOLD = 200;
 
 export interface ChatTimelineProps {
-  rows: readonly ChatTimelineRow[];
+  rows: readonly TimelineEntry[];
   agent: Agent;
   activeRuns: Readonly<Record<number, unknown>>;
   runDurations: Readonly<Record<number, number>>;
@@ -28,7 +25,7 @@ export interface ChatTimelineProps {
 }
 
 /** 虚拟行高度估算：日期与活动组更矮，消息按一屏 1-2 行估算。 */
-function estimateRow(row: ChatTimelineRow | undefined): number {
+function estimateRow(row: TimelineEntry | undefined): number {
   if (row === undefined) {
     return 96;
   }
@@ -42,7 +39,7 @@ function estimateRow(row: ChatTimelineRow | undefined): number {
 }
 
 interface RowViewProps {
-  row: ChatTimelineRow;
+  row: TimelineEntry;
   agent: Agent;
   activeRuns: Readonly<Record<number, unknown>>;
   runDurations: Readonly<Record<number, number>>;
