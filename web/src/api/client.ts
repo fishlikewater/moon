@@ -100,6 +100,28 @@ export interface AgentCreateInput {
 
 export type AgentUpdateInput = Partial<AgentCreateInput>;
 
+/** 单个工作方法/长期记忆文件。 */
+export interface AgentProfileFile {
+  path: string;
+  content: string;
+  /** 内容字符数；读取时被截断则等于 limit。 */
+  chars: number;
+  limit: number;
+}
+
+export interface AgentProfile {
+  agentId: number;
+  agentName: string;
+  homeDir: string;
+  rules: AgentProfileFile;
+  memory: AgentProfileFile;
+}
+
+export interface AgentProfileUpdateInput {
+  rules?: string;
+  memory?: string;
+}
+
 export interface RoomCreateInput {
   name: string;
   /** 至少一个目录；第一个作为运行 cwd，其余作为附加目录。 */
@@ -346,6 +368,19 @@ export const api = {
       }),
     remove: (id: number): Promise<void> =>
       requestJson<void>(`/api/agents/${id}`, { method: "DELETE" }),
+    /** 工作方法与长期记忆；只允许保存两个固定 section。 */
+    profile: {
+      get: (id: number): Promise<AgentProfile> =>
+        requestJson<AgentProfile>(`/api/agents/${id}/profile`),
+      update: (
+        id: number,
+        input: AgentProfileUpdateInput,
+      ): Promise<AgentProfile> =>
+        requestJson<AgentProfile>(`/api/agents/${id}/profile`, {
+          method: "PUT",
+          body: JSON.stringify(input),
+        }),
+    },
     /** 智能体直聊：GET 只读（未创建 404），POST 幂等创建。 */
     directChat: {
       get: (id: number): Promise<Room> =>

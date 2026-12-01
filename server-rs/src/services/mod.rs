@@ -2,6 +2,7 @@
 
 pub mod acp_registry;
 pub mod agent_builder;
+pub mod agent_profile;
 pub mod agents;
 pub mod api_providers;
 pub mod attachments;

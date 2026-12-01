@@ -585,3 +585,240 @@ async fn empty_stream_is_reported_as_failure() {
     assert_eq!(runs[0]["status"], "failed");
     assert_eq!(runs[0]["error"], "harness 未返回任何回复内容");
 }
+
+#[tokio::test]
+async fn profile_rules_enter_system_prompt() {
+    let (factory, inputs) = flow_factory(vec![
+        RunEvent::Session("sess-profile".to_string()),
+        RunEvent::TextDelta("ok".to_string()),
+        RunEvent::Final("ok".to_string()),
+    ]);
+    let app = setup_with_adapter(Some(factory)).await;
+    let agent = create_agent(&app, "管家").await;
+    let agent_id = agent["id"].as_i64().unwrap();
+    let room = create_room(&app, "书房", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+    enable_reuse(&app, room_id, agent_id).await;
+
+    let saved = put(
+        &app,
+        &format!("/api/agents/{agent_id}/profile"),
+        json!({ "rules": "先读代码，再动手", "memory": "用户偏好中文回答" }),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.body);
+
+    post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@管家 第一问" }),
+    )
+    .await;
+    wait_for_runs(&app, room_id, 1).await;
+
+    let captured = inputs.lock().unwrap();
+    assert_eq!(captured.len(), 1);
+    let system_prompt = captured[0]
+        .system_prompt
+        .as_deref()
+        .expect("应生成组合后的 system prompt");
+    assert!(system_prompt.starts_with("你是房间「书房」中的智能体「管家」。\n人设：管家 的人设"));
+    assert!(system_prompt.contains("## 工作方法\n先读代码，再动手"));
+    assert!(system_prompt.contains("## 长期记忆\n用户偏好中文回答"));
+    assert!(
+        system_prompt.find("## 工作方法").unwrap()
+            < system_prompt.find("## 长期记忆").unwrap()
+    );
+    assert!(!captured[0].system_prompt_delivered);
+}
+
+#[tokio::test]
+async fn profile_change_redelivers_system_prompt() {
+    let (factory, inputs) = flow_factory(vec![
+        RunEvent::Session("sess-profile-change".to_string()),
+        RunEvent::TextDelta("ok".to_string()),
+        RunEvent::Final("ok".to_string()),
+    ]);
+    let app = setup_with_adapter(Some(factory)).await;
+    let agent = create_agent(&app, "管家").await;
+    let agent_id = agent["id"].as_i64().unwrap();
+    let room = create_room(&app, "书房", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+    enable_reuse(&app, room_id, agent_id).await;
+
+    post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@管家 第一问" }),
+    )
+    .await;
+    wait_for_runs(&app, room_id, 1).await;
+
+    let saved = put(
+        &app,
+        &format!("/api/agents/{agent_id}/profile"),
+        json!({ "rules": "新规则：先写测试" }),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.body);
+
+    post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@管家 第二问" }),
+    )
+    .await;
+    wait_for_runs(&app, room_id, 2).await;
+    post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@管家 第三问" }),
+    )
+    .await;
+    wait_for_runs(&app, room_id, 3).await;
+
+    let captured = inputs.lock().unwrap();
+    assert_eq!(captured.len(), 3);
+    assert!(!captured[0].system_prompt_delivered);
+    assert!(
+        captured[1]
+            .system_prompt
+            .as_deref()
+            .unwrap()
+            .contains("新规则：先写测试")
+    );
+    assert!(
+        !captured[1].system_prompt_delivered,
+        "profile 变化后必须重新投递"
+    );
+    assert!(
+        captured[2].system_prompt_delivered,
+        "第二轮成功后应视为已投递"
+    );
+}
+
+#[tokio::test]
+async fn failed_run_does_not_commit_profile_hash() {
+    let inputs = Arc::new(Mutex::new(Vec::new()));
+    let captured = inputs.clone();
+    let calls = Arc::new(Mutex::new(0_usize));
+    let call_counter = calls.clone();
+    let factory: AdapterFactory = Arc::new(move |_agent: &Agent| {
+        let call = {
+            let mut counter = call_counter.lock().unwrap();
+            *counter += 1;
+            *counter
+        };
+        let events = if call == 1 {
+            vec![
+                RunEvent::Session("sess-profile-fail".to_string()),
+                RunEvent::Error("boom".to_string()),
+            ]
+        } else {
+            vec![
+                RunEvent::Session("sess-profile-fail".to_string()),
+                RunEvent::TextDelta("ok".to_string()),
+                RunEvent::Final("ok".to_string()),
+            ]
+        };
+        Ok(Arc::new(RecordingAdapter {
+            events,
+            inputs: captured.clone(),
+        }))
+    });
+    let app = setup_with_adapter(Some(factory)).await;
+    let agent = create_agent(&app, "失败成员").await;
+    let agent_id = agent["id"].as_i64().unwrap();
+    let room = create_room(&app, "失败房", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+    enable_reuse(&app, room_id, agent_id).await;
+
+    let saved = put(
+        &app,
+        &format!("/api/agents/{agent_id}/profile"),
+        json!({ "rules": "失败也要保留规则" }),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.body);
+
+    post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@失败成员 第一问" }),
+    )
+    .await;
+    let runs = wait_for_runs(&app, room_id, 1).await;
+    assert!(runs.iter().any(|run| run["status"] == "failed"));
+
+    post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@失败成员 第二问" }),
+    )
+    .await;
+    wait_for_runs(&app, room_id, 2).await;
+    post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@失败成员 第三问" }),
+    )
+    .await;
+    wait_for_runs(&app, room_id, 3).await;
+
+    let captured = inputs.lock().unwrap();
+    assert_eq!(captured.len(), 3);
+    assert!(
+        !captured[1].system_prompt_delivered,
+        "失败运行不得写入 profile hash"
+    );
+    assert!(
+        captured[1]
+            .system_prompt
+            .as_deref()
+            .unwrap()
+            .contains("失败也要保留规则")
+    );
+    assert!(
+        captured[2].system_prompt_delivered,
+        "成功运行后下一轮应视为已投递"
+    );
+}
+
+#[tokio::test]
+async fn builtin_moderator_prompt_unchanged() {
+    let (factory, inputs) = flow_factory(text_events("主持人回复"));
+    let app = setup_with_adapter(Some(factory)).await;
+    let room = create_room(&app, "主持人房间", &[]).await;
+    let room_id = room["id"].as_i64().unwrap();
+    let builtin_id = builtin_moderator_id(&app).await;
+
+    // 即使内置主持人目录里存在文件，也不能进入 system prompt。
+    let home = app.dir.path().join("agents").join(builtin_id.to_string());
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("AGENTS.md"), "主持人不应看到这段").unwrap();
+
+    let patched = patch(
+        &app,
+        &format!("/api/rooms/{room_id}"),
+        json!({ "replyMode": "moderator" }),
+    )
+    .await;
+    assert_eq!(patched.status, StatusCode::OK);
+
+    post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "请接管这条消息" }),
+    )
+    .await;
+    wait_for_runs(&app, room_id, 1).await;
+
+    let captured = inputs.lock().unwrap();
+    let system_prompt = captured[0]
+        .system_prompt
+        .as_deref()
+        .expect("主持人应有 system prompt");
+    assert!(system_prompt.contains("你是房间「主持人房间」中的智能体"));
+    assert!(!system_prompt.contains("主持人不应看到这段"));
+    assert!(!system_prompt.contains("## 工作方法"));
+}

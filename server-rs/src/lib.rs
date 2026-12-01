@@ -38,6 +38,7 @@ use crate::error::{AppError, AppResult};
 use crate::queue::RoomRunQueue;
 use crate::services::acp_registry::AcpRegistryService;
 use crate::services::agent_builder::{AgentBuilderService, AgentBuilderServiceOptions};
+use crate::services::agent_profile::AgentProfileService;
 use crate::services::agents::AgentService;
 use crate::services::api_providers::ApiProviderService;
 use crate::services::attachments::AttachmentService;
@@ -78,6 +79,8 @@ use crate::ws::RoomSocketHub;
 pub struct AppState {
     pub db: Db,
     pub agent_service: Arc<AgentService>,
+    /// 智能体工作方法与长期记忆的文件读写。
+    pub agent_profile_service: Arc<AgentProfileService>,
     pub room_service: Arc<RoomService>,
     pub session_service: Arc<SessionService>,
     pub chat: Arc<ChatService>,
@@ -242,6 +245,7 @@ impl AppState {
             room_store.clone(),
             broadcast.clone(),
         ));
+        let agent_profile_service = Arc::new(AgentProfileService::new(&storage_root));
         let chat = Arc::new(ChatService::new(ChatServiceOptions {
             rooms: room_store.clone(),
             messages: message_store.clone(),
@@ -258,6 +262,7 @@ impl AppState {
             worktrees: worktrees.clone(),
             model_prices: model_price_store.clone(),
             suggestions: Some(suggestions.clone()),
+            agent_profiles: agent_profile_service.clone(),
         }));
 
         // 会话归档/删除与历史清理需要知道房间是否仍有排队或运行中的任务。
@@ -385,6 +390,7 @@ impl AppState {
         Ok(Self {
             db,
             agent_service,
+            agent_profile_service,
             room_service,
             session_service,
             chat,
@@ -435,6 +441,7 @@ pub fn build_app(state: AppState) -> Router {
 
     let mut router = Router::new()
         .merge(routes::agents::router())
+        .merge(routes::agent_profile::router())
         .merge(routes::acp_registry::router())
         .merge(routes::custom_harnesses::router())
         .merge(routes::api_providers::router())

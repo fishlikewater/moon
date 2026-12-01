@@ -910,6 +910,12 @@ export default function AgentsPage() {
       },
     ];
     if (!builtin) {
+      items.push({
+        kind: "item",
+        id: "work-methods",
+        label: "工作方法",
+        onSelect: () => navigate(`/agents/${agent.id}/work-methods`),
+      });
       items.push({ kind: "separator", id: "sep-actions" });
       items.push({
         kind: "item",

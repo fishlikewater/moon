@@ -1229,5 +1229,20 @@
   "登录中…": "Signing in…",
   "尝试自动登录": "Try signing in",
   "我已登录，重新检测": "I've signed in — re-check",
-  "已打开终端窗口，完成登录后点下方按钮重新检测。": "A terminal window is open; finish signing in, then re-check below."
+  "已打开终端窗口，完成登录后点下方按钮重新检测。": "A terminal window is open; finish signing in, then re-check below.",
+  "{0} / {1} 字符": "{0} / {1} characters",
+  "{0} 的工作方法与长期记忆；保存后下一次运行生效。": "{0}'s working method and long-term memory; changes take effect on the next run.",
+  "例如：回答前先阅读仓库规范。": "e.g. Read the repository guidelines before answering.",
+  "例如：用户偏好中文回答，避免长篇。": "e.g. The user prefers Chinese answers and concise replies.",
+  "保存目录：{0}": "Save location: {0}",
+  "工作方法": "Working method",
+  "工作方法（AGENTS.md）": "Working method (AGENTS.md)",
+  "已保存，下一次运行生效。": "Saved. Changes take effect on the next run.",
+  "智能体 id 不合法": "Invalid agent id",
+  "正在加载工作方法…": "Loading working method…",
+  "没有未保存的修改。": "No unsaved changes.",
+  "编辑智能体每次运行前注入的规则与记忆。": "Edit the rules and memory injected before each agent run.",
+  "还没有工作方法与长期记忆。写下这个智能体每次运行前应该记住的规则；保存后下一次运行生效。": "No working method or long-term memory yet. Write the rules this agent should remember before each run; changes take effect on the next run.",
+  "长期记忆（MEMORY.md）": "Long-term memory (MEMORY.md)",
+  "，已超过上限，保存会被拒绝。": ", over the limit; saving will be rejected."
 }

@@ -11,6 +11,7 @@ import {
 import type { Window as TauriWindow } from "@tauri-apps/api/window";
 import { api } from "./api/client";
 import AgentsPage from "./pages/AgentsPage";
+import AgentProfilePage from "./pages/AgentProfilePage";
 import DirectChatEntryPage from "./pages/DirectChatEntryPage";
 import DirectChatPage from "./pages/DirectChatPage";
 import PairingPage from "./pages/PairingPage";
@@ -562,6 +563,10 @@ function AppShell() {
             <Route path="/" element={<Navigate to="/agents" replace />} />
             <Route path="/agents" element={<AgentsPage />} />
             <Route path="/agents/builder" element={<AgentBuilderPage />} />
+            <Route
+              path="/agents/:id/work-methods"
+              element={<AgentProfilePage />}
+            />
             <Route path="/models" element={<ModelsPage />} />
             <Route path="/harnesses" element={<HarnessesPage />} />
             <Route path="/rooms" element={<RoomsPage />} />

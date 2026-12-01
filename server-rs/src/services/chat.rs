@@ -44,6 +44,7 @@ use crate::queue::{
     PersistJobSpec, QueueCancelError, QueueJob, QueueJobInfo, QueueJobKind, QueueJobState,
     QueueSnapshot, RoomRunQueue,
 };
+use crate::services::agent_profile::{compose_system_prompt, AgentProfileService};
 use crate::services::attachments::AttachmentService;
 use crate::services::checkpoints::CheckpointService;
 use crate::services::worktrees::WorktreeService;
@@ -206,6 +207,8 @@ pub struct ChatServiceOptions {
     pub model_prices: crate::store::ModelPriceStore,
     /// 「建议下一提示」生成服务；`None` 表示当前装配不提供。
     pub suggestions: Option<Arc<crate::services::suggestions::SuggestionService>>,
+    /// 智能体工作方法与长期记忆。
+    pub agent_profiles: Arc<AgentProfileService>,
 }
 
 #[derive(Clone)]
@@ -225,6 +228,7 @@ pub struct ChatService {
     worktrees: Arc<WorktreeService>,
     model_prices: crate::store::ModelPriceStore,
     suggestions: Option<Arc<crate::services::suggestions::SuggestionService>>,
+    agent_profiles: Arc<AgentProfileService>,
     activity: Arc<RunActivityRegistry>,
     /// 由 AppState 在构造后注入；避免 ChatService ↔ DiscussionService 的初始化环。
     discussion_service: Arc<RwLock<Option<Weak<DiscussionService>>>>,
@@ -253,6 +257,7 @@ impl ChatService {
             worktrees: options.worktrees,
             model_prices: options.model_prices,
             suggestions: options.suggestions,
+            agent_profiles: options.agent_profiles,
             activity: Arc::new(RunActivityRegistry::default()),
             discussion_service: Arc::new(RwLock::new(None)),
             task_service: Arc::new(RwLock::new(None)),
@@ -1167,8 +1172,16 @@ impl ChatService {
         let loaded = self
             .load_history(room_id, agent, session_state.as_ref(), options.skip_room_context)
             .await?;
-        let system_prompt = (!options.skip_room_context)
-            .then(|| build_system_prompt(&room, agent));
+        let system_prompt = if options.skip_room_context {
+            None
+        } else {
+            let profile = if agent.builtin_role.is_some() {
+                self.agent_profiles.empty(agent.id)
+            } else {
+                self.agent_profiles.load(agent.id).await?
+            };
+            Some(compose_system_prompt(&room, agent, &profile))
+        };
         let system_prompt_hash = system_prompt.as_deref().map(hash_text);
         let system_prompt_delivered = match (&system_prompt_hash, session_state.as_ref()) {
             (Some(hash), Some(session)) => {
@@ -3520,15 +3533,6 @@ impl<'a> StreamingWriter<'a> {
         self.persisted = self.buffered.clone();
         self.last_persist = Instant::now();
     }
-}
-
-/// 系统级身份与人设；普通聊天和主持人聊天通过适配器的原生 system prompt
-/// 通道传递，不再每轮拼进 user prompt。
-fn build_system_prompt(room: &Room, agent: &Agent) -> String {
-    format!(
-        "你是房间「{}」中的智能体「{}」。\n人设：{}",
-        room.name, agent.name, agent.persona
-    )
 }
 
 /// 会话投递判断使用的稳定短 hash；只比较相等性，不做密码学用途。
