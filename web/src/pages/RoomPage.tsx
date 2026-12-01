@@ -1,49 +1,23 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent,
-} from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import type {
-  Agent,
-  ContextPreview,
-  Message,
-  QueueJob,
-  Room,
-} from "@moon/shared";
-import { api, errorMessage } from "../api/client";
+import type { Message, QueueJob } from "@moon/shared";
 import ApprovalCard from "../components/ApprovalCard";
-import {
-  nextRoomSideTab,
-  persistRoomSideTab,
-  readRoomSideTab,
-  type RoomSideTab,
-} from "../components/roomSidebarTabs";
 import { canEditQueueJob } from "../components/queueView";
-import {
-  DEFAULT_ATTACHMENT_LIMITS,
-  type AttachmentLimits,
-} from "../components/attachmentView";
-import {
-  applyReactionToggle,
-  summarizeReply,
-} from "../components/messageInteractions";
-import { buildMessageLink } from "../components/messageContextMenu";
 import SessionPanel from "../components/SessionPanel";
 import { buildRoomChrome, useRoomChrome } from "../components/layout/roomChrome";
-import {
-  filterMessages,
-  groupMessages,
-  type MessageFilter,
-} from "../components/messageView";
 import { useRoomChat } from "../hooks/useRoomChat";
+import { useRoomCleanup } from "../hooks/useRoomCleanup";
 import { useRoomComposer } from "../hooks/useRoomComposer";
+import { useRoomContextPreview } from "../hooks/useRoomContextPreview";
 import { useRoomDiscussion } from "../hooks/useRoomDiscussion";
 import { useRoomFiles } from "../hooks/useRoomFiles";
+import { useRoomLoader } from "../hooks/useRoomLoader";
+import { useRoomMembers } from "../hooks/useRoomMembers";
+import { useRoomMessageInteractions } from "../hooks/useRoomMessageInteractions";
+import { useRoomMessageView } from "../hooks/useRoomMessageView";
+import { useRoomPermission } from "../hooks/useRoomPermission";
 import { useRoomQueue } from "../hooks/useRoomQueue";
+import { useRoomSidebar } from "../hooks/useRoomSidebar";
 import {
   HistoryIcon,
   PanelIcon,
@@ -59,17 +33,6 @@ import { RoomQueueList } from "../features/room/RoomQueueList";
 export { MessageCard };
 export { RoomQueueList };
 export type { RoomQueueListProps } from "../features/room/RoomQueueList";
-import {
-  cleanupPreview,
-  parseKeepRecent,
-} from "./roomCleanup";
-import { formatCleanupResult } from "./roomCleanupResult";
-
-interface MemberView {
-  id: number;
-  name: string;
-  builtinRole: Agent["builtinRole"];
-}
 
 // 合并与房间过滤属于聊天状态机（useRoomChat），这里保留原导出位置。
 export { isEventForRoom, mergeMessages } from "../hooks/useRoomChat";
@@ -88,47 +51,27 @@ export default function RoomPage() {
     id !== undefined && /^\d+$/.test(id) && Number(id) > 0 ? Number(id) : null;
   const { setChrome } = useRoomChrome();
 
-  const [room, setRoom] = useState<Room | null>(null);
-  const [agents, setAgents] = useState<Agent[]>([]);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [attachmentLimits, setAttachmentLimits] = useState<AttachmentLimits>(
-    DEFAULT_ATTACHMENT_LIMITS,
-  );
-  const [messageFilter, setMessageFilter] = useState<MessageFilter>("all");
-  const [agentFilter, setAgentFilter] = useState<number | null>(null);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [permissionSaving, setPermissionSaving] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
-  const [cleanupOpen, setCleanupOpen] = useState(false);
   const [sessionPanelOpen, setSessionPanelOpen] = useState(false);
-  const [keepRecentInput, setKeepRecentInput] = useState("0");
-  const [cleaning, setCleaning] = useState(false);
-  const [cleanupError, setCleanupError] = useState<string | null>(null);
-  const [cleanupResult, setCleanupResult] = useState<string | null>(null);
-  const [contextPreview, setContextPreview] = useState<ContextPreview | null>(
-    null,
-  );
-  const [contextLoading, setContextLoading] = useState(false);
   const [editingQueueJobId, setEditingQueueJobId] = useState<number | null>(
     null,
   );
   const [queueEditSaving, setQueueEditSaving] = useState(false);
-  const [sideTab, setSideTab] = useState<RoomSideTab>(() => readRoomSideTab());
-  const [copiedMessageId, setCopiedMessageId] = useState<number | null>(null);
-  const [copiedLinkMessageId, setCopiedLinkMessageId] = useState<number | null>(
-    null,
-  );
-  const [reactionBusyId, setReactionBusyId] = useState<number | null>(null);
-  const [flashMessageId, setFlashMessageId] = useState<number | null>(null);
-  const [messageNotice, setMessageNotice] = useState<string | null>(null);
   const [composerResetToken, setComposerResetToken] = useState(0);
 
-  const cleanupInputRef = useRef<HTMLInputElement | null>(null);
-  const sideCloseRef = useRef<HTMLButtonElement | null>(null);
-  const sideToggleRef = useRef<HTMLButtonElement | null>(null);
-  const sidebarWasOpenRef = useRef(false);
-  const reactionBusyRef = useRef<number | null>(null);
+  const {
+    sidebarOpen,
+    setSidebarOpen,
+    sideTab,
+    setSideTab,
+    sideCloseRef,
+    sideToggleRef,
+    onSideTabKeyDown,
+    openRunPage,
+  } = useRoomSidebar({ roomId, navigate });
+
+  const { room, agents, loading, attachmentLimits, snapshots, setRoom } =
+    useRoomLoader({ roomId, setError });
 
   const agentNameById = useMemo(() => {
     const map = new Map<number, string>();
@@ -162,6 +105,12 @@ export default function RoomPage() {
     resumeDiscussion,
     stopCollaboration,
   } = useRoomDiscussion({ roomId, agentNameById, onError: setError });
+
+  useEffect(() => {
+    if (snapshots !== null) {
+      initializeDiscussionState(snapshots.discussion, snapshots.collaboration);
+    }
+  }, [snapshots, initializeDiscussionState]);
 
   // 聊天状态机（消息/运行/实时事件）由 hook 承担；讨论与委派快照由 useRoomDiscussion 持有。
   const {
@@ -223,51 +172,42 @@ export default function RoomPage() {
     refreshKey: filesRefreshKey,
   });
 
-  // 复制与跳转高亮都是短时反馈，计时器随状态清理。
-  useEffect(() => {
-    if (copiedMessageId === null) {
-      return;
-    }
-    const timer = window.setTimeout(() => setCopiedMessageId(null), 1500);
-    return () => window.clearTimeout(timer);
-  }, [copiedMessageId]);
+  const {
+    copiedMessageId,
+    copiedLinkMessageId,
+    reactionBusyId,
+    flashMessageId,
+    messageNotice,
+    setMessageNotice,
+    reset: resetInteractions,
+    startSideChat,
+    copyMessage,
+    copyMessageLink,
+    toggleReaction,
+    jumpToMessage,
+  } = useRoomMessageInteractions({
+    roomId,
+    messagesRef,
+    setMessages,
+    navigate,
+  });
 
-  useEffect(() => {
-    if (copiedLinkMessageId === null) {
-      return;
-    }
-    const timer = window.setTimeout(() => setCopiedLinkMessageId(null), 1500);
-    return () => window.clearTimeout(timer);
-  }, [copiedLinkMessageId]);
+  const {
+    cleanupOpen,
+    keepRecentInput,
+    cleaning,
+    cleanupError,
+    cleanupResult,
+    cleanupInputRef,
+    preview,
+    openCleanup,
+    closeCleanup,
+    changeKeepRecent,
+    submitCleanup,
+    reset: resetCleanupState,
+  } = useRoomCleanup({ roomId, messages, reloadMessages });
 
-  useEffect(() => {
-    if (flashMessageId === null) {
-      return;
-    }
-    const timer = window.setTimeout(() => setFlashMessageId(null), 1200);
-    return () => window.clearTimeout(timer);
-  }, [flashMessageId]);
 
-
-  useEffect(() => {
-    let cancelled = false;
-    api.settings
-      .get()
-      .then((response) => {
-        if (!cancelled) {
-          setAttachmentLimits({
-            maxFileBytes: response.settings.attachmentMaxFileBytes,
-            maxFiles: response.settings.attachmentMaxFilesPerMessage,
-          });
-        }
-      })
-      .catch(() => {
-        // 设置读取失败时沿用默认限制，服务端仍会再次校验。
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   // 房间名与返回入口收进应用顶栏，页内不再渲染大标题。
   useEffect(() => {
@@ -275,247 +215,58 @@ export default function RoomPage() {
     return () => setChrome(null);
   }, [room, roomId, setChrome]);
 
-  // 侧栏默认收起；打开时把焦点移入浮层，关闭时还给 rail 开关按钮，Esc 关闭。
-  useEffect(() => {
-    if (sidebarOpen) {
-      sidebarWasOpenRef.current = true;
-      sideCloseRef.current?.focus();
-      const closeOnEscape = (event: globalThis.KeyboardEvent) => {
-        if (event.key === "Escape") {
-          setSidebarOpen(false);
-        }
-      };
-      window.addEventListener("keydown", closeOnEscape);
-      return () => window.removeEventListener("keydown", closeOnEscape);
-    }
-    if (sidebarWasOpenRef.current) {
-      sidebarWasOpenRef.current = false;
-      sideToggleRef.current?.focus();
-    }
-  }, [sidebarOpen]);
+
+
+  const { permissionSaving, changePermissionMode } = useRoomPermission({
+    room,
+    setRoom,
+    setError,
+  });
+
+
+  const { members, mentionNames, builtinModerator, contextAgentId } =
+    useRoomMembers({ room, agents, agentNameById });
+
+  const {
+    now,
+    messageFilter,
+    agentFilter,
+    changeMessageFilter,
+    changeAgentFilter,
+    resetFilters,
+    senderName,
+    messageById,
+    groupedMessages,
+    runningRuns,
+  } = useRoomMessageView({
+    messages,
+    moderatorId: builtinModerator?.id ?? null,
+    agentNameById,
+    activeRuns,
+    runningCount,
+    resetStick,
+  });
 
   useEffect(() => {
     if (roomId === null) {
-      setLoading(false);
-      setError("非法的房间地址");
-      setRoom(null);
       return;
     }
-
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    setRoom(null);
-    setCleanupOpen(false);
-    setKeepRecentInput("0");
-    setCleaning(false);
-    setCleanupError(null);
-    setCleanupResult(null);
-    setContextPreview(null);
+    resetCleanupState();
     resetQueueState();
+    resetInteractions();
+    resetDiscussionState();
     setEditingQueueJobId(null);
     setQueueEditSaving(false);
     setComposerResetToken((token) => token + 1);
-    setCopiedMessageId(null);
-    setReactionBusyId(null);
-    setFlashMessageId(null);
-    setMessageNotice(null);
-    resetDiscussionState();
-    setMessageFilter("all");
-    setAgentFilter(null);
-
-    void (async () => {
-      try {
-        const [roomList, agentList, latestDiscussion, latestCollaboration] =
-          await Promise.all([
-            api.rooms.list(),
-            api.agents.list(),
-            api.discussions.latest(roomId),
-            api.collaborations.latest(roomId),
-          ]);
-        if (cancelled) {
-          return;
-        }
-        setAgents(agentList);
-        setRoom(roomList.find((candidate) => candidate.id === roomId) ?? null);
-        // 快照可能晚于已到达的 WS 事件；委派只在它更新时覆盖，避免状态回退。
-        initializeDiscussionState(latestDiscussion, latestCollaboration);
-      } catch (cause) {
-        if (!cancelled) {
-          setError(errorMessage(cause));
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
+    resetFilters();
   }, [
     roomId,
-    resetDiscussionState,
-    initializeDiscussionState,
+    resetCleanupState,
     resetQueueState,
+    resetInteractions,
+    resetDiscussionState,
+    resetFilters,
   ]);
-
-  /** 房间内直接切换权限模式；保存成功后用服务端结果回填。 */
-  const changePermissionMode = async (mode: Room["permissionMode"]) => {
-    if (room === null || room.permissionMode === mode || permissionSaving) {
-      return;
-    }
-    setPermissionSaving(true);
-    setError(null);
-    try {
-      setRoom(await api.rooms.update(room.id, { permissionMode: mode }));
-    } catch (cause) {
-      setError(errorMessage(cause));
-    } finally {
-      setPermissionSaving(false);
-    }
-  };
-
-  /** 打开运行详情页；不带 runId 时进入运行列表。 */
-  const openRunPage = useCallback(
-    (runId?: number) => {
-      if (roomId === null) {
-        return;
-      }
-      navigate(
-        runId === undefined
-          ? `/rooms/${roomId}/runs`
-          : `/rooms/${roomId}/runs/${runId}`,
-      );
-    },
-    [navigate, roomId],
-  );
-
-  const openCleanup = useCallback(() => {
-    setKeepRecentInput("0");
-    setCleanupError(null);
-    setCleanupResult(null);
-    setCleanupOpen(true);
-  }, []);
-
-  const closeCleanup = useCallback(() => {
-    if (cleaning) {
-      return;
-    }
-    setCleanupOpen(false);
-    setCleanupError(null);
-  }, [cleaning]);
-
-  const preview = useMemo(
-    () => cleanupPreview(messages, parseKeepRecent(keepRecentInput) ?? 0),
-    [messages, keepRecentInput],
-  );
-
-  // 模态框打开时聚焦输入并支持 Escape 关闭。
-  useEffect(() => {
-    if (!cleanupOpen) {
-      return;
-    }
-    cleanupInputRef.current?.focus();
-    const handleKeyDown = (event: globalThis.KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        closeCleanup();
-      }
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [cleanupOpen, closeCleanup]);
-
-  const submitCleanup = useCallback(async () => {
-    if (roomId === null) {
-      return;
-    }
-    const keepRecent = parseKeepRecent(keepRecentInput);
-    if (keepRecent === null) {
-      setCleanupError("请输入 0 到 5000 之间的整数");
-      return;
-    }
-    setCleaning(true);
-    setCleanupError(null);
-    try {
-      const result = await api.messages.cleanup(roomId, keepRecent);
-      setCleanupResult(formatCleanupResult(result));
-      setCleanupOpen(false);
-      await reloadMessages();
-    } catch (cause) {
-      setCleanupError(errorMessage(cause));
-    } finally {
-      setCleaning(false);
-    }
-  }, [keepRecentInput, reloadMessages, roomId]);
-
-  // 切换筛选后回到最新，避免停留在被过滤掉的旧位置。
-  useEffect(() => {
-    resetStick();
-  }, [messageFilter, agentFilter, resetStick]);
-
-  useEffect(() => {
-    if (runningCount === 0) {
-      return;
-    }
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [runningCount]);
-
-  const senderName = useCallback(
-    (message: Message): string => {
-      if (message.senderType === "user") {
-        return "我";
-      }
-      if (message.senderType === "system") {
-        return "系统";
-      }
-      if (message.senderAgentId === null) {
-        return "智能体";
-      }
-      return (
-        agentNameById.get(message.senderAgentId) ??
-        `智能体#${message.senderAgentId}`
-      );
-    },
-    [agentNameById],
-  );
-
-  const messageById = useMemo(() => {
-    const map = new Map<number, Message>();
-    for (const message of messages) {
-      map.set(message.id, message);
-    }
-    return map;
-  }, [messages]);
-
-  const members = useMemo<MemberView[]>(    () =>
-      (room?.memberIds ?? [])
-        .map((agentId) => {
-          const agent = agents.find((candidate) => candidate.id === agentId);
-          return {
-            id: agentId,
-            name: agent?.name ?? agentNameById.get(agentId) ?? `#${agentId}`,
-            builtinRole: agent?.builtinRole ?? null,
-          };
-        })
-        .sort(
-          (left, right) =>
-            Number(right.builtinRole === "moderator") -
-            Number(left.builtinRole === "moderator"),
-        ),
-    [room, agents, agentNameById],
-  );
-  const mentionNames = useMemo(
-    () => members.map((member) => member.name),
-    [members],
-  );
-  const builtinModerator =
-    members.find((member) => member.builtinRole === "moderator") ?? null;
-  // 上下文估算优先用内置主持人；没有主持人时用第一位成员。
-  const contextAgentId = builtinModerator?.id ?? members[0]?.id ?? null;
 
   const composer = useRoomComposer({
     roomId,
@@ -535,40 +286,11 @@ export default function RoomPage() {
     resetToken: composerResetToken,
   });
 
-  useEffect(() => {
-    if (roomId === null || contextAgentId === null) {
-      setContextPreview(null);
-      setContextLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setContextLoading(true);
-    api.rooms
-      .contextPreview(roomId, contextAgentId)
-      .then((preview) => {
-        if (!cancelled) {
-          setContextPreview(preview);
-        }
-      })
-      .catch(() => {
-        // 预览失败静默隐藏，不打断聊天。
-        if (!cancelled) {
-          setContextPreview(null);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setContextLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [roomId, contextAgentId, contextRefreshKey]);
-
-  useEffect(() => {
-    persistRoomSideTab(sideTab);
-  }, [sideTab]);
+  const { contextPreview, contextLoading } = useRoomContextPreview({
+    roomId,
+    agentId: contextAgentId,
+    refreshKey: contextRefreshKey,
+  });
 
   const messageForQueueJob = (job: QueueJob): Message | undefined => {
     if (job.messageId === null) {
@@ -590,158 +312,6 @@ export default function RoomPage() {
     setEditingQueueJobId(null);
     composer.restoreAfterQueueJobEdit();
   };
-
-  const focusSideTab = (tab: RoomSideTab) => {
-    setSideTab(tab);
-    window.requestAnimationFrame(() => {
-      document.getElementById(`room-side-tab-${tab}`)?.focus();
-    });
-  };
-
-  const onSideTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    const next = nextRoomSideTab(sideTab, event.key);
-    if (next !== null) {
-      event.preventDefault();
-      focusSideTab(next);
-    }
-  };
-
-  // 边聊：复用或创建成员直聊，把引用原文交给直聊 composer 预填。
-  const startSideChat = useCallback(
-    async (message: Message) => {
-      if (message.senderAgentId === null) {
-        return;
-      }
-      setMessageNotice(null);
-      try {
-        const directRoom = await api.agents.directChat.create(
-          message.senderAgentId,
-        );
-        const excerpt = summarizeReply(message.content, 500);
-        navigate(`/chat/room/${directRoom.id}`, {
-          state: {
-            sideChat: {
-              roomId: directRoom.id,
-              messageId: message.id,
-              excerpt,
-            },
-          },
-        });
-      } catch (cause) {
-        setMessageNotice(errorMessage(cause));
-      }
-    },
-    [navigate],
-  );
-
-  const copyMessage = useCallback(async (message: Message) => {
-    try {
-      await navigator.clipboard.writeText(message.content);
-      setCopiedMessageId(message.id);
-      setMessageNotice(null);
-    } catch {
-      setMessageNotice("复制失败，请手动选择文本");
-    }
-  }, []);
-
-  const copyMessageLink = useCallback(async (message: Message) => {
-    try {
-      await navigator.clipboard.writeText(
-        buildMessageLink(
-          window.location.origin,
-          window.location.pathname,
-          message.id,
-        ),
-      );
-      setCopiedLinkMessageId(message.id);
-      setMessageNotice(null);
-    } catch {
-      setMessageNotice("复制链接失败，请检查剪贴板权限");
-    }
-  }, []);
-
-  const toggleReaction = useCallback(
-    async (messageId: number, emoji: string) => {
-      if (roomId === null || reactionBusyRef.current !== null) {
-        return;
-      }
-      const previous =
-        messagesRef.current.find((message) => message.id === messageId)
-          ?.reactions ?? [];
-      // 先本地切换保证点击即时反馈，失败时回滚到服务端旧值。
-      setMessages((current) =>
-        current.map((message) =>
-          message.id === messageId
-            ? { ...message, reactions: applyReactionToggle(previous, emoji) }
-            : message,
-        ),
-      );
-      reactionBusyRef.current = messageId;
-      setReactionBusyId(messageId);
-      setMessageNotice(null);
-      try {
-        const { reactions } = await api.messages.toggleReaction(
-          roomId,
-          messageId,
-          emoji,
-        );
-        setMessages((current) =>
-          current.map((message) =>
-            message.id === messageId
-              ? { ...message, reactions }
-              : message,
-          ),
-        );
-      } catch (cause) {
-        setMessages((current) =>
-          current.map((message) =>
-            message.id === messageId
-              ? { ...message, reactions: previous }
-              : message,
-          ),
-        );
-        setMessageNotice(errorMessage(cause));
-      } finally {
-        reactionBusyRef.current = null;
-        setReactionBusyId(null);
-      }
-    },
-    [roomId],
-  );
-
-  const jumpToMessage = useCallback((messageId: number) => {
-    const target = document.getElementById(`message-${messageId}`);
-    if (target === null) {
-      setMessageNotice("原消息不在当前筛选结果中");
-      return;
-    }
-    target.scrollIntoView({ behavior: "smooth", block: "center" });
-    setFlashMessageId(messageId);
-  }, []);
-
-
-  const runningRuns = useMemo(
-    () =>
-      Object.values(activeRuns).map((run) => ({
-        ...run,
-        name: agentNameById.get(run.agentId) ?? `#${run.agentId}`,
-        elapsedMs: Math.max(0, now - run.startedAt),
-      })),
-    [activeRuns, agentNameById, now],
-  );
-
-  const visibleMessages = useMemo(
-    () =>
-      filterMessages(messages, messageFilter, {
-        moderatorId: builtinModerator?.id ?? null,
-        agentId: agentFilter,
-      }),
-    [messages, messageFilter, agentFilter, builtinModerator],
-  );
-  const groupedMessages = useMemo(
-    () => groupMessages(visibleMessages),
-    [visibleMessages],
-  );
 
   if (loading || historyLoading) {
     return (
@@ -847,16 +417,8 @@ export default function RoomPage() {
             messageFilter={messageFilter}
             agentFilter={agentFilter}
             members={members}
-            onMessageFilterChange={(filter) => {
-              setMessageFilter(filter);
-              setAgentFilter(null);
-            }}
-            onAgentFilterChange={(agentId) => {
-              setAgentFilter(agentId);
-              if (agentId !== null) {
-                setMessageFilter("all");
-              }
-            }}
+            onMessageFilterChange={changeMessageFilter}
+            onAgentFilterChange={changeAgentFilter}
             listRef={messageListRef}
             onScroll={handleMessageListScroll}
             onLayoutChange={handleMessageLayoutChange}
@@ -1020,10 +582,7 @@ export default function RoomPage() {
           preview={preview}
           error={cleanupError}
           inputRef={cleanupInputRef}
-          onKeepRecentChange={(value) => {
-            setKeepRecentInput(value);
-            setCleanupError(null);
-          }}
+          onKeepRecentChange={changeKeepRecent}
           onClose={closeCleanup}
           onSubmit={() => void submitCleanup()}
         />
