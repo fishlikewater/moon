@@ -443,7 +443,7 @@ fn sender_label(message: &Message, member_names: &std::collections::HashMap<i64,
 
 /// 构建主持人普通聊天提示词。
 ///
-/// 只注入成员 id/名称/人设与最近对话；不读取 provider 配置或密钥。
+/// 只注入成员 id/名称/人设、技能索引与最近对话；不读取 provider 配置或密钥。
 pub fn build_moderator_chat_instruction(
     room: &Room,
     moderator: &Agent,
@@ -452,6 +452,7 @@ pub fn build_moderator_chat_instruction(
     preamble: Option<&str>,
     instruction: &str,
     compaction: &CompactionOptions,
+    skill_index: &str,
 ) -> String {
     let others: Vec<&Agent> = members
         .iter()
@@ -498,7 +499,7 @@ pub fn build_moderator_chat_instruction(
     let transcript = context.transcript;
 
     let default_rounds = DEFAULT_DISCUSSION_ROUNDS.min(room.discussion_max_rounds);
-    let lines = vec![
+    let mut lines = vec![
         format!(
             "你是房间「{}」的固定内置主持人「{}」。",
             room.name, moderator.name
@@ -510,10 +511,16 @@ pub fn build_moderator_chat_instruction(
         "房间其他成员（只能使用下列 id；不得指派自己）：".to_string(),
         member_lines,
         preamble.map(|value| format!("{value}\n")).unwrap_or_default(),
-        format!(
-            "最近对话（按时间顺序，最多 {MODERATOR_CHAT_CONTEXT_LIMIT} 条）："
-        ),
-        transcript,
+    ];
+    if !skill_index.is_empty() {
+        lines.push(skill_index.to_string());
+        lines.push(String::new());
+    }
+    lines.push(format!(
+        "最近对话（按时间顺序，最多 {MODERATOR_CHAT_CONTEXT_LIMIT} 条）："
+    ));
+    lines.push(transcript);
+    lines.extend([
         String::new(),
         "用户当前请求：".to_string(),
         instruction.to_string(),
@@ -554,7 +561,7 @@ pub fn build_moderator_chat_instruction(
         "面向用户的回复格式：".to_string(),
         MODERATOR_USER_FORMAT_RULE.to_string(),
         format!("- {CONCISE_REPLY_RULE}"),
-    ];
+    ]);
     lines.join("\n")
 }
 
@@ -709,6 +716,7 @@ mod tests {
             None,
             "讨论一下",
             &CompactionOptions::default(),
+            "",
         );
         assert!(instruction.contains("id=2 名称：成员"));
         assert!(instruction.contains("maxRounds 为 1..2"));
@@ -764,6 +772,7 @@ mod tests {
             None,
             "继续",
             &compaction,
+            "",
         );
 
         assert!(instruction.contains("更早"), "{instruction}");

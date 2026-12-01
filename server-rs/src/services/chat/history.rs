@@ -178,7 +178,7 @@ impl ChatService {
         })
     }
 
-    /// 构建运行提示词：更早未读摘要 + 房间最近对话 + 当前指令。
+    /// 构建运行提示词：更早未读摘要 + 技能索引 + 房间最近对话 + 当前指令。
     pub(super) async fn build_prompt(
         &self,
         room: &Room,
@@ -186,16 +186,21 @@ impl ChatService {
         history: &[Message],
         older_unread: &[Message],
         instruction: &str,
+        skill_index: &str,
         options: &RunAgentOptions,
     ) -> AppResult<String> {
         // 更早未读摘要先于最近窗口构建；摘要最多占用可用预算的一半，
-        // 预算同时扣除它与当前指令，避免低预算下摘要本身超限。
+        // 预算同时扣除技能索引与当前指令，避免低预算下摘要本身超限。
         let settings = self.settings.get().await?.settings;
         let instruction_chars = instruction.chars().count();
+        let skill_index_chars = skill_index.chars().count();
         let available_budget =
             usize::try_from(settings.context_budget_chars).unwrap_or(0);
-        let digest_budget =
-            DIGEST_MAX_CHARS.min(available_budget.saturating_sub(instruction_chars) / 2);
+        let digest_budget = DIGEST_MAX_CHARS.min(
+            available_budget
+                .saturating_sub(instruction_chars + skill_index_chars)
+                / 2,
+        );
         let preamble = if options.skip_room_context {
             None
         } else {
@@ -213,7 +218,7 @@ impl ChatService {
             );
             compaction.budget_chars = compaction
                 .budget_chars
-                .saturating_sub(instruction_chars + preamble_chars);
+                .saturating_sub(instruction_chars + preamble_chars + skill_index_chars);
             return Ok(build_moderator_chat_instruction(
                 room,
                 agent,
@@ -222,12 +227,14 @@ impl ChatService {
                 preamble.as_deref(),
                 instruction,
                 &compaction,
+                skill_index,
             ));
         }
 
-        // instruction 已自带完整上下文（讨论、轮次评审等），不再包房间历史。
+        // instruction 已自带完整上下文（讨论、轮次评审等），不再包房间历史；
+        // 技能索引仍前置到指令前，供这些运行读取技能全文。
         if options.skip_room_context {
-            return Ok(instruction.to_string());
+            return Ok(prepend_skill_index(instruction, skill_index));
         }
 
         let mut compaction = CompactionOptions::new(
@@ -236,7 +243,7 @@ impl ChatService {
         );
         compaction.budget_chars = compaction
             .budget_chars
-            .saturating_sub(instruction_chars + preamble_chars);
+            .saturating_sub(instruction_chars + preamble_chars + skill_index_chars);
         let context = self
             .build_history_transcript(room, history, &compaction)
             .await?;
@@ -244,6 +251,10 @@ impl ChatService {
         let mut lines = Vec::new();
         if let Some(preamble) = &preamble {
             lines.push(preamble.clone());
+            lines.push(String::new());
+        }
+        if !skill_index.is_empty() {
+            lines.push(skill_index.to_string());
             lines.push(String::new());
         }
         lines.push(format!(
@@ -384,8 +395,13 @@ impl ChatService {
         let instruction_chars = instruction.chars().count();
         let available_budget =
             usize::try_from(settings.context_budget_chars).unwrap_or(0);
-        let digest_budget =
-            DIGEST_MAX_CHARS.min(available_budget.saturating_sub(instruction_chars) / 2);
+        let skill_index = crate::services::skills::room_skill_index(&self.rooms, room_id).await;
+        let skill_index_chars = skill_index.chars().count();
+        let digest_budget = DIGEST_MAX_CHARS.min(
+            available_budget
+                .saturating_sub(instruction_chars + skill_index_chars)
+                / 2,
+        );
         let preamble = self
             .build_unread_preamble(&room, &loaded.older_unread, digest_budget)
             .await?;
@@ -401,17 +417,19 @@ impl ChatService {
         );
         compaction.budget_chars = compaction
             .budget_chars
-            .saturating_sub(instruction_chars + preamble_chars);
+            .saturating_sub(instruction_chars + preamble_chars + skill_index_chars);
         let context = self
             .build_history_transcript(&room, &loaded.recent, &compaction)
             .await?;
         let compressed = context.compressed + loaded.older_unread.len();
         let included = context.included + loaded.older_unread.len();
-        let effective_chars = if loaded.recent.is_empty() {
+        let mut effective_chars = if loaded.recent.is_empty() {
             0
         } else {
             context.effective_chars + preamble_chars
         };
+        // 技能索引作为提示词固定段存在，即使无历史也占用预算。
+        effective_chars += skill_index_chars;
         Ok(ContextPreview {
             enabled: settings.context_compression_enabled,
             budget_chars: settings.context_budget_chars,
@@ -427,5 +445,32 @@ impl ChatService {
             omitted_messages: context.omitted,
             session_reused,
         })
+    }
+}
+
+/// `skip_room_context` 路径把技能索引前置到指令前；空索引原样返回。
+fn prepend_skill_index(instruction: &str, skill_index: &str) -> String {
+    if skill_index.is_empty() {
+        instruction.to_string()
+    } else {
+        format!("{skill_index}\n\n{instruction}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::prepend_skill_index;
+
+    #[test]
+    fn prepend_skill_index_keeps_instruction_when_empty() {
+        assert_eq!(prepend_skill_index("继续", ""), "继续");
+    }
+
+    #[test]
+    fn prepend_skill_index_adds_blank_line_before_instruction() {
+        assert_eq!(
+            prepend_skill_index("继续", "可用技能：\n- alpha: A (/x)"),
+            "可用技能：\n- alpha: A (/x)\n\n继续"
+        );
     }
 }

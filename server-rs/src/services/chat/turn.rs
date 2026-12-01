@@ -49,6 +49,7 @@ impl ChatService {
             }
             _ => false,
         };
+        let skill_index = crate::services::skills::room_skill_index(&self.rooms, room.id).await;
         let prompt = self
             .build_prompt(
                 &room,
@@ -56,6 +57,7 @@ impl ChatService {
                 &loaded.recent,
                 &loaded.older_unread,
                 instruction,
+                &skill_index,
                 options,
             )
             .await?;

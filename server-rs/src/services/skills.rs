@@ -18,6 +18,9 @@ pub const MAX_INDEX_CHARS: usize = 4096;
 pub const MAX_SKILL_BYTES: u64 = 64 * 1024;
 /// 描述最多保留的字符数。
 pub const MAX_DESCRIPTION_CHARS: usize = 200;
+/// 提示词中技能索引段的标题行。
+pub const SKILL_INDEX_HEADER: &str =
+    "可用技能（仅索引；需要时用文件工具读取对应 SKILL.md 全文）：";
 
 const SKILLS_DIR: &str = ".agents/skills";
 const SKILL_FILE: &str = "SKILL.md";
@@ -187,6 +190,33 @@ pub fn render_skill_index(skills: &[SkillSummary]) -> String {
         rendered.push_str(&skill_index_line(skill));
     }
     rendered
+}
+
+/// 渲染提示词用的技能索引段：空列表返回空串，否则标题 + 索引行（无尾随换行）。
+pub fn format_skill_index_section(skills: &[SkillSummary]) -> String {
+    if skills.is_empty() {
+        return String::new();
+    }
+    format!(
+        "{SKILL_INDEX_HEADER}\n{}",
+        render_skill_index(skills).trim_end()
+    )
+}
+
+/// 读取房间技能并渲染为提示词索引段；失败只记 warn 并返回空串，不阻塞运行。
+pub async fn room_skill_index(rooms: &RoomStore, room_id: i64) -> String {
+    match list_room_skills(rooms, room_id).await {
+        Ok(room_skills) => format_skill_index_section(&room_skills.skills),
+        Err(error) => {
+            tracing::warn!(
+                event = "skill_index_unavailable",
+                room_id,
+                error = %error.message,
+                "room skill index unavailable for prompt"
+            );
+            String::new()
+        }
+    }
 }
 
 fn skill_index_line(skill: &SkillSummary) -> String {
@@ -387,5 +417,26 @@ mod tests {
             "- alpha: First (/tmp/alpha/SKILL.md)\n- beta: Second (/tmp/beta/SKILL.md)\n"
         );
         assert_eq!(rendered.chars().count(), 73);
+    }
+
+    #[test]
+    fn formats_skill_index_section_with_header_and_no_trailing_newline() {
+        let skills = vec![
+            summary("alpha", "First", "/tmp/alpha/SKILL.md", 3),
+            summary("beta", "Second", "/tmp/beta/SKILL.md", 4),
+        ];
+        let section = format_skill_index_section(&skills);
+        assert_eq!(
+            section,
+            format!(
+                "{SKILL_INDEX_HEADER}\n- alpha: First (/tmp/alpha/SKILL.md)\n- beta: Second (/tmp/beta/SKILL.md)"
+            )
+        );
+        assert!(!section.ends_with('\n'));
+    }
+
+    #[test]
+    fn empty_skill_index_section_is_empty_string() {
+        assert_eq!(format_skill_index_section(&[]), "");
     }
 }
