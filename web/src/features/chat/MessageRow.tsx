@@ -49,6 +49,7 @@ export const MessageRow = memo(function MessageRow({
 }: MessageRowProps) {
   const isUser = message.senderType === "user";
   const isProgress = message.kind === "progress";
+  const isOptimistic = message.id < 0;
   const [copyFeedback, setCopyFeedback] = useState<{
     kind: "text" | "link";
     status: "done" | "failed";
@@ -112,7 +113,7 @@ export const MessageRow = memo(function MessageRow({
         }
       },
     },
-  );
+  ).filter((item) => !(isOptimistic && item.id === "copy-link"));
 
   return (
     <article
@@ -144,7 +145,9 @@ export const MessageRow = memo(function MessageRow({
           <strong>{isUser ? "我" : agent.name}</strong>
           <time>{formatTime(message.createdAt)}</time>
           {message.status === "streaming" && (
-            <span className="direct-streaming">生成中…</span>
+            <span className="direct-streaming">
+              {isOptimistic ? "发送中…" : "生成中…"}
+            </span>
           )}
           {message.status === "failed" && (
             <span className="status-pill blocked">失败</span>
@@ -157,13 +160,15 @@ export const MessageRow = memo(function MessageRow({
             >
               {actionLabel("text", "复制", "已复制", "复制失败")}
             </button>
-            <button
-              type="button"
-              className="msg-action"
-              onClick={() => void copyLink()}
-            >
-              {actionLabel("link", "链接", "已复制链接", "链接失败")}
-            </button>
+            {!isOptimistic && (
+              <button
+                type="button"
+                className="msg-action"
+                onClick={() => void copyLink()}
+              >
+                {actionLabel("link", "链接", "已复制链接", "链接失败")}
+              </button>
+            )}
           </div>
         </header>
 

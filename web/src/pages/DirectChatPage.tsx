@@ -36,8 +36,18 @@ import {
   DirectSideFacts,
   MessageRow,
   projectChatTimeline,
+  useDirectDraft,
   type PendingAttachment,
 } from "../features/chat";
+import {
+  appendOptimistic,
+  markOptimisticFailed,
+  optimisticBaseline,
+  reconcileOptimistic,
+  removeOptimistic,
+  visibleOptimisticMessages,
+  type PendingSend,
+} from "../features/chat/optimistic";
 import {
   ClearIcon,
   HistoryIcon,
@@ -133,7 +143,7 @@ export default function DirectChatPage() {
   const [agent, setAgent] = useState<Agent | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
+  const { draft, setDraft, clearDraft } = useDirectDraft(roomId);
   const [historyCursor, setHistoryCursor] = useState(-1);
   const [sending, setSending] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -141,6 +151,9 @@ export default function DirectChatPage() {
   const [pendingAttachments, setPendingAttachments] = useState<
     PendingAttachment[]
   >([]);
+  const [optimisticMessages, setOptimisticMessages] = useState<PendingSend[]>(
+    [],
+  );
   const [permissionSaving, setPermissionSaving] = useState(false);
   const [sessionPanelOpen, setSessionPanelOpen] = useState(false);
   const [clearOpen, setClearOpen] = useState(false);
@@ -169,6 +182,8 @@ export default function DirectChatPage() {
   const sideCloseRef = useRef<HTMLButtonElement | null>(null);
   const sidebarWasOpenRef = useRef(false);
   const pendingAttachmentsRef = useRef<PendingAttachment[]>([]);
+  const optimisticIdRef = useRef(0);
+  const roomIdRef = useRef(roomId);
 
   const chat = useRoomChat(roomId, {
     onError: setError,
@@ -196,15 +211,20 @@ export default function DirectChatPage() {
     activitiesByRun,
   } = chat;
 
+  const displayMessages = useMemo(
+    () => [...messages, ...visibleOptimisticMessages(optimisticMessages)],
+    [messages, optimisticMessages],
+  );
+
   const timeline = useMemo(
     () =>
       projectChatTimeline({
-        messages,
+        messages: displayMessages,
         runIdByMessageId,
         runDurations,
         activitiesByRun,
       }),
-    [messages, runIdByMessageId, runDurations, activitiesByRun],
+    [displayMessages, runIdByMessageId, runDurations, activitiesByRun],
   );
   const inspectRun = useCallback(
     (runId: number) => navigate(`/rooms/${roomId}/runs/${runId}`),
@@ -226,6 +246,22 @@ export default function DirectChatPage() {
   useEffect(() => {
     pendingAttachmentsRef.current = pendingAttachments;
   }, [pendingAttachments]);
+
+  // 切房丢弃上一个房间的乐观行；异步发送完成时也据此避免把结果写进新房间。
+  useEffect(() => {
+    roomIdRef.current = roomId;
+    setOptimisticMessages((previous) =>
+      previous.length === 0 ? previous : [],
+    );
+  }, [roomId]);
+
+  // 服务端回显可能早于 HTTP 响应；先按 baseline/正文对账，避免长时间双行。
+  useEffect(() => {
+    setOptimisticMessages((previous) => {
+      const next = reconcileOptimistic(previous, messages);
+      return next.length === previous.length ? previous : next;
+    });
+  }, [messages]);
 
   // 来自房间消息的边聊入口：预填引用后立即清掉路由 state，刷新不会重复。
   useEffect(() => {
@@ -357,6 +393,7 @@ export default function DirectChatPage() {
     setDeleteError(null);
     try {
       await api.rooms.remove(roomId);
+      clearDraft();
       navigate("/agents");
     } catch (cause) {
       setDeleteError(errorMessage(cause));
@@ -519,13 +556,42 @@ export default function DirectChatPage() {
       return;
     }
 
+    const files = attachments.map((attachment) => attachment.file);
+    const signature = sendSignature(content, files, null);
+    const idempotencyKey = sendKeysRef.current.keyFor(signature);
+    const localId = --optimisticIdRef.current;
+    const sendRoomId = roomId;
+    const lastSeq = messages[messages.length - 1]?.seq ?? 0;
+    const optimistic: PendingSend = {
+      message: {
+        id: localId,
+        roomId,
+        seq: lastSeq + 1,
+        senderType: "user",
+        senderAgentId: null,
+        status: "streaming",
+        kind: "reply",
+        runId: null,
+        content: content === "" ? "正在发送附件…" : content,
+        taskId: null,
+        createdAt: Date.now(),
+      },
+      signature,
+      baselineId: optimisticBaseline(messages),
+      rawContent: content,
+      attachmentCount: files.length,
+    };
+
     setSending(true);
     setUploading(attachments.length > 0);
     setComposerError(null);
-    const files = attachments.map((attachment) => attachment.file);
-    const idempotencyKey = sendKeysRef.current.keyFor(
-      sendSignature(content, files, null),
+    setOptimisticMessages((previous) =>
+      appendOptimistic(previous, optimistic),
     );
+    setDraft("");
+    setHistoryCursor(-1);
+    historyDraftRef.current = "";
+
     try {
       const userMessage = await uploadAndSendMessage(
         {
@@ -539,13 +605,21 @@ export default function DirectChatPage() {
         { idempotencyKey },
       );
       sendKeysRef.current.clear();
-      mergeMessage(userMessage);
-      setDraft("");
-      setHistoryCursor(-1);
-      historyDraftRef.current = "";
+      if (roomIdRef.current === sendRoomId) {
+        setOptimisticMessages((previous) =>
+          removeOptimistic(previous, localId),
+        );
+        mergeMessage(userMessage);
+      }
       clearPendingAttachments();
     } catch (cause) {
-      setComposerError(errorMessage(cause));
+      if (roomIdRef.current === sendRoomId) {
+        setOptimisticMessages((previous) =>
+          markOptimisticFailed(previous, localId),
+        );
+        setDraft(draft);
+        setComposerError(errorMessage(cause));
+      }
     } finally {
       setUploading(false);
       setSending(false);

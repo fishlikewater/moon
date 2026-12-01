@@ -5,6 +5,20 @@ export { Composer } from "./Composer";
 export type { ComposerProps, PendingAttachment } from "./Composer";
 export { DirectDeleteDialog } from "./DirectDeleteDialog";
 export { DirectSideFacts } from "./DirectSideFacts";
+export {
+  appendOptimistic,
+  markOptimisticFailed,
+  optimisticBaseline,
+  reconcileOptimistic,
+  removeOptimistic,
+  visibleOptimisticMessages,
+} from "./optimistic";
+export type { PendingSend } from "./optimistic";
+export {
+  directDraftKey,
+  useDirectDraft,
+} from "./useDirectDraft";
+export type { DirectDraft, DraftStorage } from "./useDirectDraft";
 export { MessageAttachments } from "./attachments";
 export { MessageRow } from "./MessageRow";
 export {

@@ -103,6 +103,36 @@ describe("MessageRow", () => {
     expect(onInspectRun).toHaveBeenCalledWith(41);
   });
 
+  it("负 id 乐观用户消息显示发送中，失败后显示失败标记", () => {
+    const { container } = renderRow({
+      id: -1,
+      senderType: "user",
+      senderAgentId: null,
+      status: "streaming",
+      content: "乐观消息",
+    });
+    expect(screen.getByText("发送中…")).toBeTruthy();
+    expect(screen.queryByText("生成中…")).toBeNull();
+    expect(container.querySelector(".msg-streaming")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "链接" })).toBeNull();
+    fireEvent.contextMenu(container.querySelector(".msg") as HTMLElement);
+    expect(
+      screen.queryByRole("menuitem", { name: "复制消息链接" }),
+    ).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "复制文本" })).toBeTruthy();
+
+    cleanup();
+    const failed = renderRow({
+      id: -2,
+      senderType: "user",
+      senderAgentId: null,
+      status: "failed",
+      content: "失败消息",
+    });
+    expect(screen.getByText("失败")).toBeTruthy();
+    expect(failed.container.querySelector(".msg-failed")).not.toBeNull();
+  });
+
   it("右键菜单只有复制类与执行详情，没有回复/表情", () => {
     const { container } = renderRow({}, 41);
     const article = container.querySelector(".msg");

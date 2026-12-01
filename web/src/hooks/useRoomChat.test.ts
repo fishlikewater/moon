@@ -272,3 +272,159 @@ describe("useRoomChat 运行活动", () => {
     expect(result.current.activitiesByRun).toEqual({});
   });
 });
+
+describe("useRoomChat 实时事件合帧", () => {
+  it("同一帧内多个事件只提交一次状态并按顺序合并", async () => {
+    let renders = 0;
+    const { result } = renderHook(() => {
+      renders += 1;
+      return useRoomChat(3, { collectActivities: true });
+    });
+    await waitFor(() => {
+      expect(result.current.historyLoading).toBe(false);
+    });
+
+    renders = 0;
+    act(() => {
+      roomEvents.handler?.({
+        type: "run_activity",
+        roomId: 3,
+        activity: {
+          runId: 7,
+          seq: 1,
+          kind: "tool",
+          title: "活动 1",
+          detail: null,
+          at: 1,
+        },
+      });
+    });
+    act(() => {
+      roomEvents.handler?.({
+        type: "run_activity",
+        roomId: 3,
+        activity: {
+          runId: 7,
+          seq: 2,
+          kind: "tool",
+          title: "活动 2",
+          detail: null,
+          at: 2,
+        },
+      });
+    });
+    act(() => {
+      roomEvents.handler?.({
+        type: "run_activity",
+        roomId: 3,
+        activity: {
+          runId: 7,
+          seq: 3,
+          kind: "tool",
+          title: "活动 3",
+          detail: null,
+          at: 3,
+        },
+      });
+    });
+    // 每条事件各自 act 后仍没有提交；若退回逐事件 dispatch，这里会是 3。
+    expect(renders).toBe(0);
+
+    await act(async () => {
+      await new Promise<void>((resolve) => {
+        window.requestAnimationFrame(() => resolve());
+      });
+    });
+
+    expect(
+      result.current.activitiesByRun[7]?.map((activity) => activity.seq),
+    ).toEqual([1, 2, 3]);
+    expect(renders).toBe(1);
+  });
+
+  it("同一帧的流式事件按到达顺序得到与逐条处理一致的最终消息", async () => {
+    const { result } = renderHook(() => useRoomChat(3));
+    await waitFor(() => {
+      expect(result.current.historyLoading).toBe(false);
+    });
+
+    const streaming: Message = {
+      id: 9,
+      roomId: 3,
+      seq: 3,
+      senderType: "agent",
+      senderAgentId: 2,
+      status: "streaming",
+      kind: "reply",
+      runId: 7,
+      content: "",
+      taskId: null,
+      createdAt: 3,
+    };
+    await act(async () => {
+      roomEvents.handler?.({
+        type: "run_started",
+        roomId: 3,
+        runId: 7,
+        agentId: 2,
+        messageId: 9,
+        message: streaming,
+      });
+      roomEvents.handler?.({
+        type: "message_delta",
+        roomId: 3,
+        messageId: 9,
+        text: "你",
+      });
+      roomEvents.handler?.({
+        type: "message_delta",
+        roomId: 3,
+        messageId: 9,
+        text: "好",
+      });
+      roomEvents.handler?.({
+        type: "message_final",
+        roomId: 3,
+        message: { ...streaming, status: "final", content: "你好" },
+      });
+      await new Promise<void>((resolve) => {
+        window.requestAnimationFrame(() => resolve());
+      });
+    });
+
+    expect(result.current.messages).toHaveLength(1);
+    expect(result.current.messages[0]?.content).toBe("你好");
+    expect(result.current.messages[0]?.status).toBe("final");
+  });
+
+  it("切房丢弃尚未提交的旧房间事件", async () => {
+    const { result, rerender } = renderHook(
+      ({ roomId }: { roomId: number }) =>
+        useRoomChat(roomId, { collectActivities: true }),
+      { initialProps: { roomId: 3 } },
+    );
+    await waitFor(() => {
+      expect(result.current.historyLoading).toBe(false);
+    });
+    listMessages.mockClear();
+
+    act(() => {
+      roomEvents.handler?.({
+        type: "history_cleared",
+        roomId: 3,
+      });
+    });
+    rerender({ roomId: 4 });
+    await waitFor(() => {
+      expect(result.current.historyLoading).toBe(false);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+
+    expect(
+      listMessages.mock.calls.filter(([roomId]) => roomId === 4),
+    ).toHaveLength(1);
+    expect(result.current.activitiesByRun).toEqual({});
+  });
+});

@@ -8,7 +8,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   Agent,
   Message,
@@ -24,7 +24,19 @@ import DirectChatPage, {
 import {
   DirectDeleteDialog,
   DirectSideFacts,
+  directDraftKey,
 } from "../features/chat";
+
+afterEach(() => {
+  window.localStorage.clear();
+  directEnv.messages.splice(2);
+});
+
+beforeEach(() => {
+  directEnv.chat.mergeMessage.mockImplementation((incoming: Message) => {
+    directEnv.messages.push(incoming);
+  });
+});
 
 // 整页渲染只替换网络与聊天状态机；边聊预填、路由 state 清理与历史键盘保持真实接线。
 const directEnv = vi.hoisted(() => {
@@ -138,6 +150,7 @@ const directEnv = vi.hoisted(() => {
   );
   const uploadAttachment = vi.fn(async () => ({ id: 601 }));
   const removeAttachment = vi.fn(async () => {});
+  const removeRoom = vi.fn(async () => {});
   return {
     navigate,
     setChrome,
@@ -150,6 +163,7 @@ const directEnv = vi.hoisted(() => {
     sendMessage,
     uploadAttachment,
     removeAttachment,
+    removeRoom,
   };
 });
 
@@ -193,6 +207,7 @@ vi.mock("../api/client", async (importOriginal) => {
       rooms: {
         ...actual.api.rooms,
         list: async () => [directEnv.room as Room],
+        remove: directEnv.removeRoom,
       },
       agents: {
         ...actual.api.agents,
@@ -276,6 +291,112 @@ describe("DirectChatPage 边聊预填与历史接线", () => {
     expect(textarea.value).toBe("");
   });
 
+  it("草稿按房间持久，重新打开直聊后恢复", async () => {
+    const first = await renderDirectPage();
+    fireEvent.change(first, { target: { value: "还没发出去的草稿" } });
+    expect(window.localStorage.getItem(directDraftKey(20))).toBe(
+      "还没发出去的草稿",
+    );
+
+    cleanup();
+    const second = await renderDirectPage();
+    expect(second.value).toBe("还没发出去的草稿");
+  });
+
+  it("发送成功后清空草稿存储", async () => {
+    const textarea = await renderDirectPage();
+    fireEvent.change(textarea, { target: { value: "发送后清空" } });
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+
+    await waitFor(() =>
+      expect(directEnv.sendMessage).toHaveBeenCalledTimes(1),
+    );
+    await waitFor(() => expect(textarea.value).toBe(""));
+    expect(window.localStorage.getItem(directDraftKey(20))).toBeNull();
+  });
+
+  it("发送立即显示乐观消息，成功后由服务端消息替换", async () => {
+    let resolveSend!: (
+      value: Awaited<ReturnType<typeof directEnv.sendMessage>>,
+    ) => void;
+    directEnv.sendMessage.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSend = resolve;
+        }),
+    );
+
+    const textarea = await renderDirectPage();
+    fireEvent.change(textarea, { target: { value: "乐观发送" } });
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+
+    expect(await screen.findByText("发送中…")).toBeTruthy();
+    expect(textarea.value).toBe("");
+    expect(screen.getAllByText("乐观发送")).toHaveLength(1);
+
+    await act(async () => {
+      resolveSend({
+        userMessage: {
+          id: 30,
+          roomId: 20,
+          seq: 3,
+          senderType: "user",
+          senderAgentId: null,
+          status: "final",
+          kind: "reply",
+          runId: null,
+          content: "乐观发送",
+          taskId: null,
+          createdAt: 3,
+        },
+        idempotentReplay: false,
+      });
+    });
+
+    await waitFor(() => expect(screen.queryByText("发送中…")).toBeNull());
+    expect(screen.getAllByText("乐观发送")).toHaveLength(1);
+  });
+
+  it("发送失败保留待发送附件与失败行", async () => {
+    directEnv.sendMessage.mockRejectedValueOnce(new Error("上传后失败"));
+    await renderDirectPage();
+    const input = screen.getByLabelText("选择附件") as HTMLInputElement;
+    fireEvent.change(input, {
+      target: {
+        files: [new File(["x"], "报告.txt", { type: "text/plain" })],
+      },
+    });
+    expect(await screen.findByText("报告.txt")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    await waitFor(() =>
+      expect(directEnv.sendMessage).toHaveBeenCalledTimes(1),
+    );
+    await screen.findByRole("alert");
+
+    expect(screen.getByText("报告.txt")).toBeTruthy();
+    expect(screen.getByText("正在发送附件…")).toBeTruthy();
+    expect(screen.getByText("失败")).toBeTruthy();
+    expect(directEnv.removeAttachment).toHaveBeenCalledWith(601);
+  });
+
+  it("删除对话成功后清空草稿存储", async () => {
+    const textarea = await renderDirectPage();
+    fireEvent.change(textarea, { target: { value: "删除前草稿" } });
+    expect(window.localStorage.getItem(directDraftKey(20))).toBe("删除前草稿");
+
+    fireEvent.click(screen.getByRole("button", { name: "删除对话" }));
+    fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
+
+    await waitFor(() =>
+      expect(directEnv.removeRoom).toHaveBeenCalledWith(20),
+    );
+    await waitFor(() =>
+      expect(window.localStorage.getItem(directDraftKey(20))).toBeNull(),
+    );
+    expect(directEnv.navigate).toHaveBeenCalledWith("/agents");
+  });
+
   it("发送失败后重试复用同一幂等键", async () => {
     directEnv.sendMessage.mockRejectedValueOnce(new Error("网络错误"));
     const textarea = await renderDirectPage();
@@ -286,10 +407,14 @@ describe("DirectChatPage 边聊预填与历史接线", () => {
     const firstKey = directEnv.sendMessage.mock.calls[0][4];
     expect(typeof firstKey).toBe("string");
     expect((await screen.findByRole("alert")).textContent).toContain("网络错误");
+    expect(textarea.value).toBe("直聊重试");
+    expect(screen.getByText("失败")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "发送" }));
     await waitFor(() => expect(directEnv.sendMessage).toHaveBeenCalledTimes(2));
     expect(directEnv.sendMessage.mock.calls[1][4]).toBe(firstKey);
+    await waitFor(() => expect(screen.queryByText("失败")).toBeNull());
+    expect(screen.getAllByText("直聊重试")).toHaveLength(1);
   });
 });
 

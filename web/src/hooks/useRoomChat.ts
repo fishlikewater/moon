@@ -73,6 +73,30 @@ async function fetchPendingInteractions(
   return pending;
 }
 
+type QueuedEventAction = Extract<RoomChatAction, { kind: "event" }>;
+
+/** 帧调度：浏览器用 rAF，无 rAF 环境回退到 16ms 定时器。 */
+function scheduleFrame(callback: () => void): number {
+  if (
+    typeof window !== "undefined" &&
+    typeof window.requestAnimationFrame === "function"
+  ) {
+    return window.requestAnimationFrame(callback);
+  }
+  return globalThis.setTimeout(callback, 16) as unknown as number;
+}
+
+function cancelScheduledFrame(id: number): void {
+  if (
+    typeof window !== "undefined" &&
+    typeof window.cancelAnimationFrame === "function"
+  ) {
+    window.cancelAnimationFrame(id);
+  } else {
+    globalThis.clearTimeout(id);
+  }
+}
+
 export interface RoomChat {
   messages: Message[];
   setMessages: Dispatch<SetStateAction<Message[]>>;
@@ -151,6 +175,9 @@ export function useRoomChat(
   const listRef = useRef<HTMLDivElement | null>(null);
   const optionsRef = useRef(options);
   const reloadMessagesRef = useRef<() => Promise<void>>(async () => {});
+  // 实时事件先入队，每帧只提交一次；非事件 action 会先冲刷队列。
+  const eventQueueRef = useRef<QueuedEventAction[]>([]);
+  const eventFrameRef = useRef<number | null>(null);
 
   // 回调可能每次渲染都是新函数；用 ref 承接，避免事件处理随之重建。
   useEffect(() => {
@@ -184,9 +211,45 @@ export function useRoomChat(
     }
   }, []);
 
+  /**
+   * 把队列中的实时事件按到达顺序折叠，只提交一次 state。
+   *
+   * reducer 仍是唯一语义来源；effects 按顺序收集后统一应用，避免同帧事件
+   * 触发多次渲染，同时保持与逐条处理相同的副作用顺序。
+   */
+  const flushEventBatch = useCallback(() => {
+    if (eventFrameRef.current !== null) {
+      cancelScheduledFrame(eventFrameRef.current);
+      eventFrameRef.current = null;
+    }
+    const queued = eventQueueRef.current;
+    if (queued.length === 0) {
+      return;
+    }
+    eventQueueRef.current = [];
+
+    let next = stateRef.current;
+    const effects: RoomChatEffect[] = [];
+    for (const action of queued) {
+      const result = roomChatReducer(next, action);
+      next = result.state;
+      effects.push(...result.effects);
+    }
+    if (next !== stateRef.current) {
+      stateRef.current = next;
+      setState(next);
+    }
+    for (const effect of effects) {
+      applyEffect(effect);
+    }
+  }, [applyEffect]);
+
   /** 唯一的状态写入口：纯 reducer 计算后同步写入，再应用副作用。 */
   const dispatchAction = useCallback(
     (action: RoomChatAction) => {
+      if (action.kind !== "event") {
+        flushEventBatch();
+      }
       const result = roomChatReducer(stateRef.current, action);
       stateRef.current = result.state;
       setState(result.state);
@@ -194,7 +257,7 @@ export function useRoomChat(
         applyEffect(effect);
       }
     },
-    [applyEffect],
+    [applyEffect, flushEventBatch],
   );
 
   /** 历史清理后整体重拉；清理期间房间被判定为空闲，不存在流式消息。 */
@@ -217,6 +280,7 @@ export function useRoomChat(
 
   /** 页面侧的整表替换/补丁：读到最新消息表后写回。 */
   const setMessages = useCallback<Dispatch<SetStateAction<Message[]>>>((value) => {
+    flushEventBatch();
     const current = stateRef.current;
     const next =
       typeof value === "function"
@@ -228,7 +292,7 @@ export function useRoomChat(
     const updated = { ...current, messages: next };
     stateRef.current = updated;
     setState(updated);
-  }, []);
+  }, [flushEventBatch]);
 
   /** 按 id 合并：已存在则按状态优先级取更新的一份，否则按 seq 插入。 */
   const mergeMessage = useCallback(
@@ -243,7 +307,7 @@ export function useRoomChat(
       if (roomId === null) {
         return;
       }
-      dispatchAction({
+      eventQueueRef.current.push({
         kind: "event",
         event,
         roomId,
@@ -251,11 +315,29 @@ export function useRoomChat(
         now: Date.now(),
         collectActivities: optionsRef.current.collectActivities === true,
       });
+      if (eventFrameRef.current !== null) {
+        return;
+      }
+      eventFrameRef.current = scheduleFrame(() => {
+        eventFrameRef.current = null;
+        flushEventBatch();
+      });
     },
-    [dispatchAction, roomId],
+    [flushEventBatch, roomId],
   );
 
   const { connected, resyncToken } = useRoomEvents(roomId, handleEvent);
+
+  // 卸载时取消尚未提交的帧，避免回调读取已失效的页面状态。
+  useEffect(() => {
+    return () => {
+      eventQueueRef.current = [];
+      if (eventFrameRef.current !== null) {
+        cancelScheduledFrame(eventFrameRef.current);
+        eventFrameRef.current = null;
+      }
+    };
+  }, []);
 
   // 服务端确认无法按 seq 补齐（或判定服务端序号已重置）：以服务端快照为准，
   // 合并消息并按 `streaming` 状态重建运行登记，再让页面重拉讨论/委派。
@@ -307,8 +389,13 @@ export function useRoomChat(
     };
   }, [resyncToken, roomId, dispatchAction]);
 
-  // 切房先清空聊天状态机，避免上一个房间的消息/运行混入。
+  // 切房先丢弃旧房间尚未提交的实时事件，再清空聊天状态机。
   useEffect(() => {
+    eventQueueRef.current = [];
+    if (eventFrameRef.current !== null) {
+      cancelScheduledFrame(eventFrameRef.current);
+      eventFrameRef.current = null;
+    }
     dispatchAction({ kind: "reset" });
     stickRef.current = true;
     setStickToBottom(true);
