@@ -21,7 +21,6 @@ import type {
   ContextPreview,
   Discussion,
   Message,
-  MessageAttachment,
   QueueJob,
   QueueSnapshot,
   Room,
@@ -54,15 +53,8 @@ import {
   formatContextSummary,
 } from "../components/contextView";
 import {
-  canCancelQueueJob,
   canEditQueueJob,
-  canPromoteQueueJob,
-  formatWait,
   queueHeadline,
-  queueJobExcerpt,
-  queueKindLabel,
-  queueStateLabel,
-  sortQueueJobs,
 } from "../components/queueView";
 import {
   DEFAULT_ATTACHMENT_LIMITS,
@@ -120,9 +112,20 @@ import {
 import { formatModeratorTranscript } from "../components/moderatorProtocol";
 import {
   downloadAuthorized,
-  useAuthorizedObjectUrl,
 } from "../hooks/useAuthorizedResource";
 import { useRoomChat } from "../hooks/useRoomChat";
+import { MessageAttachments } from "../features/chat";
+import { ArrowUpIcon, PaperclipIcon } from "../features/chat/icons";
+import {
+  ChevronDownIcon,
+  HistoryIcon,
+  PanelIcon,
+  SessionsIcon,
+  TrashIcon,
+} from "../features/room/roomIcons";
+import { RoomQueueList } from "../features/room/RoomQueueList";
+export { RoomQueueList };
+export type { RoomQueueListProps } from "../features/room/RoomQueueList";
 import {
   cleanupPreview,
   parseKeepRecent,
@@ -131,136 +134,6 @@ import { formatCleanupResult } from "./roomCleanupResult";
 
 // Markdown 依赖体积较大；按需加载，避免拖慢房间页首屏与主 chunk。
 const MarkdownContent = lazy(() => import("../components/MarkdownContent"));
-
-/** 右侧操作栏图标：统一 24 网格线性描边。 */
-function HistoryIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <path d="M3 12a9 9 0 1 0 2.6-6.3L3 8" />
-      <path d="M3 3v5h5" />
-      <path d="M12 7v5l3 2" />
-    </svg>
-  );
-}
-
-function SessionsIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l2.2-3.3A8.5 8.5 0 1 1 21 11.5Z" />
-      <path d="M8 11h8" />
-      <path d="M8 14.5h5" />
-    </svg>
-  );
-}
-
-function TrashIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <path d="M4 7h16" />
-      <path d="M10 11v6" />
-      <path d="M14 11v6" />
-      <path d="M6 7l1 13h10l1-13" />
-      <path d="M9 7V4h6v3" />
-    </svg>
-  );
-}
-
-function PanelIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <rect x="3" y="4" width="18" height="16" rx="2" />
-      <path d="M15 4v16" />
-    </svg>
-  );
-}
-
-function ChevronDownIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <path d="m6 9 6 6 6-6" />
-    </svg>
-  );
-}
-
-function PaperclipIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <path d="M21 11.5 12.5 20a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8" />
-    </svg>
-  );
-}
-
-function ArrowUpIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <path d="M12 19V5" />
-      <path d="m5.5 11.5 6.5-6.5 6.5 6.5" />
-    </svg>
-  );
-}
 
 interface MemberView {
   id: number;
@@ -384,218 +257,6 @@ interface MessageCardProps {
   reactionBusy: boolean;
   flash: boolean;
   onLayoutChange: () => void;
-}
-
-const MessageAttachmentItem = memo(function MessageAttachmentItem({
-  attachment,
-}: {
-  attachment: MessageAttachment;
-}) {
-  const isImage = isImageAttachment(attachment.mimeType);
-  const href = api.attachments.url(attachment.id);
-  const image = useAuthorizedObjectUrl(isImage ? href : null);
-  const [decodeFailed, setDecodeFailed] = useState(false);
-  const [downloadFailed, setDownloadFailed] = useState(false);
-
-  // 下载必须带令牌取数：链接只保留可聚焦语义，点击时拦截原生请求。
-  const download = (): void => {
-    setDownloadFailed(false);
-    void downloadAuthorized(href, attachment.name).catch(() => {
-      setDownloadFailed(true);
-    });
-  };
-
-  const downloadHint = downloadFailed ? (
-    <span className="field-hint" role="alert">
-      下载失败，请重试
-    </span>
-  ) : null;
-
-  if (isImage && (image.failed || decodeFailed)) {
-    return (
-      <Fragment>
-        <a
-          className="msg-attachment-fallback"
-          href={href}
-          download={attachment.name}
-          title={attachment.name}
-          onClick={(event) => {
-            event.preventDefault();
-            download();
-          }}
-        >
-          图片加载失败：{attachment.name}（{formatFileSize(attachment.size)}）
-        </a>
-        {downloadHint}
-      </Fragment>
-    );
-  }
-
-  if (isImage) {
-    // 对象地址就绪前不渲染图片，避免先发出一次无凭据请求。
-    if (image.url === null) {
-      return null;
-    }
-    return (
-      <a
-        className="msg-attachment-image"
-        href={image.url}
-        target="_blank"
-        rel="noreferrer"
-        title={`${attachment.name}（${formatFileSize(attachment.size)}）`}
-      >
-        <img
-          src={image.url}
-          alt={attachment.name}
-          loading="lazy"
-          onError={() => setDecodeFailed(true)}
-        />
-      </a>
-    );
-  }
-
-  return (
-    <Fragment>
-      <a
-        className="msg-attachment-file"
-        href={href}
-        download={attachment.name}
-        title={attachment.name}
-        onClick={(event) => {
-          event.preventDefault();
-          download();
-        }}
-      >
-        <span className="msg-attachment-name">{attachment.name}</span>
-        <span className="msg-attachment-size">
-          {formatFileSize(attachment.size)}
-        </span>
-      </a>
-      {downloadHint}
-    </Fragment>
-  );
-});
-
-function MessageAttachments({
-  attachments,
-}: {
-  attachments: MessageAttachment[];
-}) {
-  if (attachments.length === 0) {
-    return null;
-  }
-  return (
-    <div className="msg-attachments" aria-label="附件">
-      {attachments.map((attachment) => (
-        <MessageAttachmentItem key={attachment.id} attachment={attachment} />
-      ))}
-    </div>
-  );
-}
-
-export interface RoomQueueListProps {
-  queue: QueueSnapshot;
-  messages: Message[];
-  now: number;
-  cancellingJobId: number | null;
-  promotingJobId: number | null;
-  editingJobId: number | null;
-  editingBusy: boolean;
-  onCancel: (jobId: number) => void;
-  onPromote: (jobId: number) => void;
-  onEdit: (job: QueueJob) => void;
-}
-
-/** 队列列表：关联消息摘要与编辑/插队/取消的可用性。 */
-export function RoomQueueList({
-  queue,
-  messages,
-  now,
-  cancellingJobId,
-  promotingJobId,
-  editingJobId,
-  editingBusy,
-  onCancel,
-  onPromote,
-  onEdit,
-}: RoomQueueListProps) {
-  if (queue.jobs.length === 0) {
-    return (
-      <p className="muted small">
-        {queue.paused ? "队列已暂停，暂无任务" : "队列空闲"}
-      </p>
-    );
-  }
-  return (
-    <ul className="queue-list">
-      {sortQueueJobs(queue.jobs).map((job) => {
-        const message = job.messageId === null
-          ? undefined
-          : messages.find((item) => item.id === job.messageId);
-        const excerpt = queueJobExcerpt(job, messages);
-        return (
-          <li key={job.id} className={`queue-item is-${job.state}`}>
-            <div className="queue-item-main">
-              <span className={`queue-state is-${job.state}`}>
-                {queueStateLabel(job.state)}
-              </span>
-              <span className="queue-agent" title={job.label}>
-                {job.label}
-              </span>
-              <span className="queue-kind">{queueKindLabel(job.kind)}</span>
-            </div>
-            {excerpt !== null && (
-              <p className="queue-item-excerpt" title={excerpt}>
-                {excerpt}
-              </p>
-            )}
-            <div className="queue-item-meta">
-              <span>
-                {job.state === "running"
-                  ? `已运行 ${formatWait(now - (job.startedAt ?? job.enqueuedAt))}`
-                  : `#${job.position} · 等待 ${formatWait(now - job.enqueuedAt)}`}
-              </span>
-              <span className="queue-item-actions">
-                {canPromoteQueueJob(job, queue.jobs) && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm queue-promote"
-                    onClick={() => onPromote(job.id)}
-                    disabled={promotingJobId !== null || editingJobId !== null}
-                  >
-                    {promotingJobId === job.id ? "插队中…" : "插队"}
-                  </button>
-                )}
-                {canEditQueueJob(job, message) && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm queue-edit"
-                    onClick={() => onEdit(job)}
-                    disabled={
-                      editingBusy ||
-                      (editingJobId !== null && editingJobId !== job.id)
-                    }
-                  >
-                    {editingJobId === job.id ? "编辑中" : "编辑"}
-                  </button>
-                )}
-                {canCancelQueueJob(job) && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm queue-cancel"
-                    onClick={() => onCancel(job.id)}
-                    disabled={cancellingJobId !== null}
-                  >
-                    {cancellingJobId === job.id ? "取消中…" : "取消"}
-                  </button>
-                )}
-              </span>
-            </div>
-          </li>
-        );
-      })}
-    </ul>
-  );
 }
 
 export const MessageCard = memo(function MessageCard({

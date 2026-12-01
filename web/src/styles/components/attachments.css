@@ -105,24 +105,6 @@
   border-color: var(--color-primary-border);
 }
 
-.msg-attachment-fallback {
-  display: inline-flex;
-  align-items: center;
-  max-width: 100%;
-  padding: 8px 10px;
-  border: 1px dashed var(--color-border);
-  border-radius: 8px;
-  color: var(--color-text-muted);
-  font-size: 12.5px;
-  text-decoration: none;
-  overflow-wrap: anywhere;
-}
-
-.msg-attachment-fallback:hover {
-  border-color: var(--color-primary-border);
-  color: var(--color-text);
-}
-
 .msg-attachment-name {
   max-width: 240px;
   overflow: hidden;

@@ -19,6 +19,7 @@ function AuthorizedAttachment({
   const isImage = isImageAttachment(attachment.mimeType);
   const href = api.attachments.url(attachment.id);
   const image = useAuthorizedObjectUrl(isImage ? href : null);
+  const [decodeFailed, setDecodeFailed] = useState(false);
   const [downloadFailed, setDownloadFailed] = useState(false);
 
   const download = (): void => {
@@ -56,9 +57,9 @@ function AuthorizedAttachment({
   );
 
   if (isImage) {
-    // 对象地址就绪前不渲染图片；取数失败退回下载链接。
-    if (image.url === null) {
-      return image.failed ? downloadLink : null;
+    // 对象地址就绪前不渲染图片；取数或解码失败都退回下载链接。
+    if (image.url === null || decodeFailed) {
+      return image.failed || decodeFailed ? downloadLink : null;
     }
     return (
       <a
@@ -68,7 +69,12 @@ function AuthorizedAttachment({
         rel="noreferrer"
         title={`${attachment.name}（${formatFileSize(attachment.size)}）`}
       >
-        <img src={image.url} alt={attachment.name} loading="lazy" />
+        <img
+          src={image.url}
+          alt={attachment.name}
+          loading="lazy"
+          onError={() => setDecodeFailed(true)}
+        />
       </a>
     );
   }
