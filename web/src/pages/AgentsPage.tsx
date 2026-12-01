@@ -4,124 +4,29 @@ import {
   useMemo,
   useRef,
   useState,
-  type FormEvent,
 } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import type {
-  Agent,
-  ApiProvider,
-  CustomHarness,
-  HarnessKind,
-  HarnessModelCatalog,
-  HarnessModelOption,
-  ModelConfig,
-} from "@moon/shared";
+import type { Agent, HarnessKind } from "@moon/shared";
 import { api, errorMessage } from "../api/client";
-import { acpReasoningOption, acpSessionModes } from "../acpAgentCapabilities";
-import {
-  findProviderById,
-  nextCustomHarnessSelection,
-  nextProviderSelection,
-  providerModelChoices,
-  providerReasoningChoices,
-  resolveProviderOptions,
-} from "../components/agentFormProvider";
+import { findProviderById } from "../components/agentFormProvider";
 import { AcpFormGuide } from "../components/AcpFormGuide";
 import { ContextMenu, useContextMenu } from "../components/ContextMenu";
 import type { ContextMenuItem } from "../components/contextMenuCore";
-import {
-  PROBE_TIMEOUT_SECS,
-  resolveAcpAvailability,
-} from "../components/AcpHarnessRegistry";
+import { resolveAcpAvailability } from "../components/AcpHarnessRegistry";
 import { AgentAvatar } from "../components/AgentAvatar";
 import { EmptyState } from "../components/layout/EmptyState";
 import { ListSkeleton } from "../components/layout/ListSkeleton";
 import { PageHeader } from "../components/layout/PageHeader";
 import {
-  resolveAcpFormAvailability,
-  unavailableHarnessWarning,
-} from "./agentAcpForm";
+  CUSTOM_MODEL_VALUE,
+  CUSTOM_PROVIDER_VALUE,
+  CUSTOM_REASONING_VALUE,
+  CUSTOM_SESSION_VALUE,
+  EMPTY_FORM,
+  HARNESS_OPTIONS,
+  useAgentForm,
+} from "../hooks/useAgentForm";
 import { shouldOpenNew, withoutNewParam } from "./newEntry";
-
-const HARNESS_OPTIONS: ReadonlyArray<{ value: HarnessKind; label: string }> = [
-  { value: "zcode", label: "zcode" },
-  { value: "codex", label: "codex" },
-  { value: "acp", label: "ACP" },
-  { value: "kimi-code", label: "kimi-code（暂未支持）" },
-  { value: "fake", label: "fake（仅测试）" },
-];
-
-/** 旧数据里存在但当前 harness 目录没有的模型，用该值保持可见。 */
-const CUSTOM_MODEL_VALUE = "__custom__";
-const CUSTOM_REASONING_VALUE = "__custom_reasoning__";
-/** agent 不再宣告的会话模式（旧数据）用该值保持可见。 */
-const CUSTOM_SESSION_VALUE = "__custom_session__";
-/** 绑定的供应商已停用或已删除时用该值保持可见。 */
-const CUSTOM_PROVIDER_VALUE = "__custom_provider__";
-
-interface AgentFormState {
-  editingId: number | null;
-  name: string;
-  persona: string;
-  /** 独立工作区；空字符串表示使用房间主工作区。 */
-  workspaceDir: string;
-  harness: HarnessKind;
-  model: string;
-  providerId: string;
-  /** 模型思考等级；空字符串表示使用模型默认。ACP 时为思考类 configOption 的值。 */
-  reasoningLevel: string;
-  /** ACP 会话模式（agent 宣告的 mode id）；空字符串表示跟随房间权限模式。 */
-  sessionMode: string;
-  /** harness 为 acp 时选中的注册表条目；空字符串表示未选择。 */
-  customHarnessId: string;
-  /** harness 为 acp 时绑定的模型供应商；空字符串表示未绑定。 */
-  apiProviderId: string;
-  /** 编辑时保留 modelConfig 的其他字段，避免只改模型却丢掉未知配置。 */
-  baseConfig: ModelConfig | null;
-}
-
-const EMPTY_FORM: AgentFormState = {
-  editingId: null,
-  name: "",
-  persona: "",
-  workspaceDir: "",
-  harness: "zcode",
-  model: "",
-  providerId: "",
-  reasoningLevel: "",
-  sessionMode: "",
-  customHarnessId: "",
-  apiProviderId: "",
-  baseConfig: null,
-};
-
-interface ModelGroup {
-  providerId: string;
-  providerName: string;
-  models: HarnessModelOption[];
-}
-
-/** 保持服务端顺序，按 provider 分组供 optgroup 使用。 */
-function groupModels(models: HarnessModelOption[]): ModelGroup[] {
-  const groups: ModelGroup[] = [];
-  const byProvider = new Map<string, ModelGroup>();
-
-  for (const model of models) {
-    let group = byProvider.get(model.providerId);
-    if (group === undefined) {
-      group = {
-        providerId: model.providerId,
-        providerName: model.providerName,
-        models: [],
-      };
-      byProvider.set(model.providerId, group);
-      groups.push(group);
-    }
-    group.models.push(model);
-  }
-
-  return groups;
-}
 
 /** 内联星芒图标：用于内置创建助手入口，不引入图标库。 */
 function SparkIcon() {
@@ -158,29 +63,71 @@ export default function AgentsPage() {
   } | null>(null);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [form, setForm] = useState<AgentFormState>(EMPTY_FORM);
-  const [formOpen, setFormOpen] = useState(false);
-  const [catalog, setCatalog] = useState<HarnessModelCatalog | null>(null);
-  const [catalogLoading, setCatalogLoading] = useState(true);
-  const [catalogError, setCatalogError] = useState<string | null>(null);
-  const [customHarnesses, setCustomHarnesses] = useState<CustomHarness[]>([]);
-  const [customHarnessesLoading, setCustomHarnessesLoading] = useState(true);
-  const [customHarnessesError, setCustomHarnessesError] = useState<
-    string | null
-  >(null);
-  const [reprobeing, setReprobeing] = useState(false);
-  const [reprobeError, setReprobeError] = useState<string | null>(null);
-  const [providers, setProviders] = useState<ApiProvider[]>([]);
   const modalRef = useRef<HTMLDivElement | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
 
-  const startCreate = useCallback(() => {
+  const reload = useCallback(async () => {
+    setLoading(true);
     setError(null);
-    setForm(EMPTY_FORM);
-    setFormOpen(true);
+    try {
+      setAgents(await api.agents.list());
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  const {
+    form,
+    setForm,
+    formOpen,
+    saving,
+    editingBuiltin,
+    customHarnesses,
+    providers,
+    providerOptions,
+    selectedProvider,
+    providerBound,
+    acpFormAvailability,
+    effectiveCatalogLoading,
+    modelGroups,
+    selectedModel,
+    isCustomModel,
+    modelSelectValue,
+    customModelLabel,
+    acpModes,
+    acpReasoningChoices,
+    providerReasoning,
+    reasoningLevels,
+    isCustomReasoning,
+    reasoningSelectValue,
+    isCustomSessionMode,
+    sessionModeSelectValue,
+    canChooseSessionMode,
+    canChooseReasoning,
+    modelHints,
+    modelHintIds,
+    hasModelError,
+    sessionModeHints,
+    sessionModeHintIds,
+    reasoningHints,
+    reasoningHintIds,
+    changeHarness,
+    changeCustomHarness,
+    changeApiProvider,
+    changeModel,
+    changeReasoningLevel,
+    changeSessionMode,
+    submit,
+    startCreate,
+    startEdit,
+    closeForm,
+    reprobeSelectedHarness,
+    reprobeing,
+    reprobeError,
+  } = useAgentForm({ agents, error, setError, reload });
 
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -192,56 +139,6 @@ export default function AgentsPage() {
     startCreate();
     setSearchParams(withoutNewParam(searchParams), { replace: true });
   }, [loading, searchParams, setSearchParams, startCreate]);
-
-  // 模型供应商注册表用于 acp harness 的供应商下拉；失败降级为空列表，
-  // 提交时由服务端校验兜底。
-  useEffect(() => {
-    let cancelled = false;
-    api.apiProviders
-      .list()
-      .then((items) => {
-        if (!cancelled) {
-          setProviders(items);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setProviders([]);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // 自定义 ACP agent 注册表用于 acp harness 的下拉；失败降级为空列表，
-  // 但必须把读取状态传给表单，否则接口错误会伪装成「注册表为空」。
-  useEffect(() => {
-    let cancelled = false;
-    setCustomHarnessesLoading(true);
-    setCustomHarnessesError(null);
-    api.customHarnesses
-      .list()
-      .then((items) => {
-        if (!cancelled) {
-          setCustomHarnesses(items);
-        }
-      })
-      .catch((cause) => {
-        if (!cancelled) {
-          setCustomHarnesses([]);
-          setCustomHarnessesError(errorMessage(cause));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setCustomHarnessesLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   // 打开模态框时锁定页面滚动并把焦点移到名称输入，关闭后归还焦点。
   useEffect(() => {
@@ -277,11 +174,8 @@ export default function AgentsPage() {
     }
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        if (!saving) {
-          setFormOpen(false);
-          setForm(EMPTY_FORM);
-          setError(null);
-        }
+        // closeForm 内部已有保存中守卫。
+        closeForm();
         return;
       }
       if (event.key !== "Tab") {
@@ -308,155 +202,11 @@ export default function AgentsPage() {
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [formOpen, saving]);
-
-  const reload = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      setAgents(await api.agents.list());
-    } catch (cause) {
-      setError(errorMessage(cause));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  }, [formOpen, closeForm]);
 
   useEffect(() => {
     void reload();
   }, [reload]);
-
-  useEffect(() => {
-    let cancelled = false;
-    setCatalogLoading(true);
-    setCatalogError(null);
-    setCatalog(null);
-
-    api.harnesses
-      .models(form.harness)
-      .then((next) => {
-        if (!cancelled) {
-          setCatalog(next);
-        }
-      })
-      .catch((cause) => {
-        if (!cancelled) {
-          setCatalogError(errorMessage(cause));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setCatalogLoading(false);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [form.harness]);
-
-  const selectedCustomHarness =
-    form.customHarnessId === ""
-      ? undefined
-      : customHarnesses.find(
-          (item) => String(item.id) === form.customHarnessId,
-        );
-
-  const acpFormAvailability = useMemo(
-    () =>
-      resolveAcpFormAvailability({
-        loading: customHarnessesLoading,
-        loadError: customHarnessesError,
-        items: customHarnesses,
-        selectedId: form.customHarnessId,
-      }),
-    [
-      customHarnesses,
-      customHarnessesError,
-      customHarnessesLoading,
-      form.customHarnessId,
-    ],
-  );
-
-  // 静默刷新注册表：保留当前表单与引导状态，只替换条目快照。
-  const refreshCustomHarnesses = useCallback(async () => {
-    setCustomHarnessesError(null);
-    try {
-      setCustomHarnesses(await api.customHarnesses.list());
-    } catch (cause) {
-      setCustomHarnessesError(errorMessage(cause));
-    }
-  }, []);
-
-  // 重新探测当前选中的 ACP agent；失败原因由服务端落库，刷新后进入 guide。
-  const reprobeSelectedHarness = async () => {
-    if (form.customHarnessId === "" || reprobeing) {
-      return;
-    }
-    setReprobeing(true);
-    setReprobeError(null);
-    try {
-      await api.customHarnesses.probe(
-        Number(form.customHarnessId),
-        PROBE_TIMEOUT_SECS,
-      );
-    } catch (cause) {
-      setReprobeError(errorMessage(cause));
-    } finally {
-      await refreshCustomHarnesses();
-      setReprobeing(false);
-    }
-  };
-
-  // 供应商三级联动：仅启用供应商可作候选；绑定后模型候选来自供应商 models。
-  const providerOptions = useMemo(
-    () => resolveProviderOptions(providers),
-    [providers],
-  );
-  const selectedProvider = findProviderById(providers, form.apiProviderId);
-  const providerBound = form.harness === "acp" && selectedProvider !== undefined;
-  const providerCatalogModels = useMemo<HarnessModelOption[]>(() => {
-    if (!providerBound) {
-      return [];
-    }
-    return providerModelChoices(selectedProvider).map((model) => ({
-      key: `provider:${selectedProvider?.id}:${model.id}`,
-      // providerId 留空：acp 场景 form.providerId 恒为空，selectedModel 才能命中。
-      providerId: "",
-      providerName: selectedProvider?.name ?? "",
-      modelId: model.id,
-      reasoningLevels: model.reasoningLevels,
-      defaultReasoningLevel: null,
-    }));
-  }, [providerBound, selectedProvider]);
-
-  // ACP 没有全局模型目录：优先使用注册表里最近一次探测的模型候选。
-  const acpCatalogModels = useMemo<HarnessModelOption[]>(() => {
-    if (form.harness !== "acp" || selectedCustomHarness?.capabilities == null) {
-      return [];
-    }
-    return selectedCustomHarness.capabilities.models.map((model) => ({
-      key: `acp:${selectedCustomHarness.id}:${model.value}`,
-      providerId: "acp",
-      providerName: selectedCustomHarness.name,
-      modelId: model.value,
-      reasoningLevels: [],
-      defaultReasoningLevel: null,
-    }));
-  }, [form.harness, selectedCustomHarness]);
-
-  const catalogModels =
-    form.harness === "acp"
-      ? providerBound
-        ? providerCatalogModels
-        : acpCatalogModels
-      : catalog?.models;
-  const effectiveCatalogLoading =
-    form.harness === "acp" ? false : catalogLoading;
-  const modelGroups = useMemo(
-    () => groupModels(catalogModels ?? []),
-    [catalogModels],
-  );
 
   // 内置主持人置顶；其余智能体保持服务端顺序。
   const orderedAgents = useMemo(
@@ -468,413 +218,6 @@ export default function AgentsPage() {
       }),
     [agents],
   );
-  const editingAgent =
-    form.editingId === null
-      ? null
-      : (agents.find((agent) => agent.id === form.editingId) ?? null);
-  const editingBuiltin = editingAgent?.builtinRole === "moderator";
-  const selectedModel =
-    form.model === ""
-      ? null
-      : (catalogModels?.find(
-          (option) =>
-            option.providerId === form.providerId &&
-            option.modelId === form.model,
-        ) ?? null);
-  const isCustomModel = form.model !== "" && selectedModel === null;
-  const modelSelectValue =
-    form.model === "" ? "" : (selectedModel?.key ?? CUSTOM_MODEL_VALUE);
-  const customModelLabel =
-    form.providerId === "" ? form.model : `${form.providerId} / ${form.model}`;
-
-  // ACP：会话模式来自 agent 宣告的 modes（权限/思考合一的会话级模式），
-  // 思考等级来自思考类 configOption（识别规则与后端一致）；两者与模型无关。
-  // 内置 harness 的思考等级属于具体模型。
-  const acpCapabilities = selectedCustomHarness?.capabilities ?? null;
-  const acpModes = form.harness === "acp" ? acpSessionModes(acpCapabilities) : [];
-  const acpReasoningChoices =
-    form.harness === "acp" ? acpReasoningOption(acpCapabilities) : null;
-  // 绑定供应商后思考等级一律来自供应商模型（等级属于具体模型）；
-  // 未选模型为空；未绑供应商保持 ACP 探测候选。
-  const providerReasoning =
-    providerBound && form.model !== ""
-      ? providerReasoningChoices(selectedProvider, form.model)
-      : [];
-  const reasoningLevels =
-    form.harness === "acp"
-      ? providerBound
-        ? providerReasoning
-        : (acpReasoningChoices ?? []).map((choice) => choice.value)
-      : (selectedModel?.reasoningLevels ?? []);
-  const isCustomReasoning =
-    form.reasoningLevel !== "" && !reasoningLevels.includes(form.reasoningLevel);
-  const reasoningSelectValue =
-    form.reasoningLevel === ""
-      ? ""
-      : isCustomReasoning
-        ? CUSTOM_REASONING_VALUE
-        : form.reasoningLevel;
-  const isCustomSessionMode =
-    form.sessionMode !== "" && !acpModes.some((mode) => mode.id === form.sessionMode);
-  const sessionModeSelectValue =
-    form.sessionMode === ""
-      ? ""
-      : isCustomSessionMode
-        ? CUSTOM_SESSION_VALUE
-        : form.sessionMode;
-  const canChooseSessionMode = acpModes.length > 0;
-  const canChooseReasoning =
-    !effectiveCatalogLoading &&
-    (form.harness === "acp"
-      ? providerBound
-        ? form.model !== "" && providerReasoning.length > 0
-        : (acpReasoningChoices ?? []).length > 0
-      : selectedModel !== null && reasoningLevels.length > 0);
-
-  const modelHints: string[] = [];
-  if (form.harness === "acp") {
-    if (providerBound) {
-      const count = providerModelChoices(selectedProvider).length;
-      modelHints.push(
-        count === 0
-          ? `供应商「${selectedProvider?.name}」未配置模型；可手填模型 id，或回供应商编辑。`
-          : `模型候选来自供应商「${selectedProvider?.name}」（${count} 个）；Kimi Code / Codex ACP / Claude Code ACP 会写入隔离配置并注册该模型，其他 ACP agent 仅注入连接信息。`,
-      );
-    }
-    const capabilities = selectedCustomHarness?.capabilities ?? null;
-    if (selectedCustomHarness === undefined) {
-      modelHints.push("选择自定义 ACP agent 后，下拉展示其最近一次探测的模型。");
-    } else if (capabilities === null) {
-      modelHints.push(
-        "该 agent 尚未探测模型；可在 Harness 页面探测，或留空使用 agent 默认模型。",
-      );
-    } else if (capabilities.models.length === 0) {
-      modelHints.push("上次探测未返回模型；留空使用 agent 默认模型。");
-    } else {
-      const defaultModel =
-        capabilities.currentModelId === null
-          ? ""
-          : `，agent 默认模型：${capabilities.currentModelId}`;
-      modelHints.push(
-        `agent 宣告了 ${capabilities.models.length} 个模型${defaultModel}；留空使用 agent 默认模型。`,
-      );
-    }
-  } else if (catalogLoading) {
-    modelHints.push("正在读取 harness 模型列表…");
-  } else if (catalogError !== null) {
-    modelHints.push(catalogError);
-  } else if (catalog?.available === true) {
-    modelHints.push(
-      `共 ${catalog.models.length} 个可用模型；留空使用 harness 默认模型。`,
-    );
-    if (catalog.message !== null) {
-      modelHints.push(catalog.message);
-    }
-  } else if (catalog?.available === false && catalog.message !== null) {
-    modelHints.push(catalog.message);
-  }
-  if (isCustomModel && !catalogLoading) {
-    modelHints.push("当前模型不在 harness 列表中，可直接切换或保留。");
-  }
-  const modelHintIds = modelHints.map(
-    (_, index) => `agent-model-hint-${index}`,
-  );
-  const hasModelError =
-    form.harness !== "acp" && !catalogLoading && catalogError !== null;
-
-  const sessionModeHints: string[] = [];
-  if (form.harness !== "acp") {
-    // 内置 harness 不渲染会话模式字段。
-  } else if (selectedCustomHarness === undefined) {
-    sessionModeHints.push(
-      "选择自定义 ACP agent 后，可从其宣告的会话模式（权限范围）中选择。",
-    );
-  } else if (acpModes.length === 0) {
-    sessionModeHints.push(
-      "该 agent 未宣告会话模式；可在 Harness 页面探测后再选，或留空跟随房间权限模式。",
-    );
-  } else {
-    sessionModeHints.push(
-      "会话模式决定运行时的权限范围（经 session/set_mode 下发），优先于房间权限映射。",
-    );
-  }
-  const sessionModeHintIds = sessionModeHints.map(
-    (_, index) => `agent-session-mode-hint-${index}`,
-  );
-
-  const reasoningHints: string[] = [];
-  if (form.harness === "acp") {
-    if (providerBound) {
-      if (form.model === "") {
-        reasoningHints.push("绑定供应商后，选择模型即可从其声明的思考等级中选择。");
-      } else if (providerReasoning.length === 0) {
-        reasoningHints.push("该供应商模型未声明思考等级，运行时使用模型默认。");
-      } else {
-        reasoningHints.push("思考等级候选来自供应商模型声明。");
-      }
-    } else if (selectedCustomHarness === undefined) {
-      reasoningHints.push(
-        "选择自定义 ACP agent 后，可从其宣告的思考等级（模型推理能力）中选择。",
-      );
-    } else if ((acpReasoningChoices ?? []).length === 0) {
-      reasoningHints.push(
-        "该 agent 未宣告思考等级，运行时使用 agent 默认推理能力。",
-      );
-    } else {
-      reasoningHints.push(
-        "思考等级经 session/set_config_option 下发，与会话模式相互独立。",
-      );
-    }
-  } else if (catalogLoading) {
-    reasoningHints.push("正在读取模型的思考等级…");
-  } else if (form.model === "") {
-    reasoningHints.push("选择模型后可选择思考等级。");
-  } else if (selectedModel === null) {
-    reasoningHints.push(
-      form.reasoningLevel === ""
-        ? "当前模型不在 harness 列表中，无法列出思考等级。"
-        : "当前模型不在 harness 列表中，已保留原有思考等级。",
-    );
-  } else if (reasoningLevels.length === 0) {
-    reasoningHints.push("该模型未声明可选思考等级，使用模型默认。");
-  } else {
-    reasoningHints.push(
-      selectedModel.defaultReasoningLevel === null
-        ? "留空使用模型默认思考等级。"
-        : `留空使用模型默认思考等级（${selectedModel.defaultReasoningLevel}）。`,
-    );
-  }
-  if (isCustomReasoning && !catalogLoading && selectedModel !== null) {
-    reasoningHints.push("当前思考等级不在列表中，保存时会保留。");
-  }
-  const reasoningHintIds = reasoningHints.map(
-    (_, index) => `agent-reasoning-hint-${index}`,
-  );
-
-  const changeHarness = (harness: HarnessKind): void => {
-    setForm((current) => ({
-      ...current,
-      harness,
-      model: "",
-      providerId: "",
-      reasoningLevel: "",
-      sessionMode: "",
-      customHarnessId: "",
-      apiProviderId: "",
-    }));
-  };
-
-  const changeCustomHarness = (value: string): void => {
-    setReprobeError(null);
-    setForm((current) => ({
-      ...current,
-      ...nextCustomHarnessSelection(value),
-    }));
-  };
-
-  // 切换/清空供应商：模型与思考等级随候选变化清空，会话模式（ACP 探测）保留。
-  const changeApiProvider = (value: string): void => {
-    if (value === CUSTOM_PROVIDER_VALUE) {
-      return;
-    }
-    setForm((current) => ({ ...current, ...nextProviderSelection(value) }));
-  };
-
-  const changeModel = (value: string): void => {
-    if (value === CUSTOM_MODEL_VALUE) {
-      return;
-    }
-    if (value === "") {
-      setForm((current) => ({
-        ...current,
-        model: "",
-        providerId: "",
-        // ACP 模式与模型无关，切模型时保留；内置 harness 的等级属于模型。
-        reasoningLevel:
-          current.harness === "acp" ? current.reasoningLevel : "",
-      }));
-      return;
-    }
-
-    const option = catalogModels?.find((item) => item.key === value);
-    if (option !== undefined) {
-      setForm((current) => ({
-        ...current,
-        model: option.modelId,
-        providerId: option.providerId,
-        reasoningLevel:
-          current.harness === "acp" ? current.reasoningLevel : "",
-      }));
-    }
-  };
-
-  const changeReasoningLevel = (value: string): void => {
-    if (value === CUSTOM_REASONING_VALUE) {
-      return;
-    }
-    setForm((current) => ({ ...current, reasoningLevel: value }));
-  };
-
-  const changeSessionMode = (value: string): void => {
-    if (value === CUSTOM_SESSION_VALUE) {
-      return;
-    }
-    setForm((current) => ({ ...current, sessionMode: value }));
-  };
-
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setSaving(true);
-    setError(null);
-
-    if (form.harness === "acp" && form.customHarnessId === "") {
-      setError("harness 为 acp 时必须选择一个自定义 ACP agent");
-      setSaving(false);
-      return;
-    }
-
-    // 未就绪也可保存草稿，但必须让用户确认运行会失败。
-    const harnessWarning = unavailableHarnessWarning(acpFormAvailability);
-    if (harnessWarning !== null && !window.confirm(harnessWarning)) {
-      setSaving(false);
-      return;
-    }
-
-    const model = form.model.trim();
-    const providerId = form.providerId.trim();
-    const reasoningLevel = form.reasoningLevel.trim();
-    const sessionMode = form.sessionMode.trim();
-    const apiProviderId =
-      form.harness === "acp" && form.apiProviderId !== ""
-        ? Number(form.apiProviderId)
-        : null;
-    const {
-      model: _previousModel,
-      providerId: _previousProviderId,
-      reasoningLevel: _previousReasoningLevel,
-      sessionMode: _previousSessionMode,
-      apiProviderId: _previousApiProviderId,
-      ...otherConfig
-    } = form.baseConfig ?? {};
-    // 五个字段全空才不写模型配置；ACP 可以只选会话模式/思考等级不选模型，
-    // sessionMode 与 reasoningLevel 均独立于 model 保留。
-    const nextModelConfig: ModelConfig | null =
-      model === "" &&
-      providerId === "" &&
-      reasoningLevel === "" &&
-      sessionMode === "" &&
-      apiProviderId === null
-        ? Object.keys(otherConfig).length === 0
-          ? null
-          : otherConfig
-        : {
-            ...otherConfig,
-            ...(model === "" ? {} : { model }),
-            ...(providerId === "" ? {} : { providerId }),
-            ...(reasoningLevel === "" ? {} : { reasoningLevel }),
-            ...(sessionMode === "" ? {} : { sessionMode }),
-            ...(apiProviderId === null ? {} : { apiProviderId }),
-          };
-    const payload = {
-      name: form.name.trim(),
-      persona: form.persona.trim(),
-      workspaceDir:
-        form.workspaceDir.trim() === "" ? null : form.workspaceDir.trim(),
-      harness: form.harness,
-      modelConfig: nextModelConfig,
-      ...(form.harness === "acp"
-        ? {
-            customHarnessId: form.customHarnessId === ""
-              ? null
-              : Number(form.customHarnessId),
-          }
-        : {}),
-    };
-
-    try {
-      if (form.editingId === null) {
-        await api.agents.create(payload);
-      } else if (editingBuiltin) {
-        // 主持人的名称/人设/工作区不可改；harness 与模型配置走同一更新接口。
-        await api.agents.update(form.editingId, {
-          harness: form.harness,
-          modelConfig: nextModelConfig,
-          ...(form.harness === "acp"
-            ? { customHarnessId: Number(form.customHarnessId) }
-            : {}),
-        });
-      } else {
-        await api.agents.update(form.editingId, payload);
-      }
-      setForm(EMPTY_FORM);
-      setFormOpen(false);
-      await reload();
-    } catch (cause) {
-      setError(errorMessage(cause));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const startEdit = (agent: Agent) => {
-    const providerId =
-      typeof agent.modelConfig?.providerId === "string"
-        ? agent.modelConfig.providerId
-        : "";
-    let reasoningLevel =
-      typeof agent.modelConfig?.reasoningLevel === "string"
-        ? agent.modelConfig.reasoningLevel
-        : "";
-    let sessionMode =
-      typeof agent.modelConfig?.sessionMode === "string"
-        ? agent.modelConfig.sessionMode
-        : "";
-    // 旧数据迁移：reasoningLevel 存的是会话模式 id（拆分前的契约）时，
-    // 编辑视图把它显示为会话模式，保存后即落新契约。
-    if (
-      agent.harness === "acp" &&
-      sessionMode === "" &&
-      reasoningLevel !== ""
-    ) {
-      const entry = customHarnesses.find(
-        (item) => String(item.id) === String(agent.customHarnessId ?? ""),
-      );
-      const modes = entry?.capabilities?.modes ?? [];
-      if (modes.some((mode) => mode.id === reasoningLevel)) {
-        sessionMode = reasoningLevel;
-        reasoningLevel = "";
-      }
-    }
-    setForm({
-      editingId: agent.id,
-      name: agent.name,
-      persona: agent.persona,
-      workspaceDir: agent.workspaceDir ?? "",
-      harness: agent.harness,
-      model: agent.modelConfig?.model ?? "",
-      providerId,
-      reasoningLevel,
-      sessionMode,
-      customHarnessId: agent.customHarnessId === null ? "" : String(agent.customHarnessId),
-      apiProviderId:
-        typeof agent.modelConfig?.apiProviderId === "number"
-          ? String(agent.modelConfig.apiProviderId)
-          : "",
-      baseConfig: agent.modelConfig,
-    });
-    setError(null);
-    setFormOpen(true);
-  };
-
-  const closeForm = useCallback(() => {
-    if (saving) {
-      return;
-    }
-    setFormOpen(false);
-    setForm(EMPTY_FORM);
-    setError(null);
-  }, [saving]);
-
   const remove = async (agent: Agent) => {
     if (!window.confirm(`确认删除智能体「${agent.name}」？`)) {
       return;

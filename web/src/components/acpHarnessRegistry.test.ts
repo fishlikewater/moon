@@ -171,7 +171,7 @@ describe("PROBE_TIMEOUT_SECS", () => {
 });
 
 describe("探测超时调用点", () => {
-  it("组件六处探测（自动/保存后/废弃包迁移/详情重测/认证引导重测/手动）与智能体页重探都传 PROBE_TIMEOUT_SECS", () => {
+  it("组件六处探测（自动/保存后/废弃包迁移/详情重测/认证引导重测/手动）与智能体表单重探都传 PROBE_TIMEOUT_SECS", () => {
     const registry = probeCallArguments(
       fileURLToPath(new URL("./AcpHarnessRegistry.tsx", import.meta.url)),
     );
@@ -197,7 +197,7 @@ describe("探测超时调用点", () => {
     expect(registry.api).toEqual(["timeoutSecs"]);
 
     const agents = probeCallArguments(
-      fileURLToPath(new URL("../pages/AgentsPage.tsx", import.meta.url)),
+      fileURLToPath(new URL("../hooks/useAgentForm.ts", import.meta.url)),
     );
     expect(agents.local).toEqual([]);
     expect(agents.api).toEqual(["PROBE_TIMEOUT_SECS"]);

@@ -1,0 +1,318 @@
+// @vitest-environment jsdom
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import type { FormEvent } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Agent, CustomHarness, ModelConfig } from "@moon/shared";
+import { EMPTY_FORM, useAgentForm } from "./useAgentForm";
+
+const apiMock = vi.hoisted(() => ({
+  agentsCreate: vi.fn(),
+  agentsUpdate: vi.fn(),
+  providersList: vi.fn(),
+  customList: vi.fn(),
+  customProbe: vi.fn(),
+  harnessModels: vi.fn(),
+}));
+
+vi.mock("../api/client", () => ({
+  api: {
+    agents: { create: apiMock.agentsCreate, update: apiMock.agentsUpdate },
+    apiProviders: { list: apiMock.providersList },
+    customHarnesses: { list: apiMock.customList, probe: apiMock.customProbe },
+    harnesses: { models: apiMock.harnessModels },
+    // AcpHarnessRegistry 在模块作用域读取该默认加载器；hook 测试不渲染该组件。
+    acpRegistry: { list: vi.fn() },
+  },
+  errorMessage: (cause: unknown) =>
+    cause instanceof Error ? cause.message : String(cause),
+}));
+
+function agent(overrides: Partial<Agent> = {}): Agent {
+  return {
+    id: 2,
+    name: "小助手",
+    persona: "回答并给出结论。",
+    harness: "fake",
+    customHarnessId: null,
+    workspaceDir: null,
+    modelConfig: null,
+    builtinRole: null,
+    createdAt: 1,
+    ...overrides,
+  };
+}
+
+function customHarness(overrides: Partial<CustomHarness> = {}): CustomHarness {
+  return {
+    id: 5,
+    name: "Claude ACP",
+    command: "claude",
+    args: [],
+    env: {},
+    createdAt: 1,
+    agentCount: 0,
+    capabilities: null,
+    probedAt: null,
+    probeError: null,
+    probeFailedAt: null,
+    authMethods: [],
+    ...overrides,
+  };
+}
+
+function submitEvent(): FormEvent<HTMLFormElement> {
+  return { preventDefault() {} } as FormEvent<HTMLFormElement>;
+}
+
+function setup(agents: Agent[] = []) {
+  const setError = vi.fn();
+  const reload = vi.fn().mockResolvedValue(undefined);
+  const hook = renderHook(() =>
+    useAgentForm({ agents, error: null, setError, reload }),
+  );
+  return { ...hook, setError, reload };
+}
+
+/** 等待注册表与目录的挂载加载结束，避免状态更新落在 act 之外。 */
+async function waitForLoads(
+  result: { current: ReturnType<typeof useAgentForm> },
+): Promise<void> {
+  await waitFor(() => {
+    expect(result.current.customHarnessesLoading).toBe(false);
+    expect(result.current.catalogLoading).toBe(false);
+  });
+}
+
+beforeEach(() => {
+  apiMock.agentsCreate.mockReset().mockResolvedValue(agent());
+  apiMock.agentsUpdate.mockReset().mockResolvedValue(agent());
+  apiMock.providersList.mockReset().mockResolvedValue([]);
+  apiMock.customList.mockReset().mockResolvedValue([]);
+  apiMock.customProbe.mockReset().mockResolvedValue(undefined);
+  apiMock.harnessModels.mockReset().mockResolvedValue({
+    harness: "zcode",
+    available: true,
+    models: [],
+    message: null,
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe("useAgentForm startEdit", () => {
+  it("回填普通智能体的模型、供应商、思考等级与会话模式", async () => {
+    const modelConfig: ModelConfig = {
+      model: "gpt-5",
+      providerId: "openai",
+      reasoningLevel: "high",
+      sessionMode: "plan",
+      apiProviderId: 7,
+      temperature: 0.2,
+    };
+    const target = agent({
+      id: 4,
+      name: "规划师",
+      persona: "拆解任务",
+      harness: "codex",
+      workspaceDir: "/work/planner",
+      customHarnessId: null,
+      modelConfig,
+    });
+    const { result, setError } = setup([target]);
+    await waitForLoads(result);
+
+    act(() => result.current.startEdit(target));
+
+    expect(result.current.form).toEqual({
+      editingId: 4,
+      name: "规划师",
+      persona: "拆解任务",
+      workspaceDir: "/work/planner",
+      harness: "codex",
+      model: "gpt-5",
+      providerId: "openai",
+      reasoningLevel: "high",
+      sessionMode: "plan",
+      customHarnessId: "",
+      apiProviderId: "7",
+      baseConfig: modelConfig,
+    });
+    expect(result.current.formOpen).toBe(true);
+    expect(setError).toHaveBeenCalledWith(null);
+  });
+
+  it("ACP 旧数据 reasoningLevel 命中宣告 mode 时迁移为 sessionMode", async () => {
+    apiMock.customList.mockResolvedValue([
+      customHarness({
+        id: 5,
+        capabilities: {
+          models: [],
+          currentModelId: null,
+          modes: [{ id: "plan", name: "Plan" }],
+          currentModeId: null,
+          configOptions: [],
+          loadSession: false,
+          nativeSystemPrompt: false,
+          authMethods: [],
+        },
+      }),
+    ]);
+    const target = agent({
+      id: 8,
+      harness: "acp",
+      customHarnessId: 5,
+      // 拆分前的契约：会话模式 id 存在 reasoningLevel 里。
+      modelConfig: { model: "acp-model", reasoningLevel: "plan" },
+    });
+    const { result } = setup([target]);
+    await waitFor(() => expect(result.current.customHarnesses).toHaveLength(1));
+
+    act(() => result.current.startEdit(target));
+
+    expect(result.current.form.reasoningLevel).toBe("");
+    expect(result.current.form.sessionMode).toBe("plan");
+  });
+});
+
+describe("useAgentForm submit", () => {
+  it("新建时裁剪文本、空工作区转 null、保留 baseConfig 未知字段并在成功后关闭并刷新", async () => {
+    const { result, reload } = setup();
+    await waitForLoads(result);
+
+    act(() =>
+      result.current.setForm({
+        ...EMPTY_FORM,
+        name: "  小助手  ",
+        persona: " 回答并给出结论。 ",
+        workspaceDir: "   ",
+        harness: "codex",
+        model: " gpt-5 ",
+        providerId: " openai ",
+        reasoningLevel: " high ",
+        sessionMode: "plan",
+        baseConfig: {
+          model: "old-model",
+          providerId: "old-provider",
+          reasoningLevel: "low",
+          sessionMode: "old-mode",
+          apiProviderId: 3,
+          extra: "keep",
+          temperature: 0.2,
+        },
+      }),
+    );
+
+    await act(async () => {
+      await result.current.submit(submitEvent());
+    });
+
+    expect(apiMock.agentsCreate).toHaveBeenCalledWith({
+      name: "小助手",
+      persona: "回答并给出结论。",
+      workspaceDir: null,
+      harness: "codex",
+      modelConfig: {
+        extra: "keep",
+        temperature: 0.2,
+        model: "gpt-5",
+        providerId: "openai",
+        reasoningLevel: "high",
+        sessionMode: "plan",
+      },
+    });
+    expect(result.current.formOpen).toBe(false);
+    expect(result.current.form.editingId).toBeNull();
+    expect(result.current.saving).toBe(false);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("编辑内置主持人只提交 harness、modelConfig 与 customHarnessId", async () => {
+    const moderator = agent({
+      id: 1,
+      name: "主持人",
+      persona: "主持房间。",
+      harness: "acp",
+      builtinRole: "moderator",
+      customHarnessId: 9,
+      modelConfig: { model: "acp-model" },
+    });
+    const { result } = setup([moderator]);
+    await waitForLoads(result);
+    act(() => result.current.startEdit(moderator));
+
+    await act(async () => {
+      await result.current.submit(submitEvent());
+    });
+
+    expect(apiMock.agentsCreate).not.toHaveBeenCalled();
+    expect(apiMock.agentsUpdate).toHaveBeenCalledTimes(1);
+    const [id, payload] = apiMock.agentsUpdate.mock.calls[0] as [
+      number,
+      Record<string, unknown>,
+    ];
+    expect(id).toBe(1);
+    expect(payload).toEqual({
+      harness: "acp",
+      modelConfig: { model: "acp-model" },
+      customHarnessId: 9,
+    });
+    expect(Object.keys(payload).sort()).toEqual([
+      "customHarnessId",
+      "harness",
+      "modelConfig",
+    ]);
+  });
+
+  it("ACP 未选自定义 agent 时报错且不调用创建或更新", async () => {
+    const { result, setError, reload } = setup();
+    await waitForLoads(result);
+    act(() =>
+      result.current.setForm({ ...EMPTY_FORM, harness: "acp" }),
+    );
+
+    await act(async () => {
+      await result.current.submit(submitEvent());
+    });
+
+    expect(setError).toHaveBeenLastCalledWith(
+      "harness 为 acp 时必须选择一个自定义 ACP agent",
+    );
+    expect(apiMock.agentsCreate).not.toHaveBeenCalled();
+    expect(apiMock.agentsUpdate).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+    expect(result.current.saving).toBe(false);
+  });
+
+  it("未就绪确认被取消时保存中状态复位且不发请求", async () => {
+    apiMock.customList.mockResolvedValue([
+      customHarness({ id: 5, probeError: "spawn failed" }),
+    ]);
+    const { result, reload } = setup();
+    act(() =>
+      result.current.setForm({
+        ...EMPTY_FORM,
+        harness: "acp",
+        customHarnessId: "5",
+        model: "acp-model",
+      }),
+    );
+    await waitFor(
+      () => expect(result.current.acpFormAvailability.kind).toBe("selected-error"),
+      { timeout: 2000 },
+    );
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+
+    await act(async () => {
+      await result.current.submit(submitEvent());
+    });
+
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(apiMock.agentsCreate).not.toHaveBeenCalled();
+    expect(apiMock.agentsUpdate).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+    expect(result.current.saving).toBe(false);
+  });
+});
