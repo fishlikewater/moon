@@ -30,7 +30,6 @@ import {
 } from "../api/sendMessage";
 import ApprovalCard from "../components/ApprovalCard";
 import { composerKeyAction } from "../components/composerKeys";
-import { SuggestedPromptChip } from "../components/SuggestedPromptChip";
 import {
   buildPromptHistory,
   stepPromptHistory,
@@ -45,7 +44,6 @@ import { canEditQueueJob } from "../components/queueView";
 import {
   DEFAULT_ATTACHMENT_LIMITS,
   filterPendingFiles,
-  formatFileSize,
   isImageAttachment,
   type AttachmentLimits,
 } from "../components/attachmentView";
@@ -72,7 +70,6 @@ import {
   isResumableDiscussion,
 } from "../components/discussionView";
 import { useRoomChat } from "../hooks/useRoomChat";
-import { ArrowUpIcon, PaperclipIcon } from "../features/chat/icons";
 import {
   HistoryIcon,
   PanelIcon,
@@ -82,6 +79,10 @@ import {
 import { CleanupDialog } from "../features/room/CleanupDialog";
 import { RoomSidebar } from "../features/room/RoomSidebar";
 import { RoomTimeline } from "../features/room/RoomTimeline";
+import {
+  RoomComposer,
+  type RoomPendingAttachment,
+} from "../features/room/RoomComposer";
 import { MessageCard } from "../features/room/MessageCard";
 import { RoomQueueList } from "../features/room/RoomQueueList";
 export { MessageCard };
@@ -168,12 +169,6 @@ export function findCompletionTrigger(
 // 合并与房间过滤属于聊天状态机（useRoomChat），这里保留原导出位置。
 export { isEventForRoom, mergeMessages } from "../hooks/useRoomChat";
 
-interface PendingAttachment {
-  key: string;
-  file: File;
-  previewUrl: string | null;
-}
-
 /** 消息筛选分组：按钮只切换类别，成员下拉是更细的覆盖条件。 */
 /**
  * 房间聊天页：历史消息 + 实时增量 + 发送框。
@@ -201,7 +196,7 @@ export default function RoomPage() {
   const [uploading, setUploading] = useState(false);
   const [composerError, setComposerError] = useState<string | null>(null);
   const [pendingAttachments, setPendingAttachments] = useState<
-    PendingAttachment[]
+    RoomPendingAttachment[]
   >([]);
   const [attachmentLimits, setAttachmentLimits] = useState<AttachmentLimits>(
     DEFAULT_ATTACHMENT_LIMITS,
@@ -264,7 +259,7 @@ export default function RoomPage() {
   const sidebarWasOpenRef = useRef(false);
   const attachmentInputRef = useRef<HTMLInputElement | null>(null);
   const attachmentKeyRef = useRef(0);
-  const pendingAttachmentsRef = useRef<PendingAttachment[]>([]);
+  const pendingAttachmentsRef = useRef<RoomPendingAttachment[]>([]);
   const reactionBusyRef = useRef<number | null>(null);
   const queueEditDraftBackup = useRef("");
   const historyDraftRef = useRef("");
@@ -688,7 +683,7 @@ export default function RoomPage() {
           previewUrl: isImageAttachment(file.type)
             ? URL.createObjectURL(file)
             : null,
-        } satisfies PendingAttachment;
+        } satisfies RoomPendingAttachment;
       });
       setPendingAttachments((current) => [...current, ...next]);
     },
@@ -1591,224 +1586,39 @@ export default function RoomPage() {
             </p>
           )}
 
-          <form
-            className="composer"
+          <RoomComposer
+            editingQueueJobId={editingQueueJobId}
+            queueEditSaving={queueEditSaving}
+            onCancelQueueJobEdit={cancelQueueJobEdit}
+            attachmentInputRef={attachmentInputRef}
+            onFilesPicked={(files) => addAttachments(files)}
+            pendingAttachments={pendingAttachments}
+            onRemoveAttachment={removePendingAttachment}
+            sending={sending}
+            suggestion={suggestion}
+            onUseSuggestion={applySuggestion}
+            onDismissSuggestion={dismissSuggestion}
+            discussionRunning={discussionRunning}
+            replyTo={replyTo}
+            replyToName={replyTo === null ? "" : senderName(replyTo)}
+            onCancelReply={() => setReplyTo(null)}
+            textareaRef={textareaRef}
+            draft={draft}
+            onChange={handleComposerChange}
+            onKeyDown={handleComposerKeyDown}
+            onPaste={handleComposerPaste}
+            onCursorChange={setCursor}
             onSubmit={send}
-            onDragOver={(event) => event.preventDefault()}
             onDrop={handleComposerDrop}
-          >
-            {editingQueueJobId !== null && (
-              <div className="composer-editing" role="status">
-                <span>
-                  正在编辑排队消息 #{editingQueueJobId}；保存后下一条运行使用新内容。
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={cancelQueueJobEdit}
-                  disabled={queueEditSaving}
-                >
-                  取消编辑
-                </button>
-              </div>
-            )}
-            <input
-              ref={attachmentInputRef}
-              type="file"
-              multiple
-              hidden
-              aria-label="选择附件"
-              onChange={(event) => {
-                if (event.target.files !== null) {
-                  addAttachments(event.target.files);
-                }
-                event.target.value = "";
-              }}
-            />
-            {pendingAttachments.length > 0 && (
-              <div className="composer-attachments" aria-label="待发送附件">
-                {pendingAttachments.map((attachment) => (
-                  <div key={attachment.key} className="attachment-chip">
-                    {attachment.previewUrl !== null ? (
-                      <img
-                        className="attachment-chip-thumb"
-                        src={attachment.previewUrl}
-                        alt=""
-                      />
-                    ) : (
-                      <span className="attachment-chip-icon" aria-hidden="true">
-                        文件
-                      </span>
-                    )}
-                    <span
-                      className="attachment-chip-name"
-                      title={attachment.file.name}
-                    >
-                      {attachment.file.name}
-                    </span>
-                    <span className="attachment-chip-size">
-                      {formatFileSize(attachment.file.size)}
-                    </span>
-                    <button
-                      type="button"
-                      className="attachment-chip-remove"
-                      aria-label={`移除附件 ${attachment.file.name}`}
-                      onClick={() => removePendingAttachment(attachment.key)}
-                      disabled={sending}
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-            {suggestion !== null && (
-              <SuggestedPromptChip
-                suggestion={suggestion}
-                disabled={sending || queueEditSaving || discussionRunning}
-                onUse={applySuggestion}
-                onDismiss={dismissSuggestion}
-              />
-            )}
-            {replyTo !== null && (
-              <div className="composer-reply" role="status">
-                <span className="composer-reply-text">
-                  回复 {senderName(replyTo)}：{summarizeReply(replyTo.content)}
-                </span>
-                <button
-                  type="button"
-                  className="composer-reply-cancel"
-                  aria-label="取消回复"
-                  onClick={() => setReplyTo(null)}
-                  disabled={sending}
-                >
-                  ×
-                </button>
-              </div>
-            )}
-            <div className="composer-input">
-              <button
-                type="button"
-                className="composer-attach"
-                title="添加附件"
-                aria-label="添加附件"
-                onClick={() => attachmentInputRef.current?.click()}
-                disabled={
-                  sending ||
-                  queueEditSaving ||
-                  discussionRunning ||
-                  editingQueueJobId !== null
-                }
-              >
-                <PaperclipIcon />
-              </button>
-              <textarea
-                ref={textareaRef}
-                value={draft}
-                onChange={handleComposerChange}
-                onKeyDown={handleComposerKeyDown}
-                onPaste={handleComposerPaste}
-                onSelect={(event) =>
-                  setCursor(event.currentTarget.selectionStart)
-                }
-                onClick={(event) =>
-                  setCursor(event.currentTarget.selectionStart)
-                }
-                placeholder={
-                  discussionRunning
-                    ? "讨论进行中，请等待结束或先停止讨论"
-                    : room?.replyMode === "moderator"
-                      ? "直接发送，内置主持人会接管；输入 @ 指定成员，输入 / 打开主持人命令"
-                      : "输入消息并用 @ 指定成员；输入 / 打开主持人命令"
-                }
-                rows={1}
-                disabled={sending || queueEditSaving || discussionRunning}
-                aria-autocomplete="list"
-                aria-expanded={completionOpen}
-                aria-controls={
-                  completionOpen ? "composer-completion" : undefined
-                }
-              />
-              {completionOpen && (
-                <ul
-                  id="composer-completion"
-                  className="completion-menu"
-                  role="listbox"
-                  aria-label={
-                    trigger?.kind === "mention" ? "房间成员" : "主持人命令"
-                  }
-                >
-                  {completionOptions.map((option, index) => (
-                    <li key={option.key} role="presentation">
-                      <button
-                        type="button"
-                        role="option"
-                        aria-selected={index === activeCompletionIndex}
-                        className={
-                          index === activeCompletionIndex
-                            ? "completion-option is-active"
-                            : "completion-option"
-                        }
-                        onMouseDown={(event) => event.preventDefault()}
-                        onClick={() => applyCompletion(option)}
-                      >
-                        <span className="completion-label">{option.label}</span>
-                        <span className="completion-desc">
-                          {option.description}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <button
-                type="submit"
-                className="composer-send"
-                title={
-                  editingQueueJobId !== null
-                    ? queueEditSaving
-                      ? "保存中…"
-                      : "保存"
-                    : uploading
-                      ? "上传中…"
-                      : sending
-                        ? "发送中…"
-                        : "发送"
-                }
-                aria-label={
-                  editingQueueJobId !== null
-                    ? queueEditSaving
-                      ? "保存中"
-                      : "保存"
-                    : uploading
-                      ? "上传中"
-                      : sending
-                        ? "发送中"
-                        : "发送"
-                }
-                disabled={
-                  sending ||
-                  queueEditSaving ||
-                  discussionRunning ||
-                  (editingQueueJobId !== null
-                    ? draft.trim() === ""
-                    : draft.trim() === "" &&
-                      pendingAttachments.length === 0)
-                }
-              >
-                {editingQueueJobId !== null ? "保存" : <ArrowUpIcon />}
-              </button>
-            </div>
-            <div className="composer-actions">
-              <span className="composer-hint">
-                Enter 发送、Shift+Enter 换行；输入 @ 选择成员、/ 打开主持人命令；
-                补全时 ↑↓ 选择、Enter 确认、Esc 关闭。支持拖放或粘贴图片。
-                {room?.replyMode !== "moderator" && builtinModerator !== null
-                  ? `需要讨论时请 @${builtinModerator.name} 说明主题。`
-                  : ""}
-              </span>
-            </div>
-          </form>
+            room={room}
+            completionOpen={completionOpen}
+            completionKind={trigger?.kind ?? null}
+            completionOptions={completionOptions}
+            activeCompletionIndex={activeCompletionIndex}
+            onApplyCompletion={applyCompletion}
+            uploading={uploading}
+            builtinModeratorName={builtinModerator?.name ?? null}
+          />
         </div>
       </div>
 
