@@ -1,0 +1,186 @@
+/* ===== 响应式 ===== */
+@media (max-width: 640px) {
+  .modal-layer {
+    padding: var(--space-2);
+  }
+
+  .modal-card {
+    max-height: calc(100vh - 16px);
+    padding: var(--space-4);
+  }
+}
+
+@media (max-width: 900px) {
+  /* 窄窗口先隐藏更新时间列（第 7 列），保留任务、房间、状态、优先级与操作。 */
+  .task-table {
+    min-width: 660px;
+  }
+
+  .task-table th:nth-child(1) {
+    width: 190px;
+  }
+
+  .task-table th:nth-child(2) {
+    width: 130px;
+  }
+
+  .task-table th:nth-child(7),
+  .task-table td:nth-child(7) {
+    display: none;
+  }
+}
+
+@media (max-width: 1100px) {
+  /* 中窗先隐藏「最近运行」列，保留会话、房间、智能体、状态与操作。 */
+  .sessions-table {
+    min-width: 850px;
+  }
+
+  .sessions-table th:nth-child(6),
+  .sessions-table td:nth-child(6) {
+    display: none;
+  }
+}
+
+@media (max-width: 900px) {
+  /* 窄窗再隐藏「最近使用」，压缩会话列。 */
+  .sessions-table {
+    min-width: 710px;
+  }
+
+  .sessions-table th:nth-child(1) {
+    width: 200px;
+  }
+
+  .sessions-table th:nth-child(5),
+  .sessions-table td:nth-child(5) {
+    display: none;
+  }
+}
+
+@media (max-width: 768px) {
+  .app-topbar {
+    padding: 0 var(--space-4);
+  }
+
+  .app-main {
+    padding: 20px var(--space-4) var(--space-8);
+  }
+
+  .page-head h1 {
+    font-size: 22px;
+  }
+
+  .chat-panel {
+    padding: 10px;
+    border-radius: 14px;
+  }
+
+  .message-list {
+    height: min(46vh, 420px);
+  }
+
+  .member-bar {
+    flex-wrap: nowrap;
+    padding-bottom: 2px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .member-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .member-bar > * {
+    flex: none;
+  }
+
+  .room-meta-bar {
+    margin-top: calc(-1 * var(--space-2));
+  }
+
+  .page-head {
+    gap: var(--space-3);
+  }
+
+  .msg {
+    max-width: 92%;
+  }
+
+  .msg-system {
+    max-width: 100%;
+  }
+
+  .message-filter-agent {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .message-filter-agent select {
+    width: 100%;
+    max-width: none;
+  }
+
+  .msg-markdown.is-collapsed {
+    max-height: 320px;
+  }
+
+  .msg-collapse-footer {
+    align-items: flex-start;
+  }
+
+  .msg-collapse-toggle {
+    margin-left: 0;
+  }
+
+  .jump-latest {
+    right: 12px;
+    bottom: 132px;
+  }
+
+  .markdown-body pre {
+    padding: 10px 12px;
+  }
+
+  .markdown-body h1 {
+    font-size: 1.22em;
+  }
+
+  .composer-hint {
+    width: 100%;
+    font-size: 11.5px;
+  }
+}
+
+@media (max-width: 560px) {
+  .agent-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .agent-card {
+    flex-wrap: wrap;
+  }
+
+  .agent-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .drawer {
+    width: 100%;
+    border-left: 0;
+  }
+
+  .detail-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
+
+@media (max-width: 480px) {
+  .app-sidebar.is-drawer {
+    max-width: 88vw;
+    border-right: 1px solid var(--color-border);
+  }
+}
+

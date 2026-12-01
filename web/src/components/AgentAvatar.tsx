@@ -12,7 +12,7 @@ interface AgentAvatarProps {
 /**
  * 智能体头像：首字 + 按 id 决定的色相槽位。
  *
- * 颜色完全由 styles.css 的 `.avatar` / `.avatar-tone-*` 规则与主题决定，
+ * 颜色完全由 styles/ 的 `.avatar` / `.avatar-tone-*` 规则与主题决定，
  * 组件不写内联颜色，避免破坏明暗主题切换。
  */
 export function AgentAvatar({

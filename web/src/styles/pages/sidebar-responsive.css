@@ -1,0 +1,19 @@
+/* ===== 房间侧栏响应式 ===== */
+/* 侧栏在任何宽度下都是覆盖浮层，桌面与窄屏只差浮层内部排布。 */
+@media (max-width: 1099px) {
+  .room-side .live-run-list {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .msg.is-progress {
+    max-width: 88%;
+  }
+}
+
+@media (max-width: 560px) {
+  .msg.is-progress {
+    max-width: 100%;
+  }
+}
+

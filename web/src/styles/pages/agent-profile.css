@@ -1,0 +1,25 @@
+/* ===== 智能体工作方法与长期记忆 ===== */
+.agent-profile-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-width: 860px;
+}
+
+.agent-profile-path {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.agent-profile-textarea {
+  min-height: 220px;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  resize: vertical;
+}
+
+.agent-profile-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}

@@ -1,0 +1,471 @@
+/* 阶段总结：低强调，不抢最终结论的视觉焦点。 */
+.msg.is-progress {
+  max-width: 100%;
+}
+
+.msg.is-progress .msg-body {
+  padding: 6px 10px;
+  background: var(--color-surface-muted);
+  border-left: 2px solid var(--color-primary-border);
+  border-radius: 2px 10px 10px 2px;
+}
+
+.msg.is-progress .msg-head {
+  color: var(--color-text-muted);
+}
+
+.msg.is-progress .msg-content {
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.badge-progress {
+  color: var(--color-text-muted);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+}
+
+.msg-user {
+  align-self: flex-end;
+  flex-direction: row-reverse;
+}
+
+.msg-system {
+  align-self: center;
+  justify-content: center;
+  width: 100%;
+  max-width: 92%;
+}
+
+.msg-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.msg-user .msg-body {
+  align-items: flex-end;
+}
+
+.msg-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  row-gap: 4px;
+  flex-wrap: wrap;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.msg-head strong {
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.msg-time {
+  color: var(--color-text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.msg-content {
+  padding: 10px 14px;
+  color: var(--color-text);
+  font-size: 14.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--color-surface-muted);
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+}
+
+.msg-agent .msg-content {
+  border-top-left-radius: 4px;
+}
+
+.msg-user .msg-content {
+  color: var(--color-primary-deep);
+  background: var(--color-primary-soft);
+  border-color: var(--color-primary-border);
+  border-top-right-radius: 4px;
+}
+
+.msg-system .msg-body {
+  align-items: center;
+  width: 100%;
+}
+
+.msg-system .msg-content {
+  width: 100%;
+  padding: 8px 12px;
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+  text-align: center;
+  background: var(--color-surface-muted);
+  border-color: var(--color-border);
+  border-radius: 10px;
+}
+
+.msg-failed .msg-content {
+  color: var(--color-danger-strong);
+  background: var(--color-danger-soft);
+  border-color: var(--color-danger-border);
+  border-left: 3px solid var(--color-danger);
+}
+
+.msg-streaming .msg-content {
+  border-style: dashed;
+}
+
+.msg.is-judge .msg-content {
+  background: var(--color-surface);
+  border-color: var(--color-primary-border);
+  border-left: 3px solid var(--color-primary);
+}
+
+.msg.msg-moderator .markdown-body h2,
+.msg.is-collaboration-summary .markdown-body h2,
+.msg.is-judge .markdown-body h2 {
+  margin-top: 1.35em;
+  padding-bottom: 0.3em;
+  font-size: 1.12em;
+  color: var(--color-primary-strong);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.msg.msg-moderator .markdown-body ul,
+.msg.msg-moderator .markdown-body ol,
+.msg.is-collaboration-summary .markdown-body ul,
+.msg.is-collaboration-summary .markdown-body ol,
+.msg.is-judge .markdown-body ul,
+.msg.is-judge .markdown-body ol {
+  padding-left: 1.35em;
+}
+
+/* 全局 list-style 被重置；主持人 Markdown 列表恢复可见项目符号。 */
+.msg.msg-moderator .markdown-body ul,
+.msg.is-collaboration-summary .markdown-body ul,
+.msg.is-judge .markdown-body ul {
+  list-style: disc;
+}
+
+.msg.msg-moderator .markdown-body ol,
+.msg.is-collaboration-summary .markdown-body ol,
+.msg.is-judge .markdown-body ol {
+  list-style: decimal;
+}
+
+.msg.msg-moderator .markdown-body li,
+.msg.is-collaboration-summary .markdown-body li,
+.msg.is-judge .markdown-body li {
+  margin: 0.35em 0;
+}
+
+.msg.msg-moderator .markdown-body p,
+.msg.is-collaboration-summary .markdown-body p,
+.msg.is-judge .markdown-body p {
+  margin: 0.65em 0;
+}
+
+.msg.is-continuation {
+  margin-top: -6px;
+}
+
+.avatar-spacer {
+  visibility: hidden;
+}
+
+.msg-duration {
+  color: var(--color-text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.msg-markdown-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.msg-content.msg-markdown {
+  max-width: 100%;
+  white-space: normal;
+}
+
+.msg-markdown-fallback {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.msg-markdown.is-collapsed {
+  position: relative;
+  max-height: 420px;
+  overflow: hidden;
+}
+
+.msg-markdown.is-collapsed::after {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 76px;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    var(--color-surface-muted)
+  );
+  pointer-events: none;
+  content: "";
+}
+
+.msg-collapse-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding: 0 2px;
+}
+
+.msg-collapse-outline {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.msg-collapse-outline li {
+  padding: 2px 8px;
+  font-size: 11.5px;
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+}
+
+.msg-collapse-toggle {
+  margin-left: auto;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-primary-deep);
+  background: var(--color-primary-soft);
+  border: 1px solid var(--color-primary-border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.msg-collapse-toggle:hover {
+  background: var(--color-primary-soft);
+}
+
+.markdown-body {
+  font-size: 14.5px;
+  line-height: 1.7;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.markdown-body > :first-child {
+  margin-top: 0;
+}
+
+.markdown-body > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3,
+.markdown-body h4 {
+  margin: 1.1em 0 0.45em;
+  line-height: 1.35;
+  color: var(--color-text);
+}
+
+.markdown-body h1 {
+  font-size: 1.35em;
+}
+
+.markdown-body h2 {
+  font-size: 1.2em;
+}
+
+.markdown-body h3 {
+  font-size: 1.08em;
+}
+
+.markdown-body p {
+  margin: 0.6em 0;
+}
+
+.markdown-body ul,
+.markdown-body ol {
+  margin: 0.6em 0;
+  padding-left: 1.5em;
+}
+
+.markdown-body li {
+  margin: 0.25em 0;
+}
+
+.markdown-body code {
+  padding: 0.12em 0.35em;
+  font-size: 0.92em;
+  background: var(--ink-wash);
+  border-radius: 4px;
+}
+
+.markdown-body pre {
+  margin: 0.8em 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  color: var(--color-code-fg);
+  background: var(--color-code-bg);
+  border-radius: 10px;
+}
+
+.markdown-body pre code {
+  padding: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: inherit;
+  background: transparent;
+}
+
+.markdown-table-wrap {
+  margin: 0.8em 0;
+  overflow-x: auto;
+}
+
+.markdown-table-wrap table {
+  min-width: 100%;
+  font-size: 0.95em;
+  border-collapse: collapse;
+}
+
+.markdown-table-wrap th,
+.markdown-table-wrap td {
+  padding: 6px 10px;
+  text-align: left;
+  border: 1px solid var(--color-border);
+}
+
+.markdown-table-wrap th {
+  font-weight: 600;
+  background: var(--color-surface);
+}
+
+.markdown-body blockquote {
+  margin: 0.8em 0;
+  padding: 0.2em 0 0.2em 12px;
+  color: var(--color-text-secondary);
+  border-left: 3px solid var(--color-primary-border);
+}
+
+.markdown-body a {
+  color: var(--color-primary-strong);
+  text-decoration: underline;
+}
+
+.markdown-body hr {
+  margin: 1em 0;
+  border: 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.msg-generating {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--color-primary-strong);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.pulse-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  background: var(--color-primary);
+  border-radius: 50%;
+  animation: moon-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes moon-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.composer {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 4px 2px;
+  background: var(--color-surface);
+  border-top: 1px solid var(--color-border);
+}
+
+.composer textarea {
+  width: 100%;
+  min-height: 44px;
+  max-height: 180px;
+  padding: 11px 0;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--color-text);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  resize: none;
+  /* 多行输入随内容增高，超过上限后内部滚动（Chromium 渐进增强）。 */
+  field-sizing: content;
+}
+
+.composer textarea:focus-visible {
+  outline: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.composer textarea:disabled {
+  color: var(--color-text-muted);
+  background: transparent;
+  cursor: not-allowed;
+}
+
+.composer textarea::placeholder {
+  color: var(--color-placeholder);
+}
+
+.composer-actions {
+  display: block;
+}
+
+.composer-hint {
+  flex: 1;
+  min-width: 0;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+

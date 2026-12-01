@@ -1,0 +1,145 @@
+/* ===== 聊天页 ===== */
+/* 顶栏已承载房间名与返回；页内只保留聊天主体，最大化垂直空间。 */
+.room-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.room-side-backdrop,
+.direct-side-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 39;
+  padding: 0;
+  background: var(--color-scrim-soft);
+  border: 0;
+  cursor: default;
+}
+
+/* 聊天优先：侧栏是覆盖层，任何宽度下都不挤压聊天区。 */
+.room-layout,
+.direct-layout {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.room-main,
+.direct-main {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  /* 右侧留出操作栏空白，竖排按钮不覆盖聊天面板。 */
+  padding-right: 52px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.room-main .chat-shell,
+.direct-main .chat-shell {
+  justify-content: stretch;
+}
+
+.room-main .chat-panel,
+.direct-main .chat-panel {
+  max-width: none;
+}
+
+/* 右侧竖排操作：位于聊天面板外的右侧空白，不遮挡消息。 */
+.room-rail,
+.direct-rail {
+  position: absolute;
+  top: 10px;
+  right: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.room-rail-button,
+.direct-rail-button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  box-shadow: var(--shadow-card);
+  cursor: pointer;
+}
+
+.room-rail-button:hover,
+.direct-rail-button:hover {
+  color: var(--color-text);
+  border-color: var(--color-border-strong);
+}
+
+.room-rail-button:focus-visible,
+.direct-rail-button:focus-visible {
+  outline: none;
+  border-color: var(--color-primary);
+  box-shadow: var(--focus-ring);
+}
+
+.room-rail-button.is-danger:hover,
+.direct-rail-button.is-danger:hover {
+  color: var(--color-danger);
+  border-color: var(--color-danger-border);
+}
+
+.room-rail-button svg,
+.direct-rail-button svg {
+  width: 18px;
+  height: 18px;
+}
+
+.room-side,
+.direct-side {
+  position: fixed;
+  top: 52px;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  display: flex;
+  width: min(336px, 88vw);
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--color-surface);
+  border-left: 1px solid var(--color-border);
+  box-shadow: var(--shadow-drawer-narrow);
+  transform: translateX(102%);
+  visibility: hidden;
+  pointer-events: none;
+  transition: transform var(--duration-fast) var(--ease);
+}
+
+.room-layout.side-open .room-side,
+.direct-layout.side-open .direct-side {
+  visibility: visible;
+  transform: translateX(0);
+  pointer-events: auto;
+}
+
+.room-side-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+}
+

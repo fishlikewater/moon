@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import { installContextMenuGuard } from "./contextMenuGuard";
 import { applyLocaleToDocument } from "./i18n";
-import "./styles.css";
+import "./styles/index.css";
 
 applyLocaleToDocument();
 installContextMenuGuard();

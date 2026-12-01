@@ -1,0 +1,103 @@
+/* ===== 侧栏「对话」分组 ===== */
+.app-sidebar-direct {
+  margin-top: 18px;
+}
+
+.app-sidebar-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 8px 2px 10px;
+}
+
+.app-sidebar-section-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.app-sidebar-section-toggle:hover {
+  color: var(--color-text);
+}
+
+.app-sidebar-section-toggle:focus-visible {
+  outline: none;
+  border-radius: 4px;
+  box-shadow: var(--focus-ring);
+}
+
+.app-sidebar-section-caret {
+  font-size: 9px;
+}
+
+.app-sidebar-direct-add {
+  width: 22px;
+  height: 22px;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.app-sidebar-direct-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.app-sidebar-direct-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+  text-decoration: none;
+  border-radius: 8px;
+  transition: background-color var(--duration-fast) var(--ease),
+    color var(--duration-fast) var(--ease);
+}
+
+.app-sidebar-direct-link:hover {
+  color: var(--color-text);
+  background: var(--color-surface-muted);
+}
+
+.app-sidebar-direct-link:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.app-sidebar-direct-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.app-sidebar-direct-name {
+  overflow: hidden;
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-sidebar-direct-meta {
+  color: var(--color-text-muted);
+  font-size: 11px;
+}
+
+.app-sidebar-direct-link .live-dot {
+  margin-left: auto;
+}
+

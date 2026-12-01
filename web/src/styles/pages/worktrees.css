@@ -1,0 +1,73 @@
+/* ===== 任务隔离（worktree） ===== */
+.detail-worktree {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  margin-top: var(--space-2);
+  border-top: 1px solid var(--color-border);
+}
+
+.detail-worktree > h3 {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.detail-worktree-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-danger-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-danger-soft);
+  font-size: 12.5px;
+}
+
+.detail-worktree-confirm p {
+  margin: 0;
+}
+
+.detail-worktree-result {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--color-success);
+}
+
+.plan-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.plan-block h4 {
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.plan-block p {
+  color: var(--color-text);
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.plan-block ul {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-left: 18px;
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 560px) {
+  .completion-menu {
+    max-height: 200px;
+  }
+}
+

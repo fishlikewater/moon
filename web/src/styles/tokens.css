@@ -1,0 +1,157 @@
+/*
+ * Moon 工作台全局样式。
+ *
+ * 唯一的视觉来源：设计 tokens、reset、应用外壳与各页面共享的组件样式。
+ * 页面内不再写局部 <style>，避免同一 class 被多处重复定义。
+ */
+
+/* ===== 设计 tokens ===== */
+:root {
+  /* 颜色 */
+  --color-bg: #faf6f0;
+  --color-surface: #fffdf8;
+  --color-surface-muted: #f7f1e7;
+  --color-text: #201b18;
+  --color-text-secondary: #6d645d;
+  --color-text-muted: #756a5e;
+  --color-placeholder: #756a5e;
+  --color-border: #e7dfd4;
+  --color-border-strong: #d8cec3;
+
+  --color-primary: #d97757;
+  --color-primary-strong: #955f3b;
+  --color-primary-deep: #7c4a2d;
+  --color-primary-soft: #f0e4da;
+  --color-primary-border: #e3c9b4;
+  --color-accent: #955f3b;
+  --color-accent-soft: #f0e4da;
+  --color-accent-border: #d9b08c;
+  --color-danger: #c2371f;
+  --color-danger-strong: #9e2b16;
+  --color-danger-soft: #fbeae5;
+  --color-danger-border: #eec9bd;
+  --color-success: #3f7d4e;
+  --color-code-bg: #2a2420;
+  --color-code-fg: #f3ede6;
+  --color-text-on-primary: #ffffff;
+  --color-scrim: rgba(32, 27, 24, 0.38);
+  --color-scrim-soft: rgba(32, 27, 24, 0.32);
+  --color-surface-glass: rgba(255, 253, 248, 0.82);
+  --color-scrollbar: #c9bdaf;
+  --color-scrollbar-hover: #b3a89b;
+  --color-primary-soft-2: #f7ece1;
+  --ink-wash: rgba(32, 27, 24, 0.06);
+  --bg-glow-primary: rgba(217, 119, 87, 0.05);
+  --bg-glow-deep: rgba(149, 95, 59, 0.04);
+  --shadow-knob: 0 1px 2px rgba(32, 27, 24, 0.25);
+  --shadow-float: 0 8px 20px rgba(32, 27, 24, 0.18);
+  --shadow-drawer-narrow: -12px 0 32px rgba(32, 27, 24, 0.12);
+
+  /* 状态色：浅底 + 深字，均满足 4.5:1 */
+  --status-backlog-bg: #e7dfd4;
+  --status-backlog-fg: #57514a;
+  --status-progress-bg: #f2e4c8;
+  --status-progress-fg: #7a5210;
+  --status-review-bg: #f0e4da;
+  --status-review-fg: #7c4a2d;
+  --status-done-bg: #dfe9d8;
+  --status-done-fg: #3f6228;
+  --status-blocked-bg: #f6dfda;
+  --status-blocked-fg: #a83226;
+
+  /* 字体 */
+  --font-sans: Inter, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui,
+    sans-serif;
+  --font-mono: "SFMono-Regular", "Cascadia Code", Consolas, "Liberation Mono",
+    monospace;
+
+  /* 间距 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+
+  /* 圆角 */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+
+  /* 阴影：静态卡片极轻，浮层与 hover 抬升 */
+  --shadow-card: 0 1px 2px rgba(32, 27, 24, 0.045);
+  --shadow-lift: 0 1px 2px rgba(32, 27, 24, 0.04),
+    0 8px 24px rgba(32, 27, 24, 0.06); /* shadow-lift 段允许 */
+  --shadow-drawer: -24px 0 48px rgba(32, 27, 24, 0.18);
+  --focus-ring: 0 0 0 3px rgba(217, 119, 87, 0.22);
+
+  /* 动效 */
+  --duration-fast: 150ms;
+  --duration-base: 200ms;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* ===== 暗色主题：暖深褐底 + 赤陶 accent（ZCode 语言的暗色延伸） ===== */
+/* 语义角色与亮色一致：soft=浅强调底、deep=soft 底上的最强文字/悬停底。
+   暗色下该角色反转为亮陶色，token 名不变。 */
+:root[data-theme="dark"] {
+  --color-bg: #201b18;
+  --color-surface: #262019;
+  --color-surface-muted: #2d261f;
+  --color-text: #f0e8de;
+  --color-text-secondary: #b3a89b;
+  --color-text-muted: #a3958a;
+  --color-placeholder: #a3958a;
+  --color-border: #3a322a;
+  --color-border-strong: #4a4137;
+
+  --color-primary: #e08b6d;
+  --color-primary-strong: #d97757;
+  --color-primary-deep: #e8a184;
+  --color-primary-soft: #3a2a20;
+  --color-primary-border: #55382a;
+  --color-accent: #c49372;
+  --color-accent-soft: #3a2a20;
+  --color-accent-border: #5a4230;
+  --color-danger: #e07a5f;
+  --color-danger-strong: #eb8f78;
+  --color-danger-soft: #3a2420;
+  --color-danger-border: #6a3a2c;
+  --color-success: #6fbf7d;
+  --color-code-bg: #17120f;
+  --color-code-fg: #e8dfd4;
+  --color-text-on-primary: #201b18;
+  --color-scrim: rgba(0, 0, 0, 0.55);
+  --color-scrim-soft: rgba(0, 0, 0, 0.45);
+  --color-surface-glass: rgba(38, 32, 25, 0.85);
+  --color-scrollbar: #4a4137;
+  --color-scrollbar-hover: #5a4f43;
+  --color-primary-soft-2: #33251b;
+  --ink-wash: rgba(240, 232, 222, 0.06);
+  --bg-glow-primary: rgba(224, 139, 109, 0.07);
+  --bg-glow-deep: rgba(196, 147, 114, 0.05);
+  --shadow-knob: 0 1px 2px rgba(0, 0, 0, 0.6);
+  --shadow-float: 0 8px 20px rgba(0, 0, 0, 0.5);
+  --shadow-drawer-narrow: -12px 0 32px rgba(0, 0, 0, 0.45);
+
+  /* 状态色：暗底 + 亮字 */
+  --status-backlog-bg: #322b24;
+  --status-backlog-fg: #c4b9ab;
+  --status-progress-bg: #383021;
+  --status-progress-fg: #dcb679;
+  --status-review-bg: #3a2a20;
+  --status-review-fg: #e0a080;
+  --status-done-bg: #2a3524;
+  --status-done-fg: #a8c78e;
+  --status-blocked-bg: #3f2620;
+  --status-blocked-fg: #e58873;
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-lift: 0 1px 2px rgba(0, 0, 0, 0.35),
+    0 8px 24px rgba(0, 0, 0, 0.4);
+  --shadow-drawer: -24px 0 48px rgba(0, 0, 0, 0.55);
+  --focus-ring: 0 0 0 3px rgba(224, 139, 109, 0.65);
+}
+

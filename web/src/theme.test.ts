@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 /**
- * 主题回归守卫：styles.css 是唯一视觉来源。
+ * 主题回归守卫：styles/ 目录是唯一视觉来源。
  *
  * :root 与 :root[data-theme="dark"] 两个设计 token 段允许色值字面量；其余段落
  * 的颜色声明必须引用 var(--…)，防止旧青绿/冷灰蓝调色板以硬编码形式回潮
@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
  */
 
 /**
- * 用 node:fs 读源文件，而不是 `import css from "./styles.css?raw"`：
+ * 用 node:fs 读取拆分后的样式源文件，而不是 `?raw` 导入：
  * Vitest 4 未开启 css 处理时 `?raw` 对 .css 返回空字符串（实测 length=0），
  * 三条守卫会退化成对空串断言而空转。
  *
@@ -25,7 +25,12 @@ async function readStylesSource(): Promise<string> {
   const fs = (await import(specifier)) as {
     readFileSync: (path: string, encoding: "utf8") => string;
   };
-  return fs.readFileSync(siblingPath(import.meta.url, "styles.css"), "utf8");
+  const indexPath = siblingPath(import.meta.url, "styles/index.css");
+  const index = fs.readFileSync(indexPath, "utf8");
+  const baseDir = indexPath.slice(0, indexPath.lastIndexOf("/") + 1);
+  return [...index.matchAll(/@import\s+["']([^"']+)["']\s*;/g)]
+    .map((match) => fs.readFileSync(baseDir + match[1], "utf8"))
+    .join("");
 }
 
 /**
@@ -61,7 +66,7 @@ interface BlockRange {
 function tokenBlockRange(source: string, selector: string): BlockRange {
   const start = source.indexOf(selector);
   if (start < 0) {
-    throw new Error(`styles.css 缺少 ${selector} 块`);
+    throw new Error(`styles/ 缺少 ${selector} 块`);
   }
   const bodyStart = start + selector.length;
   let depth = 1;
@@ -112,7 +117,7 @@ function isColorToken(name: string): boolean {
 
 describe("设计 token 守卫", () => {
   it("载入的是真实样式表内容", () => {
-    expect(css.length, "styles.css 读取为空，后续守卫会空转").toBeGreaterThan(
+    expect(css.length, "styles/ 读取为空，后续守卫会空转").toBeGreaterThan(
       1000,
     );
     expect(css).toContain(LIGHT_TOKENS);

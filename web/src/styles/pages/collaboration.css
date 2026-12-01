@@ -1,0 +1,131 @@
+/* ===== 委派批次 ===== */
+.badge-collaboration {
+  color: var(--color-text-secondary);
+  background: var(--color-surface-muted);
+  border-color: var(--color-border);
+}
+
+.badge-collaboration-summary {
+  color: var(--color-primary-deep);
+  background: var(--color-primary-soft);
+  border-color: var(--color-primary-border);
+}
+
+.collaboration-member {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 1px 8px;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  background: var(--color-surface-muted);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  overflow-wrap: anywhere;
+}
+
+.collaboration-member-name {
+  min-width: 0;
+}
+
+.collaboration-member-status {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.collaboration-member.is-running {
+  color: var(--status-progress-fg);
+  background: var(--status-progress-bg);
+  border-color: var(--color-primary-border);
+}
+
+.collaboration-member.is-succeeded {
+  color: var(--status-done-fg);
+  background: var(--status-done-bg);
+}
+
+.collaboration-member.is-failed {
+  color: var(--status-blocked-fg);
+  background: var(--status-blocked-bg);
+  border-color: var(--color-danger-border);
+}
+
+.collaboration-member.is-skipped {
+  color: var(--status-review-fg);
+  background: var(--status-review-bg);
+}
+
+.collaboration-status.running {
+  color: var(--status-progress-fg);
+  background: var(--status-progress-bg);
+}
+
+.collaboration-status.completed {
+  color: var(--status-done-fg);
+  background: var(--status-done-bg);
+}
+
+.collaboration-status.stopped {
+  color: var(--status-review-fg);
+  background: var(--status-review-bg);
+}
+
+.collaboration-status.failed {
+  color: var(--status-blocked-fg);
+  background: var(--status-blocked-bg);
+}
+
+.round-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin: 6px 0 2px;
+  color: var(--color-text-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+.round-divider::before,
+.round-divider::after {
+  flex: 1;
+  height: 1px;
+  content: "";
+  background: var(--color-border);
+}
+
+.round-divider span {
+  white-space: nowrap;
+}
+
+.msg.is-collaboration-summary {
+  max-width: 92%;
+}
+
+.msg.is-collaboration-summary .msg-content {
+  background: var(--color-primary-soft);
+  border-color: var(--color-primary-border);
+  border-left: 3px solid var(--color-primary);
+}
+
+.msg.is-collaboration-summary .markdown-body a {
+  color: var(--color-primary-deep);
+}
+
+@media (max-width: 560px) {
+  .live-card {
+    padding: 10px 12px;
+  }
+
+  .live-action {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .msg.is-collaboration-summary {
+    max-width: 100%;
+  }
+}
+

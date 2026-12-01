@@ -1,0 +1,317 @@
+/* 房间实时状态：运行中与委派批次共用同一套卡片。 */
+.room-live {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.live-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 14px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  box-shadow: var(--shadow-card);
+}
+
+.live-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.live-card-title {
+  color: var(--color-text);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.live-card-count {
+  padding: 0 7px;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: var(--color-surface-muted);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+}
+
+.live-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  background: var(--color-primary);
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px var(--color-primary-soft);
+  animation: moon-pulse 1.2s ease-in-out infinite;
+}
+
+.live-run-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.live-run-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 4px 10px;
+  font: inherit;
+  color: inherit;
+  background: var(--color-surface-muted);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease),
+    border-color var(--duration-fast) var(--ease);
+}
+
+.live-run-item:hover {
+  background: var(--color-surface);
+  border-color: var(--color-primary-border);
+}
+
+.live-run-name {
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.live-run-time {
+  flex: none;
+  color: var(--color-text-muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.live-meta {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.live-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.live-count {
+  padding: 1px 7px;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--color-surface-muted);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+}
+
+.live-count.is-running {
+  color: var(--status-progress-fg);
+  background: var(--status-progress-bg);
+  border-color: var(--color-primary-border);
+}
+
+.live-count.is-queued {
+  color: var(--status-review-fg);
+  background: var(--status-review-bg);
+}
+
+.live-count.is-succeeded {
+  color: var(--status-done-fg);
+  background: var(--status-done-bg);
+}
+
+.live-count.is-failed {
+  color: var(--status-blocked-fg);
+  background: var(--status-blocked-bg);
+}
+
+.live-note {
+  color: var(--color-text-muted);
+  font-size: 11.5px;
+}
+
+.live-action {
+  margin-left: auto;
+}
+
+.live-members {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
+.live-collab.is-failed {
+  border-color: var(--color-danger-border);
+}
+
+.live-summary {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  margin: 0;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-shell {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.chat-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 100%;
+  height: 100%;
+  max-width: 960px;
+  min-width: 0;
+  min-height: 0;
+  padding: 14px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+}
+
+.message-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 0 2px;
+}
+
+.filter-chip {
+  padding: 4px 10px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.filter-chip:hover {
+  border-color: var(--color-border-strong);
+}
+
+.filter-chip.is-active {
+  color: var(--color-primary-deep);
+  background: var(--color-primary-soft);
+  border-color: var(--color-primary-border);
+}
+
+.message-filter-agent {
+  margin-left: auto;
+}
+
+.message-filter-agent select {
+  max-width: 190px;
+  padding: 4px 8px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+
+.jump-latest {
+  position: absolute;
+  bottom: 118px;
+  left: 50%;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 38px;
+  height: 38px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text-on-primary);
+  background: var(--color-primary-strong);
+  border: 0;
+  border-radius: 999px;
+  box-shadow: var(--shadow-float);
+  cursor: pointer;
+  transform: translateX(-50%);
+}
+
+.jump-latest:hover {
+  background: var(--color-primary-strong);
+}
+
+.jump-latest svg {
+  width: 18px;
+  height: 18px;
+}
+
+.jump-latest-count {
+  min-width: 16px;
+  padding: 0 4px;
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+  background: var(--color-surface);
+  color: var(--color-primary-deep);
+  border-radius: 999px;
+}
+
+.message-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  padding: 8px 6px;
+  overflow-y: auto;
+  scroll-padding-bottom: var(--space-3);
+}
+
+.message-list > .empty-state {
+  width: 100%;
+  max-width: 440px;
+  margin: auto;
+}
+
+.msg {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  max-width: min(72ch, 82%);
+  min-width: 0;
+}
+
+.msg-agent {
+  align-self: stretch;
+  width: 100%;
+  max-width: 100%;
+}
+
+.msg-agent .msg-body {
+  flex: 1 1 auto;
+}
+

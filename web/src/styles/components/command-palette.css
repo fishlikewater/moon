@@ -1,0 +1,123 @@
+/* ===== 命令面板 ===== */
+.command-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: min(14vh, 120px) 16px 24px;
+  background: var(--color-overlay);
+  backdrop-filter: blur(2px);
+}
+
+.command-card {
+  display: flex;
+  flex-direction: column;
+  width: min(620px, 100%);
+  max-height: min(70vh, 620px);
+  overflow: hidden;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-modal);
+}
+
+.command-input {
+  width: 100%;
+  padding: 14px 16px;
+  font: inherit;
+  font-size: 15px;
+  color: var(--color-text);
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--color-border);
+  outline: none;
+}
+
+.command-input::placeholder {
+  color: var(--color-text-muted);
+}
+
+.command-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 6px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.command-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  padding: 9px 10px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--color-text);
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.command-option.is-active,
+.command-option:hover {
+  background: var(--color-surface-muted);
+}
+
+.command-option-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-option-group {
+  flex-shrink: 0;
+  padding: 1px 8px;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  background: var(--color-surface-muted);
+  border-radius: var(--radius-pill);
+}
+
+.command-empty {
+  padding: 22px 12px;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.command-hint {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding: 8px 12px;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  border-top: 1px solid var(--color-border);
+}
+
+.command-warning {
+  color: var(--color-warning);
+}
+
+@media (max-width: 640px) {
+  .settings-page {
+    gap: var(--space-3);
+  }
+
+  .command-layer {
+    padding-top: 40px;
+  }
+
+  .command-card {
+    max-height: 78vh;
+  }
+}
+

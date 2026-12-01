@@ -1,0 +1,277 @@
+/* ===== 内置主持人、回复模式与补全 ===== */
+.agent-card.is-builtin {
+  border-color: var(--color-primary-border);
+  background: linear-gradient(
+    180deg,
+    var(--color-primary-soft) 0%,
+    var(--color-surface) 46%
+  );
+}
+
+.agent-note {
+  color: var(--color-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.agent-workspace {
+  overflow: hidden;
+  margin: 0;
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.badge-reply-mode {
+  color: var(--color-text-secondary);
+  background: var(--color-surface-muted);
+  border-color: var(--color-border);
+}
+
+.reply-mode-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.reply-mode-field legend {
+  padding: 0 6px;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.reply-mode-option {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease),
+    border-color var(--duration-fast) var(--ease);
+}
+
+.reply-mode-option:hover {
+  background: var(--color-surface-muted);
+}
+
+.reply-mode-option:has(input:checked) {
+  background: var(--color-primary-soft);
+  border-color: var(--color-primary-border);
+}
+
+.reply-mode-option input {
+  margin-top: 3px;
+  accent-color: var(--color-primary);
+}
+
+.reply-mode-option > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.reply-mode-label {
+  color: var(--color-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.mention-chip.is-moderator {
+  border-color: var(--color-primary-border);
+  background: var(--color-primary-soft);
+}
+
+/* 编辑排队消息时的提示条：说明保存范围并提供取消。 */
+.composer-editing {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  background: var(--color-primary-soft);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+/* ZCode 风格输入框：附件、文本与发送按钮都在同一圆角边框内。 */
+.composer-input {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 4px 4px 4px 8px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  transition: border-color var(--duration-fast) var(--ease),
+    box-shadow var(--duration-fast) var(--ease);
+}
+
+.composer-input:focus-within {
+  border-color: var(--color-primary);
+  box-shadow: var(--focus-ring);
+}
+
+.composer-input textarea {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 附件入口在输入框内部左侧。 */
+.composer-attach {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-bottom: 6px;
+  color: var(--color-text-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.composer-attach:hover:not(:disabled) {
+  color: var(--color-text);
+  background: var(--color-surface-muted);
+}
+
+.composer-attach:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.composer-attach:disabled {
+  color: var(--color-text-muted);
+  cursor: not-allowed;
+}
+
+.composer-attach svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* 发送按钮在输入框内部右下角。 */
+.composer-send {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin-bottom: 5px;
+  color: var(--color-text-on-primary);
+  background: var(--color-primary-strong);
+  border: 0;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.composer-send:hover:not(:disabled) {
+  background: var(--color-primary);
+}
+
+.composer-send:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.composer-send:disabled {
+  color: var(--color-text-muted);
+  background: var(--color-surface-muted);
+  cursor: not-allowed;
+}
+
+.composer-send svg {
+  width: 18px;
+  height: 18px;
+}
+
+.completion-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: 30;
+  max-height: 240px;
+  padding: 4px;
+  margin: 0;
+  overflow-y: auto;
+  list-style: none;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-lift);
+}
+
+.completion-option {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 100%;
+  padding: 8px 10px;
+  font: inherit;
+  color: var(--color-text);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.completion-option:hover,
+.completion-option.is-active {
+  background: var(--color-primary-soft);
+}
+
+.completion-option:hover .completion-desc,
+.completion-option.is-active .completion-desc {
+  color: var(--color-primary-deep);
+}
+
+.reply-mode-option:has(input:checked) .field-hint {
+  color: var(--color-primary-deep);
+}
+
+.completion-label {
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.completion-desc {
+  color: var(--color-text-muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.task-origin {
+  margin-top: 2px;
+}
+
+.detail-plan {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  margin-top: var(--space-2);
+  border-top: 1px solid var(--color-border);
+}
+
+.detail-plan > h3 {
+  font-size: 13px;
+  font-weight: 700;
+}
+

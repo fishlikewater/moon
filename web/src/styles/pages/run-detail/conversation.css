@@ -1,0 +1,103 @@
+/* 运行详情：输入、阶段总结、工具过程与最终结论组成一条对话时间线。 */
+.run-conversation {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.run-turn {
+  padding: 10px 12px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+}
+
+.run-turn.is-input {
+  background: var(--color-surface-muted);
+  border-style: dashed;
+}
+
+.run-turn.is-progress {
+  margin-right: 24px;
+  background: var(--color-surface-muted);
+  border-left: 3px solid var(--color-primary-border);
+}
+
+.run-turn.is-failed {
+  border-color: var(--color-danger-border, var(--color-border));
+}
+
+.run-turn-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.run-turn-role {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.run-turn.is-progress .run-turn-role {
+  color: var(--color-text-muted);
+}
+
+.run-turn-meta {
+  color: var(--color-text-muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.run-turn-text {
+  margin-top: 6px;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.run-turn-markdown {
+  margin-top: 6px;
+  font-size: 13.5px;
+}
+
+.run-input-details summary {
+  margin-top: 6px;
+  color: var(--color-text-muted);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.run-process {
+  padding: 8px 10px;
+  border: 1px dashed var(--color-border);
+  border-radius: 10px;
+}
+
+.run-process > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.run-process .run-activity-list {
+  margin-top: 8px;
+  max-height: 320px;
+}
+
+.run-typing {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 4px;
+  color: var(--color-text-muted);
+  font-size: 12.5px;
+}
+

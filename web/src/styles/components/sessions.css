@@ -1,0 +1,248 @@
+/* ===== 会话管理 ===== */
+.sessions-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.sessions-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sessions-filter input,
+.sessions-filter select {
+  min-height: 38px;
+  padding: 0 10px;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 13px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.sessions-filter input {
+  min-width: 220px;
+}
+
+.sessions-filter select {
+  min-width: 140px;
+}
+
+.sessions-count {
+  margin-left: auto;
+}
+
+.sessions-table-wrap {
+  overflow-x: auto;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+}
+
+.sessions-table {
+  width: 100%;
+  min-width: 940px;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+
+.sessions-table th {
+  padding: 10px 14px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  background: var(--color-surface-muted);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.sessions-table th:nth-child(1) {
+  width: 220px;
+}
+
+.sessions-table th:nth-child(2) {
+  width: 140px;
+}
+
+.sessions-table th:nth-child(3) {
+  width: 130px;
+}
+
+.sessions-table th:nth-child(4) {
+  width: 90px;
+}
+
+.sessions-table th:nth-child(5) {
+  width: 120px;
+}
+
+.sessions-table th:nth-child(6) {
+  width: 90px;
+}
+
+.sessions-table th:nth-child(7) {
+  width: 150px;
+}
+
+.sessions-table td {
+  padding: 12px 14px;
+  font-size: 13px;
+  vertical-align: middle;
+  border-top: 1px solid var(--color-border);
+}
+
+.sessions-table tbody tr:first-child td {
+  border-top: none;
+}
+
+.sessions-table tbody tr:hover {
+  background: var(--color-surface-muted);
+}
+
+.session-table-id {
+  font-weight: 600;
+}
+
+.session-harness {
+  margin-left: 6px;
+  padding: 1px 6px;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  background: var(--color-surface-muted);
+  border-radius: var(--radius-pill);
+}
+
+.session-key {
+  display: block;
+  margin-top: 3px;
+  color: var(--color-text-muted);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.session-time {
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+}
+
+.session-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.status-pill.session-active {
+  color: var(--status-progress-fg);
+  background: var(--status-progress-bg);
+}
+
+.status-pill.session-archived {
+  color: var(--status-backlog-fg);
+  background: var(--status-backlog-bg);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 9px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+  background: var(--color-surface-muted);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+}
+
+.chip-mono {
+  display: inline-block;
+  max-width: 220px;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.7;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+
+.avatar {
+  --avatar-hue: 18;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  color: hsl(var(--avatar-hue) 55% 28%);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  text-transform: uppercase;
+  background: hsl(var(--avatar-hue) 42% 90%);
+  border: 1px solid hsl(var(--avatar-hue) 35% 74%);
+  border-radius: var(--radius-pill);
+}
+
+/* 暗色主题：同一色相换深底亮字；明度差保证文字对比度。 */
+:root[data-theme="dark"] .avatar:not(.avatar-user) {
+  color: hsl(var(--avatar-hue) 65% 86%);
+  background: hsl(var(--avatar-hue) 26% 26%);
+  border-color: hsl(var(--avatar-hue) 24% 38%);
+}
+
+.avatar-tone-0 {
+  --avatar-hue: 18;
+}
+
+.avatar-tone-1 {
+  --avatar-hue: 45;
+}
+
+.avatar-tone-2 {
+  --avatar-hue: 95;
+}
+
+.avatar-tone-3 {
+  --avatar-hue: 150;
+}
+
+.avatar-tone-4 {
+  --avatar-hue: 190;
+}
+
+.avatar-tone-5 {
+  --avatar-hue: 225;
+}
+
+.avatar-tone-6 {
+  --avatar-hue: 265;
+}
+
+.avatar-tone-7 {
+  --avatar-hue: 320;
+}
+
+.avatar-sm {
+  width: 24px;
+  height: 24px;
+  font-size: 11px;
+}
+
+.avatar-lg {
+  width: 40px;
+  height: 40px;
+  font-size: 15px;
+}
+
+.avatar-user {
+  color: var(--color-primary-deep);
+  background: var(--color-primary-soft);
+  border-color: var(--color-primary-border);
+}
+

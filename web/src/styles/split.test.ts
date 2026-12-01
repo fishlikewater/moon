@@ -1,0 +1,82 @@
+// @vitest-environment node
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+const stylesDir = path.dirname(fileURLToPath(import.meta.url));
+// 拆分前单文件样式表归一化为 LF 后的 SHA-256。
+const legacySha256 =
+  "ad6866cd2bec844f7ddcf10d1a38c0d4555232d9295a3a9e080b74dd2768ec0a";
+
+function normalize(value: string): string {
+  return value.replace(/\r\n/g, "\n");
+}
+
+function importedFiles(): string[] {
+  const index = fs.readFileSync(path.join(stylesDir, "index.css"), "utf8");
+  return [...index.matchAll(/@import\s+["']([^"']+)["']\s*;/g)].map((match) =>
+    path.resolve(stylesDir, match[1]),
+  );
+}
+
+function lineCount(content: string): number {
+  if (content.length === 0) {
+    return 0;
+  }
+  return content.endsWith("\n")
+    ? content.split("\n").length - 1
+    : content.split("\n").length;
+}
+
+function cssFiles(dir: string): string[] {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      return cssFiles(fullPath);
+    }
+    return entry.isFile() && entry.name.endsWith(".css") ? [fullPath] : [];
+  });
+}
+
+describe("styles split", () => {
+  it("concatenated_css_matches_legacy_hash", () => {
+    const files = importedFiles();
+    expect(files.length).toBeGreaterThan(0);
+
+    const concatenated = files
+      .map((file) => fs.readFileSync(file, "utf8"))
+      .join("");
+    const hash = createHash("sha256")
+      .update(normalize(concatenated), "utf8")
+      .digest("hex");
+
+    expect(hash).toBe(legacySha256);
+  });
+
+  it("all_css_files_are_imported_once", () => {
+    // index.css 只能有 @import：入口若夹带规则，会绕过上面的哈希不变量。
+    const index = fs.readFileSync(path.join(stylesDir, "index.css"), "utf8");
+    expect(index.replace(/@import\s+["'][^"']+["']\s*;/g, "").trim()).toBe("");
+
+    const imported = importedFiles();
+    const all = cssFiles(stylesDir).filter(
+      (file) => path.basename(file) !== "index.css",
+    );
+
+    expect(new Set(imported)).toEqual(new Set(all));
+    expect(imported.length).toBe(all.length);
+  });
+
+  it("css_files_stay_under_limit", () => {
+    const files = cssFiles(stylesDir);
+    expect(files.length).toBeGreaterThan(0);
+
+    const oversized = files
+      .map((file) => [file, lineCount(fs.readFileSync(file, "utf8"))] as const)
+      .filter(([, count]) => count >= 500);
+
+    expect(oversized).toEqual([]);
+  });
+});

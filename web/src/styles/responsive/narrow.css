@@ -1,0 +1,24 @@
+/* 窄屏：设置页表单单列且允许长路径/提示换行，避免数组撑破视口。 */
+@media (max-width: 640px) {
+  .settings-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-card,
+  .settings-binary-row,
+  .settings-binary-list {
+    min-width: 0;
+  }
+
+  .settings-card .field input,
+  .settings-card .field select,
+  .settings-card .field textarea {
+    min-width: 0;
+  }
+
+  .settings-binary-row .field-hint,
+  .settings-binary-path {
+    overflow-wrap: anywhere;
+  }
+}
+

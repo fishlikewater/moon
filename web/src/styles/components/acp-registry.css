@@ -1,0 +1,75 @@
+/* ===== ACP registry 预设选择器与版本更新提示 ===== */
+.acp-registry-search {
+  width: 100%;
+  margin-top: 4px;
+}
+
+.acp-registry-preset-list {
+  display: grid;
+  /* 单列显式 minmax(0, 1fr)：auto 列会按 nowrap 摘要的 min-content 撑宽。 */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.acp-registry-preset {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  font: inherit;
+  text-align: left;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: border-color 120ms ease;
+}
+
+.acp-registry-preset:hover:not(:disabled),
+.acp-registry-preset:focus-visible {
+  border-color: var(--color-primary);
+}
+
+.acp-registry-preset-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.acp-registry-preset-name {
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.acp-registry-preset-version {
+  color: var(--color-text-muted);
+  font-size: 12px;
+  flex: none;
+}
+
+.acp-registry-preset-summary {
+  color: var(--color-text-muted);
+  font-size: 12px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acp-harness-update-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 4px 0 0;
+}
+

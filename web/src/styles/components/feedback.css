@@ -1,0 +1,82 @@
+/* ===== 空态 / 提示条 ===== */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 36px 20px;
+  color: var(--color-text-secondary);
+  font-size: 13.5px;
+  text-align: center;
+  background: var(--color-surface-muted);
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-lg);
+}
+
+.empty-state .btn {
+  margin-top: var(--space-2);
+}
+
+/* ===== 列表骨架 ===== */
+.skeleton-list {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+}
+
+.skeleton-agent {
+  grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr));
+}
+
+.skeleton-row {
+  display: block;
+  height: 92px;
+  background: linear-gradient(
+    90deg,
+    var(--color-surface-muted) 0%,
+    var(--color-border) 50%,
+    var(--color-surface-muted) 100%
+  );
+  background-size: 200% 100%;
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  animation: skeleton-pulse 1.2s ease-in-out infinite;
+}
+
+.skeleton-room .skeleton-row {
+  height: 220px;
+}
+
+.skeleton-task .skeleton-row {
+  height: 44px;
+  border-radius: 10px;
+}
+
+@keyframes skeleton-pulse {
+  from {
+    background-position: 200% 0;
+  }
+
+  to {
+    background-position: -200% 0;
+  }
+}
+
+.banner {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: 12px 14px;
+  color: var(--color-text-secondary);
+  font-size: 13.5px;
+  background: var(--color-surface-muted);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.banner.error {
+  color: var(--color-danger-strong);
+  background: var(--color-danger-soft);
+  border-color: var(--color-danger-border);
+}
+

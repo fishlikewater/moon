@@ -1,0 +1,51 @@
+/* ===== 直聊跳板页 ===== */
+.direct-entry {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-width: 720px;
+  padding: var(--space-5);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+}
+
+.direct-entry-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.direct-entry-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.direct-entry-name {
+  margin: 0;
+  font-size: 18px;
+}
+
+.direct-entry-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.direct-entry-note {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.direct-entry-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
