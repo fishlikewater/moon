@@ -7,6 +7,10 @@ target/
 *.tsbuildinfo
 desktop/src-tauri/gen/
 
+# Playwright 视觉回归产物
+web/test-results/
+web/playwright-report/
+
 # 本地数据与运行时（不要提交用户数据）
 data/
 release/
