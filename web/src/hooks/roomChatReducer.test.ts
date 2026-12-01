@@ -393,13 +393,80 @@ describe("roomChatReducer / 房间与同步", () => {
       runId: 41,
       agentId: 7,
       messageId: 1,
-      startedAt: 9_000,
+      startedAt: 1,
     });
     expect(result.effects).toContainEqual({ kind: "resync" });
     expect(result.effects).toContainEqual({
       kind: "refresh",
       target: "context",
     });
+  });
+
+  it("history 从 streaming 消息重建活跃运行，startedAt 取消息创建时间", () => {
+    const state = apply(initialRoomChatState, {
+      kind: "history",
+      messages: [
+        message({
+          id: 2,
+          seq: 2,
+          runId: 43,
+          createdAt: 500,
+          content: "仍在生成",
+        }),
+      ],
+    });
+
+    expect(state.activeRuns[43]).toEqual({
+      runId: 43,
+      agentId: 7,
+      messageId: 2,
+      startedAt: 500,
+    });
+  });
+
+  it("history 没有 streaming 消息时清空旧的活跃运行", () => {
+    let state = apply(initialRoomChatState, {
+      kind: "history",
+      messages: [message({ id: 1, seq: 1, runId: 41 })],
+    });
+    expect(Object.keys(state.activeRuns)).toEqual(["41"]);
+
+    state = apply(state, {
+      kind: "history",
+      messages: [
+        message({
+          id: 1,
+          seq: 1,
+          runId: 41,
+          status: "final",
+          content: "完成",
+        }),
+      ],
+    });
+
+    expect(state.activeRuns).toEqual({});
+  });
+
+  it("replace_history 只按新快照重建，不保留幽灵运行", () => {
+    let state = apply(initialRoomChatState, {
+      kind: "history",
+      messages: [message({ id: 1, seq: 1, runId: 41 })],
+    });
+    state = apply(state, {
+      kind: "replace_history",
+      messages: [
+        message({
+          id: 4,
+          seq: 1,
+          runId: 44,
+          createdAt: 700,
+          content: "新运行",
+        }),
+      ],
+    });
+
+    expect(Object.keys(state.activeRuns)).toEqual(["44"]);
+    expect(state.activeRuns[44]?.startedAt).toBe(700);
   });
 
   it("resync 拉取失败时仍派发页面重拉", () => {

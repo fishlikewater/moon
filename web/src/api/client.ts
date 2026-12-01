@@ -662,6 +662,9 @@ export const api = {
       requestJson<void>(`/api/attachments/${id}`, { method: "DELETE" }),
   },
   runs: {
+    /** 所有运行中的运行；用于侧栏运行点。 */
+    active: (): Promise<AgentRun[]> =>
+      requestJson<AgentRun[]>("/api/runs/active"),
     /** 房间最近运行，按创建时间倒序；活动只在进程内保留。 */
     list: (roomId: number, limit = 20): Promise<AgentRun[]> =>
       requestJson<AgentRun[]>(`/api/rooms/${roomId}/runs?limit=${limit}`),

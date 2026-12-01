@@ -319,6 +319,11 @@ impl ChatService {
             .await
     }
 
+    /// 所有仍在运行的运行记录；供侧栏读取跨房间运行态。
+    pub async fn list_active_runs(&self) -> AppResult<Vec<AgentRun>> {
+        self.runs.list_by_status(RunStatus::Running).await
+    }
+
     /// 单次运行详情；跨房间访问与不存在统一返回 404。
     pub async fn get_run_detail(
         &self,

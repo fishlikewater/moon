@@ -206,7 +206,8 @@ describe("AppSidebar", () => {
     expect(html).toContain('href="/chat/room/42"');
     expect(html).toContain("小助手");
     expect(html).toContain("刚刚");
-    expect(html).toContain("最近有活动");
+    expect(html).not.toContain("最近有活动");
+    expect(html).not.toContain("正在运行");
   });
 
   it("无直聊时只保留发起入口与提示，不渲染条目", () => {

@@ -90,6 +90,8 @@ function resolveMock(
       return [];
     case "GET /api/rooms/20/runs":
       return [];
+    case "GET /api/runs/active":
+      return [];
     case "GET /api/rooms/1/suggestion":
     case "GET /api/rooms/20/suggestion":
       return FIXTURES.suggestion;

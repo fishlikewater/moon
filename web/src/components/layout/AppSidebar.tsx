@@ -84,11 +84,27 @@ export function formatRelativeTime(
   return new Date(ms).toLocaleDateString("zh-CN");
 }
 
-/** 运行状态点：服务端没有跨房间活动查询，用最近 90 秒的活动近似。 */
-const DIRECT_ACTIVE_WINDOW_MS = 90_000;
+/** 侧栏直聊数据：房间与智能体列表成功才算加载完成；活跃运行失败时保留上一次。 */
+interface DirectChatData {
+  agents: Agent[];
+  rooms: Room[];
+  activeRoomIds: Set<number> | null;
+}
 
-function hasRecentActivity(ms: number | null, now: number): boolean {
-  return ms !== null && now - ms < DIRECT_ACTIVE_WINDOW_MS;
+async function loadDirectChatData(): Promise<DirectChatData> {
+  const [agents, rooms, activeRuns] = await Promise.all([
+    api.agents.list(),
+    api.rooms.list("direct"),
+    api.runs.active().catch(() => null),
+  ]);
+  return {
+    agents,
+    rooms,
+    activeRoomIds:
+      activeRuns === null
+        ? null
+        : new Set(activeRuns.map((run) => run.roomId)),
+  };
 }
 
 function AgentsIcon() {
@@ -351,20 +367,26 @@ export function AppSidebar({
   const [pickerError, setPickerError] = useState<string | null>(null);
   const [agentsLoading, setAgentsLoading] = useState(true);
   const [agentsError, setAgentsError] = useState<string | null>(null);
+  const [activeDirectRoomIds, setActiveDirectRoomIds] = useState<Set<number>>(
+    () => new Set(),
+  );
   const [now, setNow] = useState(() => Date.now());
 
-  // 路由变化后刷新：新建直聊、发送消息都会更新最近活动时间。
+  // 路由变化后刷新：新建直聊、发送消息都会更新最近活动时间与运行点。
   useEffect(() => {
     if (directChats !== undefined) {
       return;
     }
     let cancelled = false;
-    void Promise.all([api.agents.list(), api.rooms.list("direct")])
-      .then(([agentList, rooms]) => {
+    void loadDirectChatData()
+      .then((data) => {
         if (!cancelled) {
-          setAgents(agentList);
-          setFetchedDirects(rooms);
+          setAgents(data.agents);
+          setFetchedDirects(data.rooms);
           setAgentsError(null);
+          if (data.activeRoomIds !== null) {
+            setActiveDirectRoomIds(data.activeRoomIds);
+          }
         }
       })
       .catch((cause) => {
@@ -383,7 +405,7 @@ export function AppSidebar({
     };
   }, [location.pathname, directChats]);
 
-  // 停在当前页面发消息时也要更新相对时间与活动点：30 秒轮询一次。
+  // 停在当前页面发消息时也要更新相对时间与运行点：30 秒轮询一次。
   useEffect(() => {
     let cancelled = false;
     const timer = window.setInterval(() => {
@@ -391,12 +413,15 @@ export function AppSidebar({
       if (directChats !== undefined) {
         return;
       }
-      void Promise.all([api.agents.list(), api.rooms.list("direct")])
-        .then(([agentList, rooms]) => {
+      void loadDirectChatData()
+        .then((data) => {
           if (!cancelled) {
-            setAgents(agentList);
-            setFetchedDirects(rooms);
+            setAgents(data.agents);
+            setFetchedDirects(data.rooms);
             setAgentsError(null);
+            if (data.activeRoomIds !== null) {
+              setActiveDirectRoomIds(data.activeRoomIds);
+            }
           }
         })
         .catch(() => {
@@ -562,11 +587,11 @@ export function AppSidebar({
                           {formatRelativeTime(entry.lastActivityAt, now)}
                         </span>
                       </span>
-                      {hasRecentActivity(entry.lastActivityAt, now) && (
+                      {activeDirectRoomIds.has(entry.roomId) && (
                         <span
                           className="live-dot app-sidebar-direct-dot"
-                          title="最近有活动"
-                          aria-label="最近有活动"
+                          title="正在运行"
+                          aria-label="正在运行"
                         />
                       )}
                     </Link>

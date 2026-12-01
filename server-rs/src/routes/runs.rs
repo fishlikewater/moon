@@ -18,6 +18,7 @@ use crate::AppState;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/rooms/{id}/runs", get(list_runs))
+        .route("/api/runs/active", get(list_active_runs))
         .route("/api/rooms/{id}/runs/{run_id}", get(get_run_detail))
         .route(
             "/api/rooms/{id}/runs/{run_id}/interactions",
@@ -44,6 +45,11 @@ async fn list_runs(
             .list_runs(&id, query.get("limit").map(String::as_str))
             .await?,
     ))
+}
+
+/// 所有运行中的运行；只读，按 id 升序。
+async fn list_active_runs(State(state): State<AppState>) -> AppResult<Json<Vec<AgentRun>>> {
+    Ok(Json(state.chat.list_active_runs().await?))
 }
 
 async fn get_run_detail(

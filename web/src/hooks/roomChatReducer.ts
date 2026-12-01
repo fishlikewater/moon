@@ -247,7 +247,6 @@ export function isEventForRoom(
  */
 export function collectStreamingRuns(
   messages: readonly Message[],
-  now: number,
 ): {
   runs: Record<number, ActiveRun>;
   byMessage: Record<number, number>;
@@ -266,7 +265,7 @@ export function collectStreamingRuns(
       runId: message.runId,
       agentId: message.senderAgentId,
       messageId: message.id,
-      startedAt: now,
+      startedAt: message.createdAt,
     };
     byMessage[message.id] = message.runId;
   }
@@ -296,30 +295,35 @@ export function roomChatReducer(
           };
     case "history": {
       const merged = mergeMessages(state.messages, action.messages);
+      const { runs } = collectStreamingRuns(merged);
       return {
         state: {
           ...state,
           messages: merged,
+          activeRuns: runs,
           ...applyHistorySuggestion(state, merged),
         },
         effects: [],
       };
     }
-    case "replace_history":
+    case "replace_history": {
+      const { runs } = collectStreamingRuns(action.messages);
       return {
         state: {
           ...state,
           messages: action.messages,
+          activeRuns: runs,
           ...applyHistorySuggestion(state, action.messages),
         },
         effects: [],
       };
+    }
     case "mark_seen":
       return state.unseenCount === 0
         ? { state, effects: [] }
         : { state: { ...state, unseenCount: 0 }, effects: [] };
     case "resync":
-      return applyResync(state, action.messages, action.now);
+      return applyResync(state, action.messages);
     case "restore_suggestion":
       // 补拉通常先于历史返回：消息还没到时先暂存，等 history 到达再判断过期。
       return {
@@ -357,7 +361,6 @@ export function roomChatReducer(
 function applyResync(
   state: RoomChatState,
   messages: Message[] | null,
-  now: number,
 ): RoomChatResult {
   // 页面级重拉即使消息拉取失败也必须执行：讨论/委派可能同样断线过。
   const effects: RoomChatEffect[] = [...REFRESH_ALL, { kind: "resync" }];
@@ -365,7 +368,7 @@ function applyResync(
     return { state, effects };
   }
   const merged = mergeMessages(state.messages, messages);
-  const { runs, byMessage } = collectStreamingRuns(merged, now);
+  const { runs, byMessage } = collectStreamingRuns(merged);
   return {
     state: {
       ...state,
