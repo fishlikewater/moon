@@ -500,6 +500,50 @@ export interface RoomFiles {
   roots: RoomFileRoot[];
 }
 
+/** 房间主工作区中的一个技能；来自 `.agents/skills/<name>/SKILL.md`。 */
+export interface SkillSummary {
+  /** 技能目录名，不采用 SKILL.md frontmatter 中的 name。 */
+  name: string;
+  /** 一句话描述；无法解析时为空串。 */
+  description: string;
+  /** SKILL.md 的绝对路径（canonicalize 后）。 */
+  path: string;
+  /** SKILL.md 全文的 Unicode 字符数。 */
+  chars: number;
+}
+
+/** `GET /api/rooms/{id}/skills` 的响应。 */
+export interface RoomSkills {
+  roomId: number;
+  /** 房间主工作区目录。 */
+  workspaceDir: string;
+  /** 主工作区存在且是目录。 */
+  available: boolean;
+  /** `<workspaceDir>/.agents/skills` 存在且是目录。 */
+  exists: boolean;
+  /** 确定性排序（名称小写优先、原名次之）后的技能，最多 20 条。 */
+  skills: SkillSummary[];
+  /** 发现总数（截断前）。 */
+  total: number;
+  /** 超过 20 条或渲染索引超过 4096 字符时为 true。 */
+  truncated: boolean;
+  /** `render_skill_index` 渲染结果的字符数，不超过 4096。 */
+  indexChars: number;
+}
+
+/** `GET /api/rooms/{id}/skills/{name}` 的响应。 */
+export interface SkillContent {
+  name: string;
+  /** SKILL.md 的绝对路径（canonicalize 后）。 */
+  path: string;
+  content: string;
+  /** 全文的 Unicode 字符数。 */
+  chars: number;
+  /** 单文件字节上限。 */
+  limit: number;
+}
+
+
 export type MessageSenderType = "user" | "agent" | "system";
 export type MessageStatus = "final" | "streaming" | "failed";
 

@@ -449,6 +449,7 @@ pub fn build_app(state: AppState) -> Router {
         .merge(routes::messages::router())
         .merge(routes::attachments::router())
         .merge(routes::files::router())
+        .merge(routes::skills::router())
         .merge(routes::runs::router())
         .merge(routes::sessions::router())
         .merge(routes::tasks::router())

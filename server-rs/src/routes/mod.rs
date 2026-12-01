@@ -18,6 +18,7 @@ pub mod rooms;
 pub mod runs;
 pub mod sessions;
 pub mod settings;
+pub mod skills;
 pub mod tasks;
 pub mod timeline;
 pub mod usage;
