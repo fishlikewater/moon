@@ -3,6 +3,11 @@ export { ChatTimeline, VIRTUALIZE_THRESHOLD } from "./ChatTimeline";
 export type { ChatTimelineProps } from "./ChatTimeline";
 export { Composer } from "./Composer";
 export type { ComposerProps, PendingAttachment } from "./Composer";
+export { DirectChatView } from "./DirectChatView";
+export type {
+  DirectChatViewProps,
+  DirectChatViewScroll,
+} from "./DirectChatView";
 export { DirectDeleteDialog } from "./DirectDeleteDialog";
 export { DirectSideFacts } from "./DirectSideFacts";
 export {
