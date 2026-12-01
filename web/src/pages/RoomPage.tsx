@@ -12,9 +12,7 @@ import type {
   ContextPreview,
   Message,
   QueueJob,
-  QueueSnapshot,
   Room,
-  RoomFiles,
 } from "@moon/shared";
 import { api, errorMessage } from "../api/client";
 import ApprovalCard from "../components/ApprovalCard";
@@ -44,6 +42,8 @@ import {
 import { useRoomChat } from "../hooks/useRoomChat";
 import { useRoomComposer } from "../hooks/useRoomComposer";
 import { useRoomDiscussion } from "../hooks/useRoomDiscussion";
+import { useRoomFiles } from "../hooks/useRoomFiles";
+import { useRoomQueue } from "../hooks/useRoomQueue";
 import {
   HistoryIcon,
   PanelIcon,
@@ -110,22 +110,10 @@ export default function RoomPage() {
     null,
   );
   const [contextLoading, setContextLoading] = useState(false);
-  const [queue, setQueue] = useState<QueueSnapshot | null>(null);
-  const [queueError, setQueueError] = useState(false);
-  const [queueNotice, setQueueNotice] = useState<string | null>(null);
-  const [cancellingQueueJobId, setCancellingQueueJobId] = useState<
-    number | null
-  >(null);
   const [editingQueueJobId, setEditingQueueJobId] = useState<number | null>(
     null,
   );
   const [queueEditSaving, setQueueEditSaving] = useState(false);
-  const [promotingQueueJobId, setPromotingQueueJobId] = useState<number | null>(
-    null,
-  );
-  const [queuePauseBusy, setQueuePauseBusy] = useState(false);
-  const [files, setFiles] = useState<RoomFiles | null>(null);
-  const [filesError, setFilesError] = useState<string | null>(null);
   const [sideTab, setSideTab] = useState<RoomSideTab>(() => readRoomSideTab());
   const [copiedMessageId, setCopiedMessageId] = useState<number | null>(null);
   const [copiedLinkMessageId, setCopiedLinkMessageId] = useState<number | null>(
@@ -211,6 +199,28 @@ export default function RoomPage() {
     onState: applyDiscussionState,
     onResync: refreshDiscussionSnapshots,
     onError: setError,
+  });
+
+  const {
+    queue,
+    queueError,
+    queueNotice,
+    cancellingQueueJobId,
+    promotingQueueJobId,
+    queuePauseBusy,
+    reset: resetQueueState,
+    cancelQueueJob,
+    toggleQueuePaused,
+    promoteQueueJob,
+  } = useRoomQueue({
+    roomId,
+    refreshKey: queueRefreshKey,
+    onRefresh: refreshQueue,
+  });
+
+  const { files, filesError, setFilesError } = useRoomFiles({
+    roomId,
+    refreshKey: filesRefreshKey,
   });
 
   // 复制与跳转高亮都是短时反馈，计时器随状态清理。
@@ -302,14 +312,9 @@ export default function RoomPage() {
     setCleanupError(null);
     setCleanupResult(null);
     setContextPreview(null);
-    setQueue(null);
-    setQueueError(false);
-    setQueueNotice(null);
-    setCancellingQueueJobId(null);
+    resetQueueState();
     setEditingQueueJobId(null);
     setQueueEditSaving(false);
-    setPromotingQueueJobId(null);
-    setQueuePauseBusy(false);
     setComposerResetToken((token) => token + 1);
     setCopiedMessageId(null);
     setReactionBusyId(null);
@@ -349,7 +354,12 @@ export default function RoomPage() {
     return () => {
       cancelled = true;
     };
-  }, [roomId, resetDiscussionState, initializeDiscussionState]);
+  }, [
+    roomId,
+    resetDiscussionState,
+    initializeDiscussionState,
+    resetQueueState,
+  ]);
 
   /** 房间内直接切换权限模式；保存成功后用服务端结果回填。 */
   const changePermissionMode = async (mode: Room["permissionMode"]) => {
@@ -556,100 +566,9 @@ export default function RoomPage() {
     };
   }, [roomId, contextAgentId, contextRefreshKey]);
 
-  // 队列快照由服务端轮询；发送/运行事件后立即刷新。
-  useEffect(() => {
-    if (roomId === null) {
-      setQueue(null);
-      return;
-    }
-    let cancelled = false;
-    const load = async () => {
-      try {
-        const snapshot = await api.rooms.queue(roomId);
-        if (!cancelled) {
-          setQueue(snapshot);
-          setQueueError(false);
-        }
-      } catch {
-        // 刷新失败保留上次快照，侧栏显示小字提示。
-        if (!cancelled) {
-          setQueueError(true);
-        }
-      }
-    };
-    void load();
-    const timer = window.setInterval(() => {
-      void load();
-    }, 2500);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [roomId, queueRefreshKey]);
-
-  // 文件清单按需刷新：进入房间、成员回复完成或点击刷新时重新读取。
-  useEffect(() => {
-    if (roomId === null) {
-      setFiles(null);
-      return;
-    }
-    let cancelled = false;
-    const load = async () => {
-      try {
-        const snapshot = await api.rooms.files(roomId);
-        if (!cancelled) {
-          setFiles(snapshot);
-          setFilesError(null);
-        }
-      } catch (cause) {
-        if (!cancelled) {
-          setFilesError(errorMessage(cause));
-        }
-      }
-    };
-    void load();
-    return () => {
-      cancelled = true;
-    };
-  }, [roomId, filesRefreshKey]);
-
   useEffect(() => {
     persistRoomSideTab(sideTab);
   }, [sideTab]);
-
-  const cancelQueueJob = async (jobId: number) => {
-    if (roomId === null || cancellingQueueJobId !== null) {
-      return;
-    }
-    setCancellingQueueJobId(jobId);
-    setQueueNotice(null);
-    try {
-      await api.rooms.cancelQueueJob(roomId, jobId);
-      refreshQueue();
-    } catch (cause) {
-      // 409：任务已开跑或类型不可取消；保留可见提示。
-      setQueueNotice(errorMessage(cause));
-    } finally {
-      setCancellingQueueJobId(null);
-    }
-  };
-
-  const toggleQueuePaused = async () => {
-    if (roomId === null || queue === null || queuePauseBusy) {
-      return;
-    }
-    setQueuePauseBusy(true);
-    setQueueNotice(null);
-    try {
-      const snapshot = await api.rooms.setQueuePaused(roomId, !queue.paused);
-      setQueue(snapshot);
-      setQueueError(false);
-    } catch (cause) {
-      setQueueNotice(errorMessage(cause));
-    } finally {
-      setQueuePauseBusy(false);
-    }
-  };
 
   const messageForQueueJob = (job: QueueJob): Message | undefined => {
     if (job.messageId === null) {
@@ -670,23 +589,6 @@ export default function RoomPage() {
   const cancelQueueJobEdit = () => {
     setEditingQueueJobId(null);
     composer.restoreAfterQueueJobEdit();
-  };
-
-  const promoteQueueJob = async (jobId: number) => {
-    if (roomId === null || promotingQueueJobId !== null) {
-      return;
-    }
-    setPromotingQueueJobId(jobId);
-    setQueueNotice(null);
-    try {
-      const snapshot = await api.rooms.promoteQueueJob(roomId, jobId);
-      setQueue(snapshot);
-      setQueueError(false);
-    } catch (cause) {
-      setQueueNotice(errorMessage(cause));
-    } finally {
-      setPromotingQueueJobId(null);
-    }
   };
 
   const focusSideTab = (tab: RoomSideTab) => {
