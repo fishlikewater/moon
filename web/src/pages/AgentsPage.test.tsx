@@ -9,7 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import type { Agent, HarnessModelCatalog } from "@moon/shared";
+import type { Agent, AgentRun, HarnessModelCatalog } from "@moon/shared";
 import { api } from "../api/client";
 import { CUSTOM_MODEL_VALUE } from "../hooks/useAgentForm";
 import AgentsPage from "./AgentsPage";
@@ -26,6 +26,7 @@ vi.mock("../api/client", () => ({
     customHarnesses: { list: vi.fn() },
     harnesses: { models: vi.fn() },
     acpRegistry: { list: vi.fn() },
+    runs: { active: vi.fn() },
   },
   errorMessage: (cause: unknown) =>
     cause instanceof Error ? cause.message : String(cause),
@@ -51,11 +52,30 @@ function LocationProbe() {
   return <div data-testid="location">{location.pathname}</div>;
 }
 
+function run(overrides: Partial<AgentRun> = {}): AgentRun {
+  return {
+    id: 9,
+    roomId: 3,
+    agentId: 2,
+    taskId: null,
+    status: "running",
+    prompt: "修复登录 bug",
+    result: null,
+    error: null,
+    harnessSessionId: null,
+    createdAt: 1,
+    finishedAt: null,
+    ...overrides,
+  };
+}
+
 function renderPage(
   agents: Agent[],
   models: HarnessModelCatalog | null = null,
+  activeRuns: AgentRun[] = [],
 ) {
   vi.mocked(api.agents.list).mockResolvedValue(agents);
+  vi.mocked(api.runs.active).mockResolvedValue(activeRuns);
   vi.mocked(api.agents.create).mockResolvedValue(agent());
   vi.mocked(api.agents.update).mockResolvedValue(agent());
   vi.mocked(api.agents.remove).mockResolvedValue(undefined);
@@ -109,6 +129,7 @@ describe("AgentsPage 右键菜单", () => {
     vi.mocked(api.customHarnesses.list).mockReset();
     vi.mocked(api.harnesses.models).mockReset();
     vi.mocked(api.acpRegistry.list).mockReset();
+    vi.mocked(api.runs.active).mockReset();
   });
 
   afterEach(() => {
@@ -116,7 +137,7 @@ describe("AgentsPage 右键菜单", () => {
     vi.restoreAllMocks();
   });
 
-  it("普通智能体菜单为开始对话、编辑、技能、工作方法、删除", async () => {
+  it("普通智能体菜单为开始对话、编辑、技能、工作方法、暂停、删除", async () => {
     renderPage([agent()]);
 
     const menu = await openItemMenu("小助手");
@@ -126,6 +147,7 @@ describe("AgentsPage 右键菜单", () => {
       "编辑",
       "技能",
       "工作方法",
+      "暂停",
       "删除",
     ]);
     expect(within(menu).getAllByRole("separator")).toHaveLength(1);
@@ -268,6 +290,47 @@ describe("AgentsPage 右键菜单", () => {
     expect(confirm).toHaveBeenCalledTimes(1);
   });
 
+  it("暂停与恢复通过 PATCH status 切换并刷新列表", async () => {
+    renderPage([agent()]);
+
+    let menu = await openItemMenu("小助手");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "暂停" }));
+    await waitFor(() => {
+      expect(api.agents.update).toHaveBeenCalledWith(2, { status: "paused" });
+    });
+    expect(api.agents.list).toHaveBeenCalledTimes(2);
+
+    cleanup();
+    vi.restoreAllMocks();
+    renderPage([agent({ status: "paused" })]);
+
+    menu = await openItemMenu("小助手");
+    expect(within(menu).getByRole("menuitem", { name: "恢复" })).toBeTruthy();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "恢复" }));
+    await waitFor(() => {
+      expect(api.agents.update).toHaveBeenCalledWith(2, { status: "active" });
+    });
+  });
+
+  it("暂停与运行中展示徽章和运行摘要", async () => {
+    renderPage(
+      [agent({ status: "paused" })],
+      null,
+      [run({ prompt: "修复登录 bug 并补测试" })],
+    );
+
+    expect(await screen.findByText("已暂停")).toBeTruthy();
+    expect(screen.getByText("运行中")).toBeTruthy();
+    expect(screen.getByText("正在运行：修复登录 bug 并补测试")).toBeTruthy();
+  });
+
+  it("没有运行中记录时不展示运行徽章与摘要", async () => {
+    renderPage([agent()]);
+
+    expect(await screen.findByText("小助手")).toBeTruthy();
+    expect(screen.queryByText("运行中")).toBeNull();
+    expect(screen.queryByText(/正在运行：/)).toBeNull();
+  });
 });
 
 describe("AgentsPage 智能体表单", () => {

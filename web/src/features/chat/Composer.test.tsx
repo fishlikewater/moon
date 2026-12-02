@@ -74,6 +74,25 @@ describe("Composer", () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
+  it("disabled 时禁用文本域、附件入口与发送按钮", () => {
+    renderComposer({ disabled: true, canSend: false });
+
+    expect(
+      (screen.getByRole("textbox") as HTMLTextAreaElement).disabled,
+    ).toBe(true);
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "添加附件",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole("button", { name: "发送" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+
   it("页面历史键 preventDefault 后不再触发发送", () => {
     const onSubmit = vi.fn();
     renderComposer({

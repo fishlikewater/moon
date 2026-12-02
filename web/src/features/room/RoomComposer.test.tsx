@@ -149,6 +149,30 @@ describe("RoomComposer", () => {
     expect(props.onApplyCompletion).toHaveBeenCalledWith(options[0]);
   });
 
+  it("禁用候选渲染 aria-disabled 与置灰类", () => {
+    const options = [
+      {
+        key: "m1",
+        label: "@休息成员",
+        description: "已暂停，恢复后可 @",
+        insert: "@休息成员 ",
+        disabled: true,
+      },
+    ];
+    const props = renderComposer({
+      completionOpen: true,
+      completionKind: "mention",
+      completionOptions: options,
+      activeCompletionIndex: 0,
+    });
+
+    const option = screen.getByRole("option", { name: /休息成员/ });
+    expect(option.getAttribute("aria-disabled")).toBe("true");
+    expect(option.className).toContain("is-disabled");
+    fireEvent.click(option);
+    expect(props.onApplyCompletion).toHaveBeenCalledWith(options[0]);
+  });
+
   it("空草稿且无附件时禁止发送，有内容后可发送", () => {
     renderComposer();
     const send = screen.getByRole("button", { name: "发送" }) as HTMLButtonElement;

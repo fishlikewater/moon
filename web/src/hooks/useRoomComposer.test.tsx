@@ -103,6 +103,33 @@ describe("useRoomComposer", () => {
     expect(result.current.draft).toBe("@成员2 ");
   });
 
+  it("暂停成员在 @ 候选中置灰且不可应用", () => {
+    const { result } = renderHook(() =>
+      useRoomComposer(
+        baseOptions({
+          members: [
+            { id: 2, name: "成员2", builtinRole: null },
+            { id: 4, name: "休息成员", builtinRole: null, status: "paused" },
+          ],
+        }),
+      ),
+    );
+    act(() => {
+      result.current.handleComposerChange({
+        target: { value: "@休", selectionStart: 2 },
+      } as never);
+    });
+
+    const option = result.current.completionOptions[0]!;
+    expect(option.disabled).toBe(true);
+    expect(option.description).toBe("已暂停，恢复后可 @");
+
+    act(() => {
+      result.current.applyCompletion(option);
+    });
+    expect(result.current.draft).toBe("@休");
+  });
+
   it("附件超过上限时保留可接受文件并给出错误", () => {
     vi.stubGlobal("URL", {
       ...URL,

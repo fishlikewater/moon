@@ -5,6 +5,7 @@ import type {
   AgentRun,
   AgentSession,
   AgentSkills,
+  AgentStatus,
   AcpProbeResponse,
   ApiProvider,
   ApiProviderCreateInput,
@@ -102,7 +103,10 @@ export interface AgentCreateInput {
   workspaceDir?: string | null;
 }
 
-export type AgentUpdateInput = Partial<AgentCreateInput>;
+export type AgentUpdateInput = Partial<AgentCreateInput> & {
+  /** 仅普通智能体可用；内置主持人由服务端拒绝。 */
+  status?: AgentStatus;
+};
 
 /** 单个工作方法/长期记忆文件。 */
 export interface AgentProfileFile {

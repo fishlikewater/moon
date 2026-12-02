@@ -321,6 +321,9 @@ export interface ApiProviderCreateInput {
 
 export type ApiProviderUpdateInput = Partial<ApiProviderCreateInput>;
 
+/** 智能体启用状态；缺省按 active 处理（旧数据）。 */
+export type AgentStatus = "active" | "paused";
+
 export interface Agent {
   id: number;
   name: string;
@@ -338,6 +341,8 @@ export interface Agent {
    * 数组表示只注入同名技能。
    */
   skills?: string[] | null;
+  /** 启用状态；缺省视为 active。暂停后不再接受新运行。 */
+  status?: AgentStatus;
   /** epoch 毫秒 */
   createdAt: number;
 }

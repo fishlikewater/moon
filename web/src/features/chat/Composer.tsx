@@ -38,6 +38,8 @@ export interface ComposerProps {
   canSend: boolean;
   /** 当前智能体有运行中的运行；空输入时发送槽显示停止。 */
   running: boolean;
+  /** 智能体暂停时禁用输入与附件入口；已运行中的停止按钮仍可用。 */
+  disabled?: boolean;
   stopping: boolean;
   onStop: () => void;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
@@ -67,6 +69,7 @@ export function Composer({
   uploading,
   canSend,
   running,
+  disabled = false,
   stopping,
   onStop,
   textareaRef,
@@ -153,7 +156,7 @@ export function Composer({
       {suggestion !== null && (
         <SuggestedPromptChip
           suggestion={suggestion}
-          disabled={sending}
+          disabled={sending || disabled}
           onUse={onUseSuggestion}
           onDismiss={onDismissSuggestion}
         />
@@ -165,7 +168,7 @@ export function Composer({
           title="添加附件"
           aria-label="添加附件"
           onClick={() => attachmentInputRef.current?.click()}
-          disabled={sending}
+          disabled={sending || disabled}
         >
           <PaperclipIcon />
         </button>
@@ -177,7 +180,7 @@ export function Composer({
           onPaste={onPaste}
           placeholder={`给 ${agentName} 发消息；Enter 发送，Shift+Enter 换行`}
           rows={1}
-          disabled={sending}
+          disabled={sending || disabled}
         />
         {showStop ? (
           <button

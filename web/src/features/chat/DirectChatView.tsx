@@ -43,6 +43,8 @@ export interface DirectChatViewProps {
   scroll: DirectChatViewScroll;
   canSend: boolean;
   running: boolean;
+  /** 智能体已暂停：显示提示并禁用输入，停止运行仍可用。 */
+  paused: boolean;
   suggestion: RoomSuggestion | null;
   onUseSuggestion: (text: string) => void;
   onDismissSuggestion: () => void;
@@ -65,6 +67,7 @@ export function DirectChatView({
   scroll,
   canSend,
   running,
+  paused,
   suggestion,
   onUseSuggestion,
   onDismissSuggestion,
@@ -196,6 +199,12 @@ export function DirectChatView({
                 </p>
               )}
 
+              {paused && (
+                <p className="banner" role="status">
+                  该智能体已暂停，恢复后可继续发送。
+                </p>
+              )}
+
               <Composer
                 agentName={agent.name}
                 draft={composer.draft}
@@ -216,6 +225,7 @@ export function DirectChatView({
                 stopping={composer.stopping}
                 onStop={() => void composer.stopRun()}
                 canSend={canSend}
+                disabled={paused}
                 textareaRef={composer.textareaRef}
               />
             </div>

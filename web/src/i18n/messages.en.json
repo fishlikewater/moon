@@ -1291,5 +1291,9 @@
   "选择自定义 ACP agent 后可选择候选模型。": "Select a custom ACP agent to choose a fallback model.",
   "最终模型": "Final model",
   "已切换": "Switched",
-  "模型尝试": "Model attempts"
+  "模型尝试": "Model attempts",
+  "暂停": "Pause",
+  "正在运行：{0}": "Running: {0}",
+  "已暂停，恢复后可 @": "Paused; resume to mention",
+  "该智能体已暂停，恢复后可继续发送。": "This agent is paused; resume it to send messages."
 }

@@ -1,7 +1,8 @@
 import type { MouseEvent } from "react";
 import { Link } from "react-router-dom";
-import type { Agent } from "@moon/shared";
+import type { Agent, AgentRun } from "@moon/shared";
 import { AgentAvatar } from "../../components/AgentAvatar";
+import { activityDetailPreview } from "../../components/runInspectorView";
 import { EmptyState } from "../../components/layout/EmptyState";
 import { ListSkeleton } from "../../components/layout/ListSkeleton";
 
@@ -17,6 +18,8 @@ export interface AgentsListProps {
     agent: Agent,
     builtin: boolean,
   ) => void;
+  /** 以智能体 id 为键的运行中运行；用于「正在做什么」近况。 */
+  activeRunByAgent: ReadonlyMap<number, AgentRun>;
 }
 
 /** 智能体列表区：加载骨架、空态与卡片动作；排序与右键菜单归属页面。 */
@@ -28,6 +31,7 @@ export function AgentsList({
   startEdit,
   remove,
   onOpenMenu,
+  activeRunByAgent,
 }: AgentsListProps) {
   return (
     <div className="manage-main">
@@ -50,6 +54,8 @@ export function AgentsList({
         <ul className="agent-list" aria-label="智能体列表">
           {agents.map((agent) => {
             const isBuiltin = agent.builtinRole === "moderator";
+            const paused = agent.status === "paused";
+            const activeRun = activeRunByAgent.get(agent.id);
             return (
               <li
                 key={agent.id}
@@ -71,6 +77,10 @@ export function AgentsList({
                     {isBuiltin && (
                       <span className="badge badge-builtin">内置 · 主持人</span>
                     )}
+                    {paused && <span className="status-pill blocked">已暂停</span>}
+                    {activeRun !== undefined && (
+                      <span className="status-pill in_progress">运行中</span>
+                    )}
                     <span className="badge badge-harness">{agent.harness}</span>
                     <span className="chip chip-mono">
                       {agent.modelConfig?.model ?? "默认"}
@@ -84,6 +94,11 @@ export function AgentsList({
                   {agent.workspaceDir !== null && (
                     <p className="agent-workspace" title={agent.workspaceDir}>
                       工作区：{agent.workspaceDir}
+                    </p>
+                  )}
+                  {activeRun !== undefined && (
+                    <p className="agent-workspace" title={activeRun.prompt}>
+                      正在运行：{activityDetailPreview(activeRun.prompt, 60).text}
                     </p>
                   )}
                   {isBuiltin && (

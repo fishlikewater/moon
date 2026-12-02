@@ -240,6 +240,18 @@
   color: var(--color-primary-deep);
 }
 
+/* 暂停成员：保留可见但不可选，避免误触 @ 后无响应。 */
+.completion-option.is-disabled,
+.completion-option.is-disabled:hover {
+  color: var(--color-text-muted);
+  background: transparent;
+  cursor: not-allowed;
+}
+
+.completion-option.is-disabled .completion-desc {
+  color: var(--color-text-muted);
+}
+
 .reply-mode-option:has(input:checked) .field-hint {
   color: var(--color-primary-deep);
 }

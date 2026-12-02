@@ -6,7 +6,7 @@ import {
   type MouseEvent,
 } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import type { Agent } from "@moon/shared";
+import type { Agent, AgentRun } from "@moon/shared";
 import { api, errorMessage } from "../api/client";
 import { ContextMenu, useContextMenu } from "../components/ContextMenu";
 import type { ContextMenuItem } from "../components/contextMenuCore";
@@ -49,6 +49,7 @@ export default function AgentsPage() {
     builtin: boolean;
   } | null>(null);
   const [agents, setAgents] = useState<Agent[]>([]);
+  const [activeRuns, setActiveRuns] = useState<AgentRun[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -56,7 +57,12 @@ export default function AgentsPage() {
     setLoading(true);
     setError(null);
     try {
-      setAgents(await api.agents.list());
+      const [nextAgents, runs] = await Promise.all([
+        api.agents.list(),
+        api.runs.active(),
+      ]);
+      setAgents(nextAgents);
+      setActiveRuns(runs);
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
@@ -92,6 +98,28 @@ export default function AgentsPage() {
       }),
     [agents],
   );
+  // 同一智能体可能只有一条运行中记录；列表只展示最早的近况。
+  const activeRunByAgent = useMemo(() => {
+    const byAgent = new Map<number, AgentRun>();
+    for (const run of activeRuns) {
+      if (!byAgent.has(run.agentId)) {
+        byAgent.set(run.agentId, run);
+      }
+    }
+    return byAgent;
+  }, [activeRuns]);
+
+  const toggleStatus = async (agent: Agent) => {
+    const status = agent.status === "paused" ? "active" : "paused";
+    setError(null);
+    try {
+      await api.agents.update(agent.id, { status });
+      await reload();
+    } catch (cause) {
+      setError(errorMessage(cause));
+    }
+  };
+
   const remove = async (agent: Agent) => {
     if (!window.confirm(`确认删除智能体「${agent.name}」？`)) {
       return;
@@ -148,6 +176,12 @@ export default function AgentsPage() {
         id: "work-methods",
         label: "工作方法",
         onSelect: () => navigate(`/agents/${agent.id}/work-methods`),
+      });
+      items.push({
+        kind: "item",
+        id: "toggle-status",
+        label: agent.status === "paused" ? "恢复" : "暂停",
+        onSelect: () => void toggleStatus(agent),
       });
       items.push({ kind: "separator", id: "sep-actions" });
       items.push({
@@ -220,6 +254,7 @@ export default function AgentsPage() {
         startEdit={startEdit}
         remove={remove}
         onOpenMenu={onOpenMenu}
+        activeRunByAgent={activeRunByAgent}
       />
 
       <AgentFormModal controller={agentForm} error={error} />

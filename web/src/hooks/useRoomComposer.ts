@@ -10,7 +10,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import type { Agent, Message } from "@moon/shared";
+import type { Agent, AgentStatus, Message } from "@moon/shared";
 import { api, errorMessage } from "../api/client";
 import {
   SendKeyTracker,
@@ -33,6 +33,8 @@ export interface RoomComposerMember {
   id: number;
   name: string;
   builtinRole: Agent["builtinRole"];
+  /** 缺省视为 active；paused 成员在 @ 候选中置灰不可选。 */
+  status?: AgentStatus;
 }
 
 interface RoomCompletionOption {
@@ -40,6 +42,8 @@ interface RoomCompletionOption {
   label: string;
   description: string;
   insert: string;
+  /** 置灰但保留可见；应用补全时跳过。 */
+  disabled?: boolean;
 }
 
 interface ModeratorCommand {
@@ -265,15 +269,20 @@ export function useRoomComposer({
     if (trigger.kind === "mention") {
       return members
         .filter((member) => member.name.toLowerCase().includes(query))
-        .map((member) => ({
-          key: `mention-${member.id}`,
-          label: `@${member.name}`,
-          description:
-            member.builtinRole === "moderator"
-              ? "内置主持人 · 自动接管或编排"
-              : "房间成员",
-          insert: `@${member.name} `,
-        }));
+        .map((member) => {
+          const paused = member.status === "paused";
+          return {
+            key: `mention-${member.id}`,
+            label: `@${member.name}`,
+            description: paused
+              ? "已暂停，恢复后可 @"
+              : member.builtinRole === "moderator"
+                ? "内置主持人 · 自动接管或编排"
+                : "房间成员",
+            insert: `@${member.name} `,
+            ...(paused ? { disabled: true } : {}),
+          };
+        });
     }
 
     return MODERATOR_COMMANDS.filter(
@@ -318,7 +327,7 @@ export function useRoomComposer({
   };
 
   const applyCompletion = (option: RoomCompletionOption) => {
-    if (trigger === null) {
+    if (trigger === null || option.disabled) {
       return;
     }
     const next = `${draft.slice(0, trigger.start)}${option.insert}${draft.slice(trigger.end)}`;

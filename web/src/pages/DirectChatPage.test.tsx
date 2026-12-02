@@ -942,6 +942,41 @@ describe("DirectMessage 复制操作", () => {
   });
 });
 
+describe("DirectChatPage 暂停状态", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+    vi.unstubAllGlobals();
+    delete (directEnv.agent as Partial<Agent>).status;
+  });
+
+  it("暂停时显示提示并禁用输入与发送", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    (directEnv.agent as Agent).status = "paused";
+    window.localStorage.setItem(directDraftKey(20), "暂停期间的草稿");
+
+    render(<DirectChatPage />);
+
+    const textarea = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+    expect(textarea.value).toBe("暂停期间的草稿");
+    expect(textarea.disabled).toBe(true);
+    expect(
+      screen.getByText("该智能体已暂停，恢复后可继续发送。"),
+    ).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: "发送" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+});
+
 describe("canSendDirectMessage", () => {
   it("空白草稿且无附件时禁用", () => {
     expect(canSendDirectMessage("", 0, false)).toBe(false);

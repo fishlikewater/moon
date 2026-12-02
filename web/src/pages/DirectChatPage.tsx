@@ -251,12 +251,16 @@ export default function DirectChatPage() {
         unseenCount: chat.unseenCount,
         onJumpToLatest: chat.jumpToLatest,
       }}
-      canSend={canSendDirectMessage(
-        composer.draft,
-        composer.pendingAttachments.length,
-        composer.sending,
-      )}
+      canSend={
+        agent.status !== "paused" &&
+        canSendDirectMessage(
+          composer.draft,
+          composer.pendingAttachments.length,
+          composer.sending,
+        )
+      }
       running={activeRun !== undefined}
+      paused={agent.status === "paused"}
       suggestion={chat.suggestion}
       onUseSuggestion={applySuggestion}
       onDismissSuggestion={chat.dismissSuggestion}

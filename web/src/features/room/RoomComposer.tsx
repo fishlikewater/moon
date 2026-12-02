@@ -23,6 +23,8 @@ export interface RoomCompletionOption {
   label: string;
   description: string;
   insert: string;
+  /** 置灰但保留可见；应用补全时由页面 hook 跳过。 */
+  disabled?: boolean;
 }
 
 export interface RoomComposerProps {
@@ -247,11 +249,14 @@ export function RoomComposer({
                 type="button"
                 role="option"
                 aria-selected={index === activeCompletionIndex}
-                className={
-                  index === activeCompletionIndex
-                    ? "completion-option is-active"
-                    : "completion-option"
-                }
+                className={[
+                  "completion-option",
+                  index === activeCompletionIndex ? "is-active" : "",
+                  option.disabled ? "is-disabled" : "",
+                ]
+                  .filter((name) => name !== "")
+                  .join(" ")}
+                aria-disabled={option.disabled ? "true" : undefined}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => onApplyCompletion(option)}
               >

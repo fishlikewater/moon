@@ -9,8 +9,9 @@ const stylesDir = path.dirname(fileURLToPath(import.meta.url));
 // F1-1b token 化后的样式内容基线（归一化为 LF 后的 SHA-256）。
 // F1-7 统一消息行后清理孤儿规则（.direct-streaming/.msg-run/.msg-text），基线随之更新。
 // M2-1d 新增智能体技能绑定页样式，基线随之更新。
+// M2-3b 新增 @ 候选置灰样式，基线随之更新。
 const baselineSha256 =
-  "238385f9b80632c2b5d86586d52a6cb938cf9d5c31af048043dc8b72a7705762";
+  "1ccf35f85b8da85a8c76a8f1684f52d160cbf627bed9b9f6427f1eefcab3e655";
 
 function normalize(value: string): string {
   return value.replace(/\r\n/g, "\n");
