@@ -63,6 +63,8 @@ const roomSkills: RoomSkills = {
   total: 1,
   truncated: false,
   indexChars: 80,
+  limit: 20,
+  maxSkillBytes: 65536,
 };
 
 const agentSkills: AgentSkills = {

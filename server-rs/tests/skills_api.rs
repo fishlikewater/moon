@@ -5,7 +5,7 @@ mod common;
 use std::path::Path;
 
 use axum::http::StatusCode;
-use common::{get, post, setup_with_adapter, TestApp};
+use common::{delete, get, post, setup_with_adapter, TestApp};
 use serde_json::json;
 
 fn write_file(root: &Path, relative: &str, content: &[u8]) -> std::path::PathBuf {
@@ -87,6 +87,8 @@ async fn lists_skills_sorted_with_metadata() {
     assert_eq!(skills[1]["chars"], beta_content.chars().count());
     assert_eq!(response.body["total"], 2);
     assert_eq!(response.body["truncated"], false);
+    assert_eq!(response.body["limit"], 20);
+    assert_eq!(response.body["maxSkillBytes"], 65536);
 
     let expected_index = format!(
         "- alpha: Quoted desc ({})\n- beta: Beta Skill ({})\n",
@@ -360,4 +362,133 @@ async fn skips_symlinked_skill_dirs_and_files() {
         "{:?}",
         linked_file.body
     );
+}
+
+#[tokio::test]
+async fn deletes_skill_directory_and_updates_listing() {
+    let app = setup_with_adapter(None).await;
+    let workspace = app.dir.path().join("delete-workspace");
+    create_skill(&workspace, "alpha", "# Alpha\n");
+    let beta_path = create_skill(&workspace, "beta", "# Beta\n");
+    write_file(&workspace, "notes.txt", b"keep me");
+    let extra_workspace = app.dir.path().join("delete-extra-workspace");
+    create_skill(&extra_workspace, "alpha", "# Alpha elsewhere\n");
+    let room_id = create_workspace_room(
+        &app,
+        "删除技能房间",
+        &[&workspace, &extra_workspace],
+        &[],
+    )
+    .await;
+    let alpha_dir = workspace.join(".agents/skills/alpha");
+
+    let response = delete(&app, &format!("/api/rooms/{room_id}/skills/alpha")).await;
+    assert_eq!(response.status, StatusCode::NO_CONTENT, "{:?}", response.body);
+    assert!(
+        std::fs::metadata(&alpha_dir).is_err(),
+        "技能目录应当被删除"
+    );
+
+    let listing = get(&app, &format!("/api/rooms/{room_id}/skills")).await;
+    assert_eq!(listing.status, StatusCode::OK, "{:?}", listing.body);
+    let skills = listing.body["skills"].as_array().unwrap();
+    assert_eq!(skills.len(), 1, "{skills:?}");
+    assert_eq!(skills[0]["name"], "beta");
+    assert_eq!(listing.body["total"], 1);
+    // 兄弟技能、工作区其他文件与附加工作区的同名技能都不受影响。
+    assert_eq!(canonical_str(&beta_path), skills[0]["path"]);
+    assert!(workspace.join("notes.txt").is_file());
+    assert!(extra_workspace.join(".agents/skills/alpha/SKILL.md").is_file());
+
+    let missing = delete(&app, &format!("/api/rooms/{room_id}/skills/alpha")).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND, "{:?}", missing.body);
+    assert_eq!(missing.body["error"]["code"], "NOT_FOUND");
+}
+
+#[tokio::test]
+async fn delete_rejects_invalid_names_and_unknown_room() {
+    let app = setup_with_adapter(None).await;
+    let workspace = app.dir.path().join("delete-invalid-workspace");
+    create_skill(&workspace, "alpha", "# Alpha\n");
+    let room_id = create_workspace_room(&app, "删除非法名房间", &[&workspace], &[]).await;
+
+    let response = delete(&app, &format!("/api/rooms/{room_id}/skills/bad%20name")).await;
+    assert_eq!(
+        response.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        response.body
+    );
+    assert_eq!(response.body["error"]["code"], "VALIDATION_FAILED");
+
+    for name in ["%2e", "%2e%2e"] {
+        let response = delete(&app, &format!("/api/rooms/{room_id}/skills/{name}")).await;
+        assert_eq!(
+            response.status,
+            StatusCode::BAD_REQUEST,
+            "{name}: {:?}",
+            response.body
+        );
+        assert_eq!(response.body["error"]["code"], "VALIDATION_FAILED");
+    }
+
+    let unknown = delete(&app, "/api/rooms/999999/skills/alpha").await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND, "{:?}", unknown.body);
+    assert_eq!(unknown.body["error"]["code"], "NOT_FOUND");
+}
+
+#[tokio::test]
+async fn delete_requires_existing_skill_file() {
+    let app = setup_with_adapter(None).await;
+    let workspace = app.dir.path().join("delete-non-skill-workspace");
+    create_skill(&workspace, "alpha", "# Alpha\n");
+    write_file(
+        &workspace,
+        ".agents/skills/notaskill/keep.txt",
+        b"not a skill",
+    );
+    let room_id =
+        create_workspace_room(&app, "删除非技能目录", &[&workspace], &[]).await;
+
+    let response = delete(&app, &format!("/api/rooms/{room_id}/skills/notaskill")).await;
+    assert_eq!(
+        response.status,
+        StatusCode::NOT_FOUND,
+        "{:?}",
+        response.body
+    );
+    assert_eq!(response.body["error"]["code"], "NOT_FOUND");
+    // 非技能目录必须保留，防止把技能根下任意直接子目录当成技能删除。
+    assert!(workspace
+        .join(".agents/skills/notaskill/keep.txt")
+        .is_file());
+
+    let listing = get(&app, &format!("/api/rooms/{room_id}/skills")).await;
+    assert_eq!(listing.status, StatusCode::OK, "{:?}", listing.body);
+    let skills = listing.body["skills"].as_array().unwrap();
+    assert_eq!(skills.len(), 1, "{skills:?}");
+    assert_eq!(skills[0]["name"], "alpha");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn delete_rejects_symlinked_skill_directory() {
+    use std::os::unix::fs::symlink;
+
+    let app = setup_with_adapter(None).await;
+    let workspace = app.dir.path().join("delete-symlink-workspace");
+    create_skill(&workspace, "real", "# Real\n");
+    let skills_dir = workspace.join(".agents/skills");
+    let real_dir = skills_dir.join("real");
+    symlink(&real_dir, skills_dir.join("linkdir")).unwrap();
+    let room_id = create_workspace_room(&app, "删除符号链接房间", &[&workspace], &[]).await;
+
+    let response = delete(&app, &format!("/api/rooms/{room_id}/skills/linkdir")).await;
+    assert_eq!(
+        response.status,
+        StatusCode::NOT_FOUND,
+        "{:?}",
+        response.body
+    );
+    assert!(real_dir.join("SKILL.md").is_file(), "链接目标必须保留");
 }

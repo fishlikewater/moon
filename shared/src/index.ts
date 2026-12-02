@@ -584,6 +584,10 @@ export interface RoomSkills {
   truncated: boolean;
   /** `render_skill_index` 渲染结果的字符数，不超过 4096。 */
   indexChars: number;
+  /** 技能条数上限。 */
+  limit: number;
+  /** 单个 `SKILL.md` 字节上限。 */
+  maxSkillBytes: number;
 }
 
 /** `GET /api/agents/{id}/skills?roomId=` 的响应。 */

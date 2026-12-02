@@ -89,6 +89,8 @@ function roomSkills(overrides: Partial<RoomSkills> = {}): RoomSkills {
     total: 2,
     truncated: false,
     indexChars: 120,
+    limit: 20,
+    maxSkillBytes: 65536,
     ...overrides,
   };
 }

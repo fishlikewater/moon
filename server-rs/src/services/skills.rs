@@ -58,6 +58,10 @@ pub struct RoomSkills {
     pub truncated: bool,
     /// `render_skill_index` 渲染结果的字符数。
     pub index_chars: usize,
+    /// 技能条数上限。
+    pub limit: usize,
+    /// 单个 `SKILL.md` 字节上限。
+    pub max_skill_bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -135,6 +139,8 @@ pub async fn list_room_skills_with_binding(
         total,
         truncated,
         index_chars,
+        limit: MAX_SKILLS,
+        max_skill_bytes: MAX_SKILL_BYTES,
     })
 }
 
@@ -219,6 +225,65 @@ pub fn format_skill_index_section(skills: &[SkillSummary]) -> String {
         "{SKILL_INDEX_HEADER}\n{}",
         render_skill_index(skills).trim_end()
     )
+}
+
+/// 删除房间主工作区中的一个技能目录。
+///
+/// 只接受 `.agents/skills` 的直接子目录：名称走 `validate_skill_name`，
+/// 目录本身必须是普通目录（拒绝符号链接），`SKILL.md` 必须是普通文件
+/// （拒绝符号链接），canonicalize 后必须仍是技能根的直接子目录。非技能目录
+/// （缺 `SKILL.md`）与非普通文件一律按不存在处理，防止误删技能根下的任意目录。
+/// 删除使用 `remove_dir_all`，不跟随符号链接；兄弟技能与工作区其他文件
+/// 不受影响。缺失一律按 `技能不存在：{name}` 返回 404。
+pub async fn delete_room_skill(
+    rooms: &RoomStore,
+    room_id: i64,
+    name: &str,
+) -> AppResult<()> {
+    let Some(room) = rooms.get_by_id(room_id).await? else {
+        return Err(AppError::not_found(format!("房间不存在：{room_id}")));
+    };
+    validate_skill_name(name)?;
+    let workspace_dir = room.workspace_dirs.first().cloned().unwrap_or_default();
+    if workspace_dir.is_empty() {
+        return Err(AppError::not_found(format!("技能不存在：{name}")));
+    }
+
+    let skills_dir = Path::new(&workspace_dir).join(SKILLS_DIR);
+    let canonical_skills = tokio::fs::canonicalize(&skills_dir)
+        .await
+        .map_err(|_| AppError::not_found(format!("技能不存在：{name}")))?;
+
+    let skill_dir = skills_dir.join(name);
+    let dir_metadata = tokio::fs::symlink_metadata(&skill_dir)
+        .await
+        .map_err(|_| AppError::not_found(format!("技能不存在：{name}")))?;
+    if dir_metadata.file_type().is_symlink() || !dir_metadata.is_dir() {
+        return Err(AppError::not_found(format!("技能不存在：{name}")));
+    }
+
+    let skill_path = skill_dir.join(SKILL_FILE);
+    let file_metadata = tokio::fs::symlink_metadata(&skill_path)
+        .await
+        .map_err(|_| AppError::not_found(format!("技能不存在：{name}")))?;
+    if file_metadata.file_type().is_symlink() || !file_metadata.is_file() {
+        return Err(AppError::not_found(format!("技能不存在：{name}")));
+    }
+
+    let canonical_dir = tokio::fs::canonicalize(&skill_dir)
+        .await
+        .map_err(|_| AppError::not_found(format!("技能不存在：{name}")))?;
+    if canonical_dir == canonical_skills
+        || !canonical_dir.starts_with(&canonical_skills)
+        || canonical_dir.parent() != Some(canonical_skills.as_path())
+    {
+        return Err(AppError::validation("技能路径超出工作区"));
+    }
+
+    tokio::fs::remove_dir_all(&canonical_dir)
+        .await
+        .map_err(|_| AppError::internal("删除技能失败"))?;
+    Ok(())
 }
 
 /// 读取房间技能并渲染为提示词索引段；失败只记 warn 并返回空串，不阻塞运行。
