@@ -11,7 +11,7 @@ use sqlx::{Row, SqlitePool, Transaction};
 
 use crate::error::AppResult;
 
-pub const LATEST_VERSION: i64 = 37;
+pub const LATEST_VERSION: i64 = 38;
 
 enum Step {
     /// 一段可包含多条语句的 DDL/DML。
@@ -477,6 +477,16 @@ const MIGRATIONS: &[Migration] = &[
         steps: &[Step::AddColumn {
             table: "custom_harnesses",
             column: "auth_methods_json",
+            definition: "TEXT",
+        }],
+    },
+    Migration {
+        // v38：智能体技能绑定白名单。NULL（旧行）= 全部技能，[] = 不注入，
+        // 数组 = 只注入同名技能；编解码在 store 层完成。
+        version: 38,
+        steps: &[Step::AddColumn {
+            table: "agents",
+            column: "skills_json",
             definition: "TEXT",
         }],
     },

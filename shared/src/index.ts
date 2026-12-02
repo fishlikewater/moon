@@ -314,6 +314,11 @@ export interface Agent {
   customHarnessId: number | null;
   /** 智能体独立工作区；null 表示使用房间主工作区。 */
   workspaceDir: string | null;
+  /**
+   * 房间技能绑定：null/缺省表示全部技能，[] 表示不注入，
+   * 数组表示只注入同名技能。
+   */
+  skills?: string[] | null;
   /** epoch 毫秒 */
   createdAt: number;
 }
@@ -529,6 +534,16 @@ export interface RoomSkills {
   truncated: boolean;
   /** `render_skill_index` 渲染结果的字符数，不超过 4096。 */
   indexChars: number;
+}
+
+/** `GET /api/agents/{id}/skills?roomId=` 的响应。 */
+export interface AgentSkills {
+  agentId: number;
+  roomId: number;
+  /** 绑定：null 表示全部技能，[] 表示不注入，数组表示白名单。 */
+  binding: string[] | null;
+  /** 按绑定过滤后的房间技能。 */
+  skills: RoomSkills;
 }
 
 /** `GET /api/rooms/{id}/skills/{name}` 的响应。 */

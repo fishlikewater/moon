@@ -1743,6 +1743,7 @@ mod tests {
             builtin_role: role,
             custom_harness_id: None,
             workspace_dir: None,
+            skills: None,
             created_at: 1,
         }
     }

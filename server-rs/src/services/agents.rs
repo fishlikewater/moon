@@ -5,14 +5,27 @@
 
 use std::sync::Arc;
 
+use serde::Serialize;
 use serde_json::Value;
 
 use crate::domain::agent::{Agent, CreateAgentInput, HarnessKind, ModelConfig, UpdateAgentInput};
 use crate::error::{AppError, AppResult};
 use crate::services::rooms::require_workspace_dir_value;
 use crate::services::sessions::SessionService;
+use crate::services::skills::{self, RoomSkills};
 use crate::services::{parse_id, require_body, require_non_empty_string};
 use crate::store::{AgentStore, ApiProviderStore, CustomHarnessStore, RoomStore};
+
+/// `GET /api/agents/{id}/skills` 的响应：绑定与按绑定过滤后的房间技能。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentSkills {
+    pub agent_id: i64,
+    pub room_id: i64,
+    /// `None` 表示全部技能，`Some([])` 表示不注入，数组表示白名单。
+    pub binding: Option<Vec<String>>,
+    pub skills: RoomSkills,
+}
 
 pub struct AgentService {
     agents: AgentStore,
@@ -51,6 +64,7 @@ impl AgentService {
         let model_config = parse_model_config(body.get("modelConfig"))?;
         let custom_harness_id = parse_custom_harness_ref(body.get("customHarnessId"))?;
         let workspace_dir = parse_agent_workspace(body.get("workspaceDir")).await?;
+        let skills = parse_skills_option(body.get("skills"))?;
         self.validate_harness_binding(harness, custom_harness_id)
             .await?;
         self.validate_provider_ref(harness, model_config.as_ref())
@@ -69,6 +83,7 @@ impl AgentService {
                 builtin_role: None,
                 custom_harness_id,
                 workspace_dir,
+                skills,
             })
             .await
     }
@@ -91,7 +106,7 @@ impl AgentService {
                 .collect();
             if !illegal_keys.is_empty() {
                 return Err(AppError::constraint(
-                    "内置主持人的名称、人设与工作区不可修改，只能调整 harness 与模型配置",
+                    "内置主持人的名称、人设、工作区与技能绑定不可修改，只能调整 harness 与模型配置",
                 ));
             }
             if body.is_empty() {
@@ -125,6 +140,9 @@ impl AgentService {
         }
         if body.contains_key("workspaceDir") {
             patch.workspace_dir = Some(parse_agent_workspace(body.get("workspaceDir")).await?);
+        }
+        if body.contains_key("skills") {
+            patch.skills = Some(parse_skills_option(body.get("skills"))?);
         }
 
         // 以合并后的最终组合做校验：harness 离开 acp 且未显式指定绑定时
@@ -163,6 +181,54 @@ impl AgentService {
         self.validate_provider_ref(effective_harness, final_config)
             .await?;
 
+        let updated = self.agents.update(id, patch).await?;
+        updated.ok_or_else(|| AppError::not_found(format!("智能体不存在：{id}")))
+    }
+
+    /// 读取智能体技能绑定，以及按绑定过滤后的房间技能列表。
+    pub async fn agent_skills(
+        &self,
+        raw_id: &str,
+        raw_room_id: &str,
+    ) -> AppResult<AgentSkills> {
+        let id = parse_id(raw_id)?;
+        let Some(agent) = self.agents.get_by_id(id).await? else {
+            return Err(AppError::not_found(format!("智能体不存在：{id}")));
+        };
+        let room_id = parse_id(raw_room_id)?;
+        let skills = skills::list_room_skills_with_binding(
+            &self.rooms,
+            room_id,
+            agent.skills.as_deref(),
+        )
+        .await?;
+        Ok(AgentSkills {
+            agent_id: id,
+            room_id,
+            binding: agent.skills,
+            skills,
+        })
+    }
+
+    /// 用专用 API 覆盖技能绑定；`skills: null` 表示恢复为全部技能。
+    pub async fn update_skills(&self, raw_id: &str, input: Value) -> AppResult<Agent> {
+        let id = parse_id(raw_id)?;
+        let Some(agent) = self.agents.get_by_id(id).await? else {
+            return Err(AppError::not_found(format!("智能体不存在：{id}")));
+        };
+        if agent.builtin_role.is_some() {
+            return Err(AppError::constraint("内置主持人不能绑定技能"));
+        }
+
+        let body = require_body(input)?;
+        if !body.contains_key("skills") {
+            return Err(AppError::validation("缺少 skills"));
+        }
+        let skills = parse_skills_option(body.get("skills"))?;
+        let patch = UpdateAgentInput {
+            skills: Some(skills),
+            ..UpdateAgentInput::default()
+        };
         let updated = self.agents.update(id, patch).await?;
         updated.ok_or_else(|| AppError::not_found(format!("智能体不存在：{id}")))
     }
@@ -353,6 +419,26 @@ impl AgentService {
                 "modelConfig.apiProviderId 必须是整数或 null",
             )),
         }
+    }
+}
+
+/// 技能绑定三态：缺失或 null 表示全部技能；数组经 trim/去重后作为白名单；
+/// 其他类型拒绝。
+fn parse_skills_option(value: Option<&Value>) -> AppResult<Option<Vec<String>>> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(items)) => {
+            let names = items
+                .iter()
+                .map(|item| {
+                    item.as_str()
+                        .map(str::to_string)
+                        .ok_or_else(|| AppError::validation("skills 必须是字符串数组或 null"))
+                })
+                .collect::<AppResult<Vec<String>>>()?;
+            skills::normalize_skill_binding(&names).map(Some)
+        }
+        Some(_) => Err(AppError::validation("skills 必须是字符串数组或 null")),
     }
 }
 

@@ -58,6 +58,7 @@ impl BuiltinModeratorService {
                 builtin_role: Some(BUILTIN_MODERATOR_ROLE),
                 custom_harness_id: None,
                 workspace_dir: None,
+                skills: None,
             })
             .await
     }

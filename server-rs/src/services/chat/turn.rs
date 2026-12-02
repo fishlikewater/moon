@@ -49,7 +49,9 @@ impl ChatService {
             }
             _ => false,
         };
-        let skill_index = crate::services::skills::room_skill_index(&self.rooms, room.id).await;
+        let skill_index =
+            crate::services::skills::room_skill_index(&self.rooms, room.id, agent.skills.as_deref())
+                .await;
         let prompt = self
             .build_prompt(
                 &room,

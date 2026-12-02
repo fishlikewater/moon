@@ -10,7 +10,7 @@ use crate::domain::now_ms;
 use crate::error::{AppError, AppResult};
 
 pub const AGENT_COLUMNS: &str =
-    "id, name, persona, harness, model_config_json, builtin_role, custom_harness_id, workspace_dir, created_at";
+    "id, name, persona, harness, model_config_json, builtin_role, custom_harness_id, workspace_dir, skills_json, created_at";
 
 #[derive(Debug, Clone)]
 pub struct AgentStore {
@@ -29,10 +29,11 @@ impl AgentStore {
     pub async fn create(&self, input: CreateAgentInput) -> AppResult<Agent> {
         let created_at = now_ms();
         let model_config_json = encode_model_config(input.model_config.as_ref())?;
+        let skills_json = encode_skills(input.skills.as_deref())?;
         let result = sqlx::query(
             "INSERT INTO agents
-               (name, persona, harness, model_config_json, builtin_role, custom_harness_id, workspace_dir, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+               (name, persona, harness, model_config_json, builtin_role, custom_harness_id, workspace_dir, skills_json, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&input.name)
         .bind(&input.persona)
@@ -41,6 +42,7 @@ impl AgentStore {
         .bind(input.builtin_role.map(BuiltinAgentRole::as_str))
         .bind(input.custom_harness_id)
         .bind(&input.workspace_dir)
+        .bind(skills_json)
         .bind(created_at)
         .execute(self.pool())
         .await?;
@@ -54,6 +56,7 @@ impl AgentStore {
             builtin_role: input.builtin_role,
             custom_harness_id: input.custom_harness_id,
             workspace_dir: input.workspace_dir,
+            skills: input.skills,
             created_at,
         })
     }
@@ -126,11 +129,13 @@ impl AgentStore {
         let workspace_dir = patch
             .workspace_dir
             .unwrap_or_else(|| existing.workspace_dir.clone());
+        let skills = patch.skills.unwrap_or_else(|| existing.skills.clone());
+        let skills_json = encode_skills(skills.as_deref())?;
 
         sqlx::query(
             "UPDATE agents
                 SET name = ?, persona = ?, harness = ?, model_config_json = ?, custom_harness_id = ?,
-                    workspace_dir = ?
+                    workspace_dir = ?, skills_json = ?
               WHERE id = ?",
         )
         .bind(&name)
@@ -139,6 +144,7 @@ impl AgentStore {
         .bind(model_config_json)
         .bind(custom_harness_id)
         .bind(&workspace_dir)
+        .bind(skills_json)
         .bind(id)
         .execute(self.pool())
         .await?;
@@ -152,6 +158,7 @@ impl AgentStore {
             builtin_role: existing.builtin_role,
             custom_harness_id,
             workspace_dir,
+            skills,
             created_at: existing.created_at,
         }))
     }
@@ -263,6 +270,7 @@ pub(crate) struct AgentRow {
     builtin_role: Option<String>,
     custom_harness_id: Option<i64>,
     workspace_dir: Option<String>,
+    skills_json: Option<String>,
     created_at: i64,
 }
 
@@ -283,6 +291,7 @@ pub(crate) fn map_agent_row(row: AgentRow) -> AppResult<Agent> {
             .and_then(BuiltinAgentRole::parse),
         custom_harness_id: row.custom_harness_id,
         workspace_dir: row.workspace_dir,
+        skills: decode_skills(row.skills_json.as_deref())?,
         created_at: row.created_at,
     })
 }
@@ -303,6 +312,27 @@ pub fn decode_model_config(raw: Option<&str>) -> AppResult<Option<ModelConfig>> 
             AppError::with_source(
                 crate::error::ErrorCode::InternalError,
                 "agents.model_config_json 不是合法 JSON 对象",
+                error,
+            )
+        })
+}
+
+pub fn encode_skills(skills: Option<&[String]>) -> AppResult<Option<String>> {
+    skills
+        .map(|value| serde_json::to_string(value).map_err(AppError::from))
+        .transpose()
+}
+
+pub fn decode_skills(raw: Option<&str>) -> AppResult<Option<Vec<String>>> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    serde_json::from_str::<Vec<String>>(raw)
+        .map(Some)
+        .map_err(|error| {
+            AppError::with_source(
+                crate::error::ErrorCode::InternalError,
+                "agents.skills_json 不是合法 JSON 数组",
                 error,
             )
         })

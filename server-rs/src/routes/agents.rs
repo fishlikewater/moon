@@ -1,15 +1,17 @@
 //! 智能体路由。
 
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, patch};
 use axum::{Json, Router};
+use serde::Deserialize;
 
 use crate::domain::agent::Agent;
 use crate::domain::room::Room;
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::routes::parse_json_body;
+use crate::services::agents::AgentSkills;
 use crate::AppState;
 
 pub fn router() -> Router<AppState> {
@@ -20,9 +22,19 @@ pub fn router() -> Router<AppState> {
             patch(update_agent).delete(delete_agent),
         )
         .route(
+            "/api/agents/{id}/skills",
+            get(get_agent_skills).put(update_agent_skills),
+        )
+        .route(
             "/api/agents/{id}/direct-chat",
             get(get_direct_chat).post(create_direct_chat),
         )
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AgentSkillsQuery {
+    room_id: Option<String>,
 }
 
 /// 只读查询：智能体已有直聊时返回房间，否则 404（渲染路径不产生写操作）。
@@ -54,6 +66,29 @@ async fn create_direct_chat(
 
 async fn list_agents(State(state): State<AppState>) -> AppResult<Json<Vec<Agent>>> {
     Ok(Json(state.agent_service.list().await?))
+}
+
+async fn get_agent_skills(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<AgentSkillsQuery>,
+) -> AppResult<Json<AgentSkills>> {
+    let room_id = query
+        .room_id
+        .ok_or_else(|| AppError::validation("缺少 roomId"))?;
+    Ok(Json(state.agent_service.agent_skills(&id, &room_id).await?))
+}
+
+async fn update_agent_skills(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> AppResult<Json<Agent>> {
+    let agent = state
+        .agent_service
+        .update_skills(&id, parse_json_body(&body)?)
+        .await?;
+    Ok(Json(agent))
 }
 
 async fn create_agent(

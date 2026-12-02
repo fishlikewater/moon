@@ -395,7 +395,12 @@ impl ChatService {
         let instruction_chars = instruction.chars().count();
         let available_budget =
             usize::try_from(settings.context_budget_chars).unwrap_or(0);
-        let skill_index = crate::services::skills::room_skill_index(&self.rooms, room_id).await;
+        let skill_index = crate::services::skills::room_skill_index(
+            &self.rooms,
+            room_id,
+            agent.skills.as_deref(),
+        )
+        .await;
         let skill_index_chars = skill_index.chars().count();
         let digest_budget = DIGEST_MAX_CHARS.min(
             available_budget

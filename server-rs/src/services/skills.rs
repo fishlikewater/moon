@@ -3,6 +3,7 @@
 //! 技能根严格取房间主工作区 `workspace_dirs[0]`，不合并成员工作区或附加目录。
 //! 扫描与读取都 fail closed：符号链接、非目录、不可读项与越界路径一律跳过或拒绝。
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -74,6 +75,19 @@ pub struct SkillContent {
 
 /// 列出房间主工作区的技能；缺工作区或缺技能目录时返回 200 空态。
 pub async fn list_room_skills(rooms: &RoomStore, room_id: i64) -> AppResult<RoomSkills> {
+    list_room_skills_with_binding(rooms, room_id, None).await
+}
+
+/// 按智能体绑定列出房间技能。
+///
+/// `binding` 为 `None` 时返回全部；`Some([])` 不返回任何技能；
+/// `Some(names)` 只保留同名技能。过滤发生在排序与截断之前，
+/// 因此绑定不会因为 20 条 / 4096 字符上限被挤掉。
+pub async fn list_room_skills_with_binding(
+    rooms: &RoomStore,
+    room_id: i64,
+    binding: Option<&[String]>,
+) -> AppResult<RoomSkills> {
     let Some(room) = rooms.get_by_id(room_id).await? else {
         return Err(AppError::not_found(format!("房间不存在：{room_id}")));
     };
@@ -87,6 +101,10 @@ pub async fn list_room_skills(rooms: &RoomStore, room_id: i64) -> AppResult<Room
     } else {
         Vec::new()
     };
+    if let Some(binding) = binding {
+        let allowed: HashSet<&str> = binding.iter().map(String::as_str).collect();
+        discovered.retain(|skill| allowed.contains(skill.name.as_str()));
+    }
     let total = discovered.len();
     discovered.sort_by(|left, right| {
         left.name
@@ -204,8 +222,14 @@ pub fn format_skill_index_section(skills: &[SkillSummary]) -> String {
 }
 
 /// 读取房间技能并渲染为提示词索引段；失败只记 warn 并返回空串，不阻塞运行。
-pub async fn room_skill_index(rooms: &RoomStore, room_id: i64) -> String {
-    match list_room_skills(rooms, room_id).await {
+///
+/// `binding` 语义同 `list_room_skills_with_binding`；空结果渲染为空串。
+pub async fn room_skill_index(
+    rooms: &RoomStore,
+    room_id: i64,
+    binding: Option<&[String]>,
+) -> String {
+    match list_room_skills_with_binding(rooms, room_id, binding).await {
         Ok(room_skills) => format_skill_index_section(&room_skills.skills),
         Err(error) => {
             tracing::warn!(
@@ -217,6 +241,31 @@ pub async fn room_skill_index(rooms: &RoomStore, room_id: i64) -> String {
             String::new()
         }
     }
+}
+
+/// 归一化智能体技能绑定：trim、校验、去重保序，最多 20 个。
+pub fn normalize_skill_binding(names: &[String]) -> AppResult<Vec<String>> {
+    let mut normalized: Vec<String> = Vec::new();
+    for raw in names {
+        let name = raw.trim();
+        if name.is_empty() {
+            return Err(AppError::validation("技能名称不能为空"));
+        }
+        if name.len() > 128
+            || !name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+        {
+            return Err(AppError::validation(format!("技能名称非法：{name}")));
+        }
+        if !normalized.iter().any(|existing| existing == name) {
+            normalized.push(name.to_string());
+        }
+    }
+    if normalized.len() > MAX_SKILLS {
+        return Err(AppError::validation("最多绑定 20 个技能"));
+    }
+    Ok(normalized)
 }
 
 fn skill_index_line(skill: &SkillSummary) -> String {
@@ -438,5 +487,48 @@ mod tests {
     #[test]
     fn empty_skill_index_section_is_empty_string() {
         assert_eq!(format_skill_index_section(&[]), "");
+    }
+
+    #[test]
+    fn normalize_skill_binding_trims_and_dedups_in_order() {
+        let names = vec![
+            " alpha ".to_string(),
+            "beta".to_string(),
+            "alpha".to_string(),
+            "a.b_c-d".to_string(),
+        ];
+        assert_eq!(
+            normalize_skill_binding(&names).unwrap(),
+            vec!["alpha", "beta", "a.b_c-d"]
+        );
+        assert_eq!(normalize_skill_binding(&[]).unwrap(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn normalize_skill_binding_rejects_empty_and_illegal_names() {
+        let empty = normalize_skill_binding(&["  ".to_string()]).unwrap_err();
+        assert_eq!(empty.code.as_str(), "VALIDATION_FAILED");
+        assert_eq!(empty.message, "技能名称不能为空");
+
+        for raw in ["a/b", "a b", "../escape", "技能", &"x".repeat(129)] {
+            let error = normalize_skill_binding(&[raw.to_string()]).unwrap_err();
+            assert_eq!(error.code.as_str(), "VALIDATION_FAILED");
+            assert_eq!(error.message, format!("技能名称非法：{raw}"));
+        }
+    }
+
+    #[test]
+    fn normalize_skill_binding_caps_after_dedup_at_twenty() {
+        let names: Vec<String> = (0..21).map(|index| format!("skill-{index}")).collect();
+        let error = normalize_skill_binding(&names).unwrap_err();
+        assert_eq!(error.code.as_str(), "VALIDATION_FAILED");
+        assert_eq!(error.message, "最多绑定 20 个技能");
+
+        // 重复项先去重，去重后不超过 20 项时仍可接受。
+        let repeated: Vec<String> = (0..21).map(|_| "alpha".to_string()).collect();
+        assert_eq!(
+            normalize_skill_binding(&repeated).unwrap(),
+            vec!["alpha"]
+        );
     }
 }

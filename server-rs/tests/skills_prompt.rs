@@ -88,6 +88,26 @@ async fn send_message(app: &TestApp, room_id: i64, content: &str) {
     assert_eq!(response.status, StatusCode::ACCEPTED, "{:?}", response.body);
 }
 
+async fn create_agent_with_skills(
+    app: &TestApp,
+    name: &str,
+    skills: serde_json::Value,
+) -> i64 {
+    let response = post(
+        app,
+        "/api/agents",
+        json!({
+            "name": name,
+            "persona": format!("{name} 的人设"),
+            "harness": "fake",
+            "skills": skills,
+        }),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::CREATED, "{:?}", response.body);
+    response.body["id"].as_i64().unwrap()
+}
+
 #[tokio::test]
 async fn room_chat_prompt_contains_skill_index() {
     let (factory, inputs) = recording_factory();
@@ -238,6 +258,87 @@ async fn context_preview_counts_skill_index() {
     assert_eq!(without_effective, 0, "无技能无历史时不应占用字符");
     assert_eq!(with_effective, section_chars);
     assert_eq!(with_effective - without_effective, section_chars);
+}
+
+#[tokio::test]
+async fn agent_binding_limits_skill_index_to_bound_skill() {
+    let (factory, inputs) = recording_factory();
+    let app = setup_with_adapter(Some(factory)).await;
+    let agent_id = create_agent_with_skills(&app, "绑定助手", json!(["beta"])).await;
+    let workspace = app.dir.path().join("binding-prompt-workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    write_skill(&workspace, "alpha", "Alpha desc");
+    let beta_path = write_skill(&workspace, "beta", "Beta desc");
+    let room_id = create_workspace_room(&app, &workspace, &[agent_id], "mentions").await;
+
+    send_message(&app, room_id, "@绑定助手 你好").await;
+    wait_for_runs(&app, room_id, 1).await;
+
+    let captured = inputs.lock().unwrap();
+    let prompt = &captured[0].prompt;
+    assert_eq!(
+        prompt.matches(SKILL_INDEX_HEADER).count(),
+        1,
+        "绑定索引段应只出现一次：{prompt}"
+    );
+    assert!(
+        prompt.contains(&format!("- beta: Beta desc ({beta_path})")),
+        "绑定技能应出现在索引中：{prompt}"
+    );
+    assert!(
+        !prompt.contains("- alpha:"),
+        "未绑定技能不得进入索引：{prompt}"
+    );
+}
+
+#[tokio::test]
+async fn empty_binding_injects_no_skill_index() {
+    let (factory, inputs) = recording_factory();
+    let app = setup_with_adapter(Some(factory)).await;
+    let agent_id = create_agent_with_skills(&app, "空绑定助手", json!([])).await;
+    let workspace = app.dir.path().join("empty-binding-workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    write_skill(&workspace, "alpha", "Alpha desc");
+    let room_id = create_workspace_room(&app, &workspace, &[agent_id], "mentions").await;
+
+    send_message(&app, room_id, "@空绑定助手 你好").await;
+    wait_for_runs(&app, room_id, 1).await;
+
+    let captured = inputs.lock().unwrap();
+    let prompt = &captured[0].prompt;
+    assert!(
+        !prompt.contains(SKILL_INDEX_HEADER),
+        "[] 绑定不得注入索引：{prompt}"
+    );
+    assert!(!prompt.contains("- alpha:"), "[] 绑定不得注入技能：{prompt}");
+}
+
+#[tokio::test]
+async fn context_preview_counts_only_bound_skill() {
+    let app = setup_with_adapter(None).await;
+    let agent_id = create_agent_with_skills(&app, "绑定预览助手", json!(["beta"])).await;
+
+    let workspace = app.dir.path().join("binding-preview-workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    write_skill(&workspace, "alpha", "Alpha desc");
+    let beta_path = write_skill(&workspace, "beta", "Beta desc");
+    let room_id = create_workspace_room(&app, &workspace, &[agent_id], "mentions").await;
+
+    let preview = get(
+        &app,
+        &format!("/api/rooms/{room_id}/context?agentId={agent_id}&instruction=hi"),
+    )
+    .await;
+    assert_eq!(preview.status, StatusCode::OK, "{:?}", preview.body);
+
+    let beta_section = format!("{SKILL_INDEX_HEADER}\n- beta: Beta desc ({beta_path})");
+    let beta_chars = beta_section.chars().count() as u64;
+    let effective = preview.body["effectiveChars"].as_u64().unwrap();
+    assert_eq!(
+        effective, beta_chars,
+        "预览 effectiveChars 只计绑定技能段：{}",
+        preview.body
+    );
 }
 
 /// 覆盖 skip_room_context 路径：轮次评审这类自带完整上下文的指令也要前置索引。

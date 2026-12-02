@@ -84,6 +84,9 @@ pub struct Agent {
     pub custom_harness_id: Option<i64>,
     /// 智能体独立工作区；`None` 表示使用房间主工作区。
     pub workspace_dir: Option<String>,
+    /// 房间技能绑定：`None` 表示全部技能，`Some([])` 表示不注入，
+    /// `Some(names)` 表示只注入同名技能。
+    pub skills: Option<Vec<String>>,
     pub created_at: i64,
 }
 
@@ -97,6 +100,8 @@ pub struct CreateAgentInput {
     pub builtin_role: Option<BuiltinAgentRole>,
     pub custom_harness_id: Option<i64>,
     pub workspace_dir: Option<String>,
+    /// `None` 表示不限制技能（全部注入）。
+    pub skills: Option<Vec<String>>,
 }
 
 /// 局部更新：未传入的字段保持原值，`model_config` / `custom_harness_id` /
@@ -109,4 +114,6 @@ pub struct UpdateAgentInput {
     pub model_config: Option<Option<ModelConfig>>,
     pub custom_harness_id: Option<Option<i64>>,
     pub workspace_dir: Option<Option<String>>,
+    /// 三态：未传保持原值；`Some(None)` 清空为全部；`Some(Some(names))` 覆盖。
+    pub skills: Option<Option<Vec<String>>>,
 }

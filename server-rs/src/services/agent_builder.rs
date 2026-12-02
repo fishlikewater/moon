@@ -123,6 +123,7 @@ impl AgentBuilderService {
             builtin_role: None,
             custom_harness_id: None,
             workspace_dir: None,
+            skills: None,
             created_at: now_ms(),
         };
 

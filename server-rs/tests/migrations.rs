@@ -611,3 +611,57 @@ async fn v36_adds_usage_snapshot_columns_and_price_table_and_replays() {
     assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
     db.close().await;
 }
+
+/// v38：agents.skills_json 只追加可空列；旧行保持 NULL（全部技能），
+/// 回退版本号后可安全重放。
+#[tokio::test]
+async fn v38_adds_agent_skills_json_and_keeps_legacy_rows_null() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v37-agents.db");
+    let db = Db::open(&path).await.unwrap();
+    sqlx::raw_sql(
+        r#"
+        INSERT INTO agents (name, persona, harness, created_at)
+        VALUES ('旧成员', '人设', 'fake', 1);
+
+        ALTER TABLE agents DROP COLUMN skills_json;
+        PRAGMA user_version = 37;
+        "#,
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    db.close().await;
+
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+
+    let columns: Vec<String> = sqlx::query("PRAGMA table_info(agents)")
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String, _>("name"))
+        .collect();
+    assert!(
+        columns.contains(&"skills_json".to_string()),
+        "v38 应给 agents 加 skills_json 列：{columns:?}"
+    );
+
+    let skills: Option<String> =
+        sqlx::query_scalar("SELECT skills_json FROM agents WHERE name = '旧成员'")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(skills, None, "旧智能体绑定应为 NULL（全部技能）");
+
+    // 幂等：回退到 v37 后重新打开，同一迁移可重放。
+    sqlx::raw_sql("PRAGMA user_version = 37;")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    db.close().await;
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+    db.close().await;
+}

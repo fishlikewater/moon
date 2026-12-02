@@ -448,7 +448,8 @@ impl RoomStore {
     pub async fn list_members(&self, room_id: i64) -> AppResult<Vec<Agent>> {
         let rows = sqlx::query_as::<_, AgentRow>(&format!(
             "SELECT a.id, a.name, a.persona, a.harness, a.model_config_json,
-                    a.builtin_role, a.custom_harness_id, a.workspace_dir, a.created_at
+                    a.builtin_role, a.custom_harness_id, a.workspace_dir, a.skills_json,
+                    a.created_at
                FROM room_members m
                JOIN agents a ON a.id = m.agent_id
               WHERE m.room_id = ?
