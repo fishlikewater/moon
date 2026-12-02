@@ -558,6 +558,28 @@ function applyEvent(
     };
   }
 
+  if (event.type === "message_deleted") {
+    // 静默运行的占位回复已由服务端撤回：移除消息并清掉对应运行态，
+    // 避免空气泡与幽灵「运行中」。
+    const deletedRunId =
+      event.runId ?? state.runIdByMessageId[event.messageId] ?? null;
+    const activeRuns = { ...state.activeRuns };
+    if (deletedRunId !== null) {
+      delete activeRuns[deletedRunId];
+    }
+    const runIdByMessageId = { ...state.runIdByMessageId };
+    delete runIdByMessageId[event.messageId];
+    return {
+      state: {
+        ...state,
+        messages: state.messages.filter((item) => item.id !== event.messageId),
+        activeRuns,
+        runIdByMessageId,
+      },
+      effects: [],
+    };
+  }
+
   // message_final：progress 只落定阶段消息；reply 才结束整个运行。
   const finishedRunId =
     event.message.runId ?? state.runIdByMessageId[event.message.id] ?? null;

@@ -1,7 +1,10 @@
 //! 运行入口、队列恢复与主持人/协作编排。
 
 use super::*;
-use super::speech::{plan_mention_speech, plan_no_mention_speech, NoMentionPlan, SpeechPlan};
+use super::speech::{
+    plan_mention_speech, plan_no_mention_speech, NoMentionPlan, SpeechBatchRef, SpeechPlan,
+    SpeechTurn, AUTO_TURNS, MAX_TURNS_PER_AGENT, MAX_TURNS_PER_PLAN,
+};
 
 use crate::domain::agent::AgentStatus;
 
@@ -126,6 +129,19 @@ impl ChatService {
         } else {
             match room.no_mention_mode {
                 RoomNoMentionMode::Mentioned => {
+                    // 无 @ 不产生运行；落一条提示，避免用户误以为消息丢失。
+                    let NoMentionPlan::Plan(plan) = plan_no_mention_speech(
+                        &room,
+                        &members,
+                        instruction.clone(),
+                        user_message.id,
+                    ) else {
+                        return Ok(HandleUserMessageResult {
+                            user_message,
+                            idempotent_replay: false,
+                        });
+                    };
+                    self.execute_speech_plan(&room, plan, user_message.id).await?;
                     return Ok(HandleUserMessageResult {
                         user_message,
                         idempotent_replay: false,
@@ -205,7 +221,7 @@ impl ChatService {
             }
         };
 
-        self.execute_speech_plan(&room, plan).await?;
+        self.execute_speech_plan(&room, plan, user_message.id).await?;
         Ok(HandleUserMessageResult {
             user_message,
             idempotent_replay: false,
@@ -216,52 +232,74 @@ impl ChatService {
     /// 队列取消返回 `Ok(None)`，属于用户主动撤回，不记失败日志。
     fn enqueue_run(
         self: &Arc<Self>,
-        room: Room,
+        room_id: i64,
         agent: Agent,
         instruction: String,
         options: RunAgentOptions,
     ) {
+        let batch = options.speech_batch;
         // 在 spawn 前同步预留 ticket：同一消息处理函数内多次入队、以及
         // 连续的 HTTP 发言都按观察顺序排队，不受 tokio 调度顺序影响。
-        let ticket = self.queue.reserve(room.id);
+        let ticket = self.queue.reserve(room_id);
         let service = Arc::clone(self);
         tokio::spawn(async move {
-            match service
+            let result = service
                 .run_agent_queued(
-                    room.id,
+                    room_id,
                     &agent,
                     &instruction,
                     None,
                     options,
                     Some(ticket),
                 )
-                .await
-            {
-                Ok(_) => {}
-                Err(error) => {
-                    tracing::error!(
-                        event = "agent_run_failed",
-                        room_id = room.id,
-                        agent_id = agent.id,
-                        error = %error.message,
-                        "agent run failed before completion"
-                    );
-                }
+                .await;
+            let outcome = match &result {
+                Ok(Some(run)) if run.silent => SpeechTurnOutcome::Silent,
+                Ok(Some(run)) if run.status == RunStatus::Succeeded => SpeechTurnOutcome::Spoke,
+                Ok(Some(_)) => SpeechTurnOutcome::Failed,
+                Ok(None) => SpeechTurnOutcome::Cancelled,
+                Err(_) => SpeechTurnOutcome::Failed,
+            };
+            if let Err(error) = &result {
+                tracing::error!(
+                    event = "agent_run_failed",
+                    room_id,
+                    agent_id = agent.id,
+                    error = %error.message,
+                    "agent run failed before completion"
+                );
             }
+            service.record_speech_turn(batch, outcome).await;
         });
     }
 
-    /// 执行发言计划：先落暂停等提示，再按顺序入队每个发言。
+    /// 执行发言计划：应用额度、先落提示，再按顺序入队前 5 条；
+    /// 前 5 条全部结束后暂停队列并放行余下（等待用户逐条继续）。
     async fn execute_speech_plan(
         self: &Arc<Self>,
         room: &Room,
-        plan: SpeechPlan,
+        mut plan: SpeechPlan,
+        trigger_message_id: i64,
     ) -> AppResult<()> {
+        let dropped = plan.apply_quota();
+        if dropped > 0 {
+            self.post_system_message(
+                room.id,
+                &format!(
+                    "本次发言超过额度（每人最多 {MAX_TURNS_PER_AGENT} 条、共 {MAX_TURNS_PER_PLAN} 条），已省略 {dropped} 条"
+                ),
+                None,
+                None,
+                None,
+            )
+            .await?;
+        }
         tracing::debug!(
             event = "speech_plan",
             room_id = room.id,
             trigger = ?plan.trigger,
             turns = plan.turns.len(),
+            dropped,
             notices = plan.notices.len(),
             "executing speech plan"
         );
@@ -269,10 +307,131 @@ impl ChatService {
             self.post_system_message(room.id, notice, None, None, None)
                 .await?;
         }
+        let total = plan.turns.len();
+        if total == 0 {
+            return Ok(());
+        }
+        let auto_turns = total.min(AUTO_TURNS);
+        let mut pending = plan.turns.split_off(auto_turns);
+        for (index, turn) in plan.turns.iter_mut().enumerate() {
+            turn.options.speech_batch = Some(SpeechBatchRef {
+                batch_id: trigger_message_id,
+                index: index + 1,
+                total,
+            });
+        }
+        for (offset, turn) in pending.iter_mut().enumerate() {
+            turn.options.speech_batch = Some(SpeechBatchRef {
+                batch_id: trigger_message_id,
+                index: auto_turns + offset + 1,
+                total,
+            });
+        }
+        self.begin_speech_batch(trigger_message_id, room.id, total, auto_turns, pending);
         for turn in plan.turns {
-            self.enqueue_run(room.clone(), turn.agent, turn.instruction, turn.options);
+            self.enqueue_run(room.id, turn.agent, turn.instruction, turn.options);
         }
         Ok(())
+    }
+
+    /// 登记一次发言计划的批次统计与待放行任务。
+    fn begin_speech_batch(
+        &self,
+        batch_id: i64,
+        room_id: i64,
+        total: usize,
+        auto_turns: usize,
+        pending: Vec<SpeechTurn>,
+    ) {
+        self.speech_batches
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(
+                batch_id,
+                SpeechBatchState {
+                    room_id,
+                    total,
+                    auto_turns,
+                    finished: 0,
+                    silent: 0,
+                    failed: 0,
+                    pending,
+                },
+            );
+    }
+
+    /// 汇报计划内一次运行的结果：前 5 条结束后暂停并入队余下；
+    /// 全部静默时落「本轮无人接话」。
+    async fn record_speech_turn(
+        self: &Arc<Self>,
+        batch: Option<SpeechBatchRef>,
+        outcome: SpeechTurnOutcome,
+    ) {
+        let Some(batch) = batch else {
+            return;
+        };
+        let (room_id, pending, completed) = {
+            let mut batches = self
+                .speech_batches
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            let Some(state) = batches.get_mut(&batch.batch_id) else {
+                // 批次已完成并移除：忽略重复/迟到汇报。
+                return;
+            };
+            state.finished += 1;
+            match outcome {
+                SpeechTurnOutcome::Silent => state.silent += 1,
+                SpeechTurnOutcome::Failed | SpeechTurnOutcome::Cancelled => state.failed += 1,
+                SpeechTurnOutcome::Spoke => {}
+            }
+            let room_id = state.room_id;
+            let pending = if state.finished >= state.auto_turns {
+                std::mem::take(&mut state.pending)
+            } else {
+                Vec::new()
+            };
+            let completed = if state.finished >= state.total {
+                let all_silent = state.silent == state.total && state.failed == 0;
+                batches.remove(&batch.batch_id);
+                Some(all_silent)
+            } else {
+                None
+            };
+            (room_id, pending, completed)
+        };
+        if !pending.is_empty() {
+            // 前 5 条已全部结束：先暂停队列，再放行余下任务；它们会停在闸门前。
+            // 持久化失败属于存储异常，降级为按队列顺序继续执行并告警。
+            if let Err(error) = self.queue.set_paused(room_id, true).await {
+                tracing::warn!(
+                    event = "speech_quota_pause_failed",
+                    room_id,
+                    error = %error.message,
+                    "speech quota pause failed"
+                );
+            }
+            for turn in pending {
+                self.enqueue_run(room_id, turn.agent, turn.instruction, turn.options);
+            }
+        }
+        let Some(all_silent) = completed else {
+            return;
+        };
+        if !all_silent {
+            return;
+        }
+        if let Err(error) = self
+            .post_system_message(room_id, "本轮无人接话", None, None, None)
+            .await
+        {
+            tracing::warn!(
+                event = "speech_silent_notice_failed",
+                room_id,
+                error = %error.message,
+                "speech silent notice failed"
+            );
+        }
     }
 
     /// 在房间串行队列中执行一次运行；排队阶段被取消时返回 `Ok(None)`。

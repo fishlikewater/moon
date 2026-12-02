@@ -5,7 +5,7 @@ mod common;
 use std::time::Duration;
 
 use axum::http::StatusCode;
-use common::{create_room, get, post, setup, TestApp};
+use common::{create_room, get, patch, post, setup, TestApp};
 use futures_util::StreamExt;
 use moon_server::{build_app, AppState};
 use serde_json::{json, Value};
@@ -39,6 +39,15 @@ async fn reply_persists_and_rejects_cross_room_or_unknown_target() {
     let app = setup().await;
     let room = create_room(&app, "回复房", &[]).await;
     let room_id = room["id"].as_i64().unwrap();
+    // `all` 且无成员：不产生运行，也不落 mentioned 的未点名提示，
+    // 让本用例只验证回复引用本身的持久化与边界。
+    let patched = patch(
+        &app,
+        &format!("/api/rooms/{room_id}"),
+        json!({ "noMentionMode": "all" }),
+    )
+    .await;
+    assert_eq!(patched.status, StatusCode::OK, "{:?}", patched.body);
     let other_room = create_room(&app, "另一间房", &[]).await;
     let other_room_id = other_room["id"].as_i64().unwrap();
 
@@ -96,6 +105,14 @@ async fn cleanup_keeps_reply_reference_when_target_removed() {
     let app = setup().await;
     let room = create_room(&app, "引用清理房", &[]).await;
     let room_id = room["id"].as_i64().unwrap();
+    // `all` 且无成员：避免未点名提示参与 keepRecent 计数。
+    let patched = patch(
+        &app,
+        &format!("/api/rooms/{room_id}"),
+        json!({ "noMentionMode": "all" }),
+    )
+    .await;
+    assert_eq!(patched.status, StatusCode::OK, "{:?}", patched.body);
     let original = send_message(&app, room_id, json!({ "content": "将被删除" })).await;
     let original_id = original["id"].as_i64().unwrap();
     send_message(

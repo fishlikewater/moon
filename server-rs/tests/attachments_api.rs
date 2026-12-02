@@ -506,7 +506,8 @@ async fn cleanup_removes_attachment_rows_and_files_only_for_chat_messages() {
     )
     .await;
     assert_eq!(response.status, StatusCode::OK, "{:?}", response.body);
-    assert_eq!(response.body["deleted"], 1);
+    // 用户消息 + mentioned 模式的未点名系统提示，均为纯聊天消息。
+    assert_eq!(response.body["deleted"], 2);
     assert_eq!(response.body["attachmentsDeleted"], 1);
     assert!(
         !Path::new(chat_path.as_str()).exists(),

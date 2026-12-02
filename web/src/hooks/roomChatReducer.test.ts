@@ -229,6 +229,67 @@ describe("roomChatReducer / 运行生命周期", () => {
     expect(result.effects).toEqual([{ kind: "refresh", target: "queue" }]);
   });
 
+  it("message_deleted 移除占位消息与对应运行态", () => {
+    let state = apply(
+      initialRoomChatState,
+      eventAction(
+        {
+          type: "run_started",
+          roomId: ROOM,
+          runId: 41,
+          agentId: 7,
+          messageId: 1,
+          message: message({ id: 1, seq: 1, runId: 41 }),
+        },
+        true,
+        1_000,
+      ),
+    );
+    expect(state.activeRuns[41]).toBeDefined();
+
+    state = apply(
+      state,
+      eventAction({
+        type: "message_deleted",
+        roomId: ROOM,
+        messageId: 1,
+        runId: 41,
+      }),
+    );
+
+    expect(state.messages).toEqual([]);
+    expect(state.activeRuns[41]).toBeUndefined();
+    expect(state.runIdByMessageId[1]).toBeUndefined();
+  });
+
+  it("message_deleted 缺少 runId 时仍按消息映射清理运行态", () => {
+    let state = apply(
+      initialRoomChatState,
+      eventAction({
+        type: "run_started",
+        roomId: ROOM,
+        runId: 42,
+        agentId: 7,
+        messageId: 2,
+        message: message({ id: 2, seq: 2, runId: 42 }),
+      }),
+    );
+
+    state = apply(
+      state,
+      eventAction({
+        type: "message_deleted",
+        roomId: ROOM,
+        messageId: 2,
+        runId: null,
+      }),
+    );
+
+    expect(state.messages).toEqual([]);
+    expect(state.activeRuns[42]).toBeUndefined();
+    expect(state.runIdByMessageId[2]).toBeUndefined();
+  });
+
   it("progress 终态不结束运行，reply 终态结束并按 now 记录耗时", () => {
     const start = message({ id: 1, seq: 1, runId: 41 });
     let state = apply(

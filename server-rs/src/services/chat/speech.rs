@@ -8,6 +8,24 @@ use crate::domain::room::{Room, RoomNoMentionMode, RoomType};
 
 use super::{moderator_chat_options, RunAgentOptions};
 
+/// 单次发言计划中同一成员的最大条数。
+pub(crate) const MAX_TURNS_PER_AGENT: usize = 3;
+/// 单次发言计划的最大条数。
+pub(crate) const MAX_TURNS_PER_PLAN: usize = 10;
+/// 计划中前多少条自动执行；其余等待用户继续放行。
+pub(crate) const AUTO_TURNS: usize = 5;
+
+/// 计划内一次发言的批次定位；队列卡显示「第 k/n 位」。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SpeechBatchRef {
+    /// 触发本次计划的用户消息 id。
+    pub batch_id: i64,
+    /// 从 1 开始的计划内序号。
+    pub index: usize,
+    /// 计划总条数（额度应用后）。
+    pub total: usize,
+}
+
 /// 一次用户消息触发发言的来源。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SpeechTrigger {
@@ -52,6 +70,24 @@ impl SpeechPlan {
             turns: Vec::new(),
             notices: Vec::new(),
         }
+    }
+
+    /// 应用单次计划额度：同一成员最多 3 条、总数最多 10 条；
+    /// 保持既有顺序，返回被丢弃的条数。
+    pub(crate) fn apply_quota(&mut self) -> usize {
+        let before = self.turns.len();
+        let mut per_agent: std::collections::HashMap<i64, usize> =
+            std::collections::HashMap::new();
+        self.turns.retain(|turn| {
+            let kept = per_agent.entry(turn.agent.id).or_insert(0);
+            if *kept >= MAX_TURNS_PER_AGENT {
+                return false;
+            }
+            *kept += 1;
+            true
+        });
+        self.turns.truncate(MAX_TURNS_PER_PLAN);
+        before - self.turns.len()
     }
 }
 
@@ -101,7 +137,10 @@ pub(crate) fn plan_no_mention_speech(
 
     match room.no_mention_mode {
         RoomNoMentionMode::Mentioned => {
-            NoMentionPlan::Plan(SpeechPlan::empty(SpeechTrigger::Mention))
+            let mut plan = SpeechPlan::empty(SpeechTrigger::Mention);
+            plan.notices
+                .push("未点名成员，本次消息不会触发回复".to_string());
+            NoMentionPlan::Plan(plan)
         }
         RoomNoMentionMode::All => {
             let mut partners: Vec<Agent> = members
@@ -296,6 +335,7 @@ mod tests {
             "按成员 id 升序并排除主持人"
         );
         assert!(plan.turns.iter().all(|turn| !turn.options.moderator_chat));
+        assert!(plan.notices.is_empty(), "all 广播不应产生未点名提示");
     }
 
     #[test]
@@ -340,6 +380,52 @@ mod tests {
         member
     }
 
+    fn turn(member: Agent) -> SpeechTurn {
+        SpeechTurn {
+            agent: member,
+            instruction: "指令".to_string(),
+            options: RunAgentOptions::default(),
+        }
+    }
+
+    #[test]
+    fn quota_limits_per_agent_and_total() {
+        let mut per_agent = SpeechPlan {
+            trigger: SpeechTrigger::Mention,
+            turns: (0..4).map(|_| turn(agent(1, "甲"))).collect(),
+            notices: Vec::new(),
+        };
+        assert_eq!(per_agent.apply_quota(), 1);
+        assert_eq!(per_agent.turns.len(), MAX_TURNS_PER_AGENT, "同一成员最多 3 条");
+
+        let mut wide = SpeechPlan {
+            trigger: SpeechTrigger::Broadcast,
+            turns: (0..11).map(|id| turn(agent(id + 1, "成员"))).collect(),
+            notices: Vec::new(),
+        };
+        assert_eq!(wide.apply_quota(), 1);
+        assert_eq!(wide.turns.len(), MAX_TURNS_PER_PLAN, "单次计划最多 10 条");
+        assert_eq!(wide.turns[0].agent.id, 1);
+        assert_eq!(wide.turns[9].agent.id, 10);
+    }
+
+    #[test]
+    fn mentioned_mode_posts_unmentioned_notice() {
+        let room = plan_room(RoomNoMentionMode::Mentioned);
+        let plan = expect_plan(plan_no_mention_speech(
+            &room,
+            &[agent(1, "甲")],
+            "普通消息".to_string(),
+            15,
+        ));
+        assert_eq!(plan.trigger, SpeechTrigger::Mention);
+        assert!(plan.turns.is_empty());
+        assert_eq!(
+            plan.notices,
+            vec!["未点名成员，本次消息不会触发回复".to_string()]
+        );
+    }
+
     #[test]
     fn direct_and_moderator_plans_have_single_turn() {
         let mut direct_room = plan_room(RoomNoMentionMode::Mentioned);
@@ -354,6 +440,7 @@ mod tests {
         assert_eq!(direct.turns.len(), 1);
         assert_eq!(direct.turns[0].agent.id, 5);
         assert!(!direct.turns[0].options.moderator_chat);
+        assert!(direct.notices.is_empty(), "直聊不应产生未点名提示");
 
         let group = plan_room(RoomNoMentionMode::Moderator);
         let moderator_plan = expect_plan(plan_no_mention_speech(
@@ -367,6 +454,10 @@ mod tests {
         assert_eq!(moderator_plan.turns[0].agent.id, 3);
         assert!(moderator_plan.turns[0].options.moderator_chat);
         assert_eq!(moderator_plan.turns[0].options.moderator_trigger_message_id, Some(12));
+        assert!(
+            moderator_plan.notices.is_empty(),
+            "moderator 接管不应产生未点名提示"
+        );
     }
 
     #[test]
@@ -403,7 +494,10 @@ mod tests {
         ));
         assert_eq!(plan.trigger, SpeechTrigger::Mention);
         assert!(plan.turns.is_empty());
-        assert!(plan.notices.is_empty());
+        assert_eq!(
+            plan.notices,
+            vec!["未点名成员，本次消息不会触发回复".to_string()]
+        );
 
         let moderator_room = plan_room(RoomNoMentionMode::Moderator);
         assert!(matches!(

@@ -168,6 +168,34 @@ pub struct RunAgentOptions {
     pub collaboration: Option<MessageCollaboration>,
     /// 成功输出落库前的结构化转换。
     pub finalize: Option<FinalizeFn>,
+    /// 用户消息发言计划内的批次定位；讨论/委派/任务等非计划运行为 None。
+    pub(crate) speech_batch: Option<speech::SpeechBatchRef>,
+}
+
+/// 发言计划批次的完成统计；用于「全部静默」提示与第 6 条起的放行。
+struct SpeechBatchState {
+    room_id: i64,
+    total: usize,
+    /// 前多少条自动执行；全部结束后暂停队列并放行 `pending`。
+    auto_turns: usize,
+    finished: usize,
+    silent: usize,
+    failed: usize,
+    /// 额度外的剩余发言，等前 `auto_turns` 条结束后入队。
+    pending: Vec<speech::SpeechTurn>,
+}
+
+/// 一次计划内运行的完成结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SpeechTurnOutcome {
+    /// 成功但以 `NO_REPLY` 静默结束。
+    Silent,
+    /// 成功且有可见回复。
+    Spoke,
+    /// 失败或中断。
+    Failed,
+    /// 排队阶段被取消。
+    Cancelled,
 }
 
 /// 运行前解析出的会话状态；`session_id=None` 表示仅预览，不提交水位。
@@ -240,6 +268,8 @@ pub struct ChatService {
     activity: Arc<RunActivityRegistry>,
     /// 运行中运行的取消标志；运行结束由 RAII guard 移除。
     cancellations: Arc<Mutex<HashMap<i64, Arc<AtomicBool>>>>,
+    /// 用户消息发言批次；键为触发的用户消息 id。
+    speech_batches: Arc<Mutex<HashMap<i64, SpeechBatchState>>>,
     /// 由 AppState 在构造后注入；避免 ChatService ↔ DiscussionService 的初始化环。
     discussion_service: Arc<RwLock<Option<Weak<DiscussionService>>>>,
     task_service: Arc<RwLock<Option<Weak<TaskService>>>>,
@@ -285,6 +315,7 @@ impl ChatService {
             agent_profiles: options.agent_profiles,
             activity: Arc::new(RunActivityRegistry::default()),
             cancellations: Arc::new(Mutex::new(HashMap::new())),
+            speech_batches: Arc::new(Mutex::new(HashMap::new())),
             discussion_service: Arc::new(RwLock::new(None)),
             task_service: Arc::new(RwLock::new(None)),
             collaborations: Arc::new(RwLock::new(None)),

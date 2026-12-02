@@ -139,6 +139,9 @@ pub struct AgentRun {
     pub checkpoint_after: Option<String>,
     /// 检查点所属工作区（任务 worktree 或房间/智能体工作区）；旧数据为空。
     pub checkpoint_workspace: Option<String>,
+    /// 本次运行是否以 `NO_REPLY` 静默结束；仅进程内使用，不序列化、不落库。
+    #[serde(skip)]
+    pub silent: bool,
 }
 
 /// 单个文件在运行前后的改动；行数统计对二进制文件为空。

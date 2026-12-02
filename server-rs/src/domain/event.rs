@@ -38,6 +38,13 @@ pub enum RoomEvent {
         room_id: i64,
         message: Message,
     },
+    /// 消息被服务端撤回（`NO_REPLY` 静默运行的占位回复）；客户端移除该条。
+    MessageDeleted {
+        room_id: i64,
+        message_id: i64,
+        /// 占位消息所属运行，便于客户端清理运行态。
+        run_id: Option<i64>,
+    },
     /// 某条消息的表情反应已切换；客户端只替换该消息的 reactions。
     MessageReactionsChanged {
         room_id: i64,

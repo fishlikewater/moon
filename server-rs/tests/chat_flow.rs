@@ -4,14 +4,14 @@ use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
 use common::{
-    builtin_moderator_id, create_agent, create_room, enable_reuse, get, patch, post, put,
+    builtin_moderator_id, create_agent, create_room, delete, enable_reuse, get, patch, post, put,
     setup_with_adapter, wait_for_runs, wait_for_system_message,
 };
 use moon_server::adapters::{AdapterFactory, EventStream, HarnessAdapter};
 use moon_server::domain::agent::{Agent, HarnessKind};
 use moon_server::domain::room::RoomPermissionMode;
 use moon_server::domain::run_event::{RunEvent, RunInput};
-use serde_json::json;
+use serde_json::{json, Value};
 
 struct RecordingAdapter {
     events: Vec<RunEvent>,
@@ -126,8 +126,10 @@ async fn messages_without_mention_or_moderator_do_not_run() {
     .await;
     assert_eq!(response.status, StatusCode::ACCEPTED);
 
-    let messages = get(&app, &format!("/api/rooms/{room_id}/messages")).await;
-    assert_eq!(messages.body.as_array().unwrap().len(), 1);
+    let messages = wait_for_system_message(&app, room_id, "未点名成员").await;
+    assert_eq!(messages.len(), 2, "用户消息与未点名提示各一条：{messages:?}");
+    assert_eq!(messages[0]["senderType"], "user");
+    assert_eq!(messages[1]["senderType"], "system");
     let runs = get(&app, &format!("/api/rooms/{room_id}/runs")).await;
     assert_eq!(runs.body.as_array().unwrap().len(), 0);
     assert!(inputs.lock().unwrap().is_empty());
@@ -191,6 +193,14 @@ async fn all_no_mention_mode_runs_partners_in_id_order() {
     assert!(
         prompts[1].contains("「乙」"),
         "无 @ all 后执行 id 较大的乙：{prompts:?}"
+    );
+    let messages = get(&app, &format!("/api/rooms/{room_id}/messages")).await;
+    assert!(
+        messages.body.as_array().unwrap().iter().all(|message| !message["content"]
+            .as_str()
+            .is_some_and(|content| content.contains("未点名"))),
+        "all 广播不应出现未点名提示：{:?}",
+        messages.body
     );
 }
 
@@ -1002,4 +1012,286 @@ async fn builtin_moderator_prompt_unchanged() {
     assert!(system_prompt.contains("你是房间「主持人房间」中的智能体"));
     assert!(!system_prompt.contains("主持人不应看到这段"));
     assert!(!system_prompt.contains("## 工作方法"));
+    drop(captured);
+
+    let messages = get(&app, &format!("/api/rooms/{room_id}/messages")).await;
+    assert!(
+        messages.body.as_array().unwrap().iter().all(|message| !message["content"]
+            .as_str()
+            .is_some_and(|content| content.contains("未点名"))),
+        "moderator 接管不应出现未点名提示：{:?}",
+        messages.body
+    );
+}
+
+#[tokio::test]
+async fn no_reply_suppresses_reply_message_and_completes_run() {
+    let (factory, _inputs) = flow_factory(text_events("NO_REPLY"));
+    let app = setup_with_adapter(Some(factory)).await;
+    let agent = create_agent(&app, "研究员").await;
+    let agent_id = agent["id"].as_i64().unwrap();
+    let room = create_room(&app, "静默房", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+
+    post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@研究员 请检查" }),
+    )
+    .await;
+    let runs = wait_for_runs(&app, room_id, 1).await;
+    assert_eq!(runs[0]["status"], "succeeded", "{:?}", runs[0]);
+    assert!(
+        runs[0]["result"].is_null(),
+        "静默运行不写回复内容：{:?}",
+        runs[0]
+    );
+
+    // 「本轮无人接话」由 run 结束后的批次汇报异步落库：等提示出现后，
+    // 再断言静默运行没有留下任何 agent 回复消息。
+    let messages = wait_for_system_message(&app, room_id, "本轮无人接话").await;
+    assert_eq!(messages.len(), 2, "只有用户消息与静默提示：{messages:?}");
+    assert_eq!(messages[0]["senderType"], "user");
+    assert!(
+        messages.iter().all(|message| message["senderType"] != "agent"),
+        "占位回复应被删除：{messages:?}"
+    );
+}
+
+#[tokio::test]
+async fn broadcast_pauses_after_five_turns() {
+    let (factory, _inputs) = flow_factory(text_events("收到"));
+    let app = setup_with_adapter(Some(factory)).await;
+    let mut member_ids = Vec::new();
+    for name in ["一", "二", "三", "四", "五", "六", "七"] {
+        let agent = create_agent(&app, name).await;
+        member_ids.push(agent["id"].as_i64().unwrap());
+    }
+    let room = post(
+        &app,
+        "/api/rooms",
+        json!({
+            "name": "七人广播房",
+            "workspaceDir": app.dir.path().to_string_lossy(),
+            "memberIds": member_ids,
+            "noMentionMode": "all",
+            "permissionMode": "auto",
+        }),
+    )
+    .await;
+    assert_eq!(room.status, StatusCode::CREATED, "{:?}", room.body);
+    let room_id = room.body["id"].as_i64().unwrap();
+
+    post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "大家好" }),
+    )
+    .await;
+
+    // 前 5 条自动执行；第 6 条前自动暂停，余下 2 条等待。
+    let runs = wait_for_runs(&app, room_id, 5).await;
+    assert_eq!(runs.len(), 5, "第 6 条起应等待用户放行：{runs:?}");
+
+    let mut queue = Value::Null;
+    for _ in 0..250 {
+        queue = get(&app, &format!("/api/rooms/{room_id}/queue"))
+            .await
+            .body;
+        let waiting = queue["jobs"]
+            .as_array()
+            .map(|jobs| jobs.iter().filter(|job| job["state"] == "queued").count())
+            .unwrap_or(0);
+        if queue["paused"] == true && waiting == 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(queue["paused"], true, "第 6 条前应自动暂停：{queue:?}");
+    let jobs = queue["jobs"].as_array().unwrap();
+    assert_eq!(jobs.len(), 2, "余下两条仍在队列：{queue:?}");
+    assert!(jobs.iter().all(|job| job["state"] == "queued"));
+    assert_eq!(jobs[0]["position"], 1);
+    assert_eq!(jobs[1]["position"], 2);
+
+    // 恢复后余下两条继续执行，证明暂停只影响启动顺序。
+    put(
+        &app,
+        &format!("/api/rooms/{room_id}/queue/pause"),
+        json!({ "paused": false }),
+    )
+    .await;
+    let all_runs = wait_for_runs(&app, room_id, 7).await;
+    assert_eq!(all_runs.len(), 7);
+}
+
+#[tokio::test]
+async fn all_silent_plan_posts_no_reply_notice() {
+    let (factory, _inputs) = flow_factory(text_events("NO_REPLY"));
+    let app = setup_with_adapter(Some(factory)).await;
+    let first = create_agent(&app, "甲").await;
+    let second = create_agent(&app, "乙").await;
+    let room = post(
+        &app,
+        "/api/rooms",
+        json!({
+            "name": "全员静默房",
+            "workspaceDir": app.dir.path().to_string_lossy(),
+            "memberIds": [first["id"].as_i64().unwrap(), second["id"].as_i64().unwrap()],
+            "noMentionMode": "all",
+            "permissionMode": "auto",
+        }),
+    )
+    .await;
+    let room_id = room.body["id"].as_i64().unwrap();
+
+    post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "有人吗" }),
+    )
+    .await;
+    wait_for_runs(&app, room_id, 2).await;
+
+    let messages = wait_for_system_message(&app, room_id, "本轮无人接话").await;
+    assert!(
+        messages.iter().all(|message| message["senderType"] != "agent"),
+        "静默运行不应留下回复消息：{messages:?}"
+    );
+}
+
+#[tokio::test]
+async fn failed_speech_turn_skips_no_reply_notice() {
+    let inputs = Arc::new(Mutex::new(Vec::new()));
+    let captured = inputs.clone();
+    let factory: AdapterFactory = Arc::new(move |agent: &Agent| {
+        let events = if agent.name == "静默" {
+            text_events("NO_REPLY")
+        } else {
+            Vec::new()
+        };
+        Ok(Arc::new(RecordingAdapter {
+            events,
+            inputs: captured.clone(),
+        }))
+    });
+    let app = setup_with_adapter(Some(factory)).await;
+    let silent = create_agent(&app, "静默").await;
+    let failing = create_agent(&app, "失败").await;
+    let room = post(
+        &app,
+        "/api/rooms",
+        json!({
+            "name": "静默与失败房",
+            "workspaceDir": app.dir.path().to_string_lossy(),
+            "memberIds": [silent["id"].as_i64().unwrap(), failing["id"].as_i64().unwrap()],
+            "noMentionMode": "all",
+            "permissionMode": "auto",
+        }),
+    )
+    .await;
+    let room_id = room.body["id"].as_i64().unwrap();
+
+    post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "开始" }),
+    )
+    .await;
+    let runs = wait_for_runs(&app, room_id, 2).await;
+    assert!(runs.iter().any(|run| run["status"] == "succeeded"));
+    assert!(runs.iter().any(|run| run["status"] == "failed"));
+
+    wait_for_system_message(&app, room_id, "运行失败").await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let messages = get(&app, &format!("/api/rooms/{room_id}/messages")).await;
+    assert!(
+        !messages.body.as_array().unwrap().iter().any(|message| message["content"]
+            .as_str()
+            .is_some_and(|content| content.contains("本轮无人接话"))),
+        "存在失败时不应提示全部静默：{:?}",
+        messages.body
+    );
+}
+
+#[tokio::test]
+async fn cancelled_waiting_turn_skips_no_reply_notice() {
+    let (factory, _inputs) = flow_factory(text_events("收到"));
+    let app = setup_with_adapter(Some(factory)).await;
+    let mut member_ids = Vec::new();
+    for name in ["一", "二", "三", "四", "五", "六", "七"] {
+        let agent = create_agent(&app, name).await;
+        member_ids.push(agent["id"].as_i64().unwrap());
+    }
+    let room = post(
+        &app,
+        "/api/rooms",
+        json!({
+            "name": "取消广播房",
+            "workspaceDir": app.dir.path().to_string_lossy(),
+            "memberIds": member_ids,
+            "noMentionMode": "all",
+            "permissionMode": "auto",
+        }),
+    )
+    .await;
+    let room_id = room.body["id"].as_i64().unwrap();
+
+    post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "大家好" }),
+    )
+    .await;
+    wait_for_runs(&app, room_id, 5).await;
+
+    let mut queue = Value::Null;
+    for _ in 0..250 {
+        queue = get(&app, &format!("/api/rooms/{room_id}/queue"))
+            .await
+            .body;
+        let waiting = queue["jobs"]
+            .as_array()
+            .map(|jobs| jobs.iter().filter(|job| job["state"] == "queued").count())
+            .unwrap_or(0);
+        if queue["paused"] == true && waiting == 2 {
+            break;
+        }
+        tokio::time::sleep(tokio::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(queue["paused"], true, "第 6 条前应自动暂停：{queue:?}");
+    let cancelled_id = queue["jobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|job| job["state"] == "queued")
+        .and_then(|job| job["id"].as_i64())
+        .expect("应有等待中的任务");
+
+    let cancelled = delete(&app, &format!("/api/rooms/{room_id}/queue/{cancelled_id}")).await;
+    assert_eq!(
+        cancelled.status,
+        StatusCode::NO_CONTENT,
+        "{:?}",
+        cancelled.body
+    );
+    put(
+        &app,
+        &format!("/api/rooms/{room_id}/queue/pause"),
+        json!({ "paused": false }),
+    )
+    .await;
+
+    // 取消的那条不产生运行；剩余一条执行后批次含取消，不提示全部静默。
+    let runs = wait_for_runs(&app, room_id, 6).await;
+    assert_eq!(runs.len(), 6);
+    tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+    let messages = get(&app, &format!("/api/rooms/{room_id}/messages")).await;
+    assert!(
+        !messages.body.as_array().unwrap().iter().any(|message| message["content"]
+            .as_str()
+            .is_some_and(|content| content.contains("本轮无人接话"))),
+        "存在取消时不应提示全部静默：{:?}",
+        messages.body
+    );
 }

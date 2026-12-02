@@ -866,6 +866,14 @@ export type RoomEvent =
       message: Message;
     }
   | {
+      /** 服务端撤回了消息（`NO_REPLY` 静默运行的占位回复）；客户端移除该条 */
+      type: "message_deleted";
+      roomId: number;
+      messageId: number;
+      /** 占位消息所属运行；客户端据此清理运行态 */
+      runId: number | null;
+    }
+  | {
       /** 某条消息的表情反应已切换；客户端只替换该消息的 reactions */
       type: "message_reactions_changed";
       roomId: number;

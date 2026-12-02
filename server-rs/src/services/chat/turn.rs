@@ -696,10 +696,13 @@ impl ChatService {
             ));
         }
 
+        // `NO_REPLY` 哨兵：成功运行明确表示不发言。按成功落定但不落回复消息；
+        // 跳过结构化解析、建议与归档，保留会话水位提交。
+        let silent = failure.is_none() && content.trim() == "NO_REPLY";
         // 结构化输出在终态前转换：展示文本剥离协议块，后续动作等消息落地后执行。
         let mut discussion_patch: Option<DiscussionMetadataPatch> = None;
         let mut moderator_extraction: Option<ModeratorChatExtraction> = None;
-        if failure.is_none() {
+        if failure.is_none() && !silent {
             if let Some(finalize) = &options.finalize {
                 match finalize(&content) {
                     Ok(finalized) => {
@@ -807,25 +810,38 @@ impl ChatService {
         }
 
         writer.flush().await;
-        let mut final_message = self
-            .messages
-            .update(
-                current_message.id,
-                UpdateMessageInput {
-                    content: Some(content.clone()),
-                    status: Some(MessageStatus::Final),
-                    kind: Some(MessageKind::Reply),
+        let mut final_message = if silent {
+            // 静默运行不留空气泡：删除占位并广播删除，前端据此清理运行态。
+            self.messages.delete_by_ids(&[current_message.id]).await?;
+            self.broadcast(
+                room_id,
+                RoomEvent::MessageDeleted {
+                    room_id,
+                    message_id: current_message.id,
+                    run_id: Some(run.id),
                 },
-            )
-            .await?
-            .unwrap_or_else(|| {
-                apply_message_update(
-                    &current_message,
-                    &content,
-                    MessageStatus::Final,
-                    MessageKind::Reply,
+            );
+            current_message.clone()
+        } else {
+            self.messages
+                .update(
+                    current_message.id,
+                    UpdateMessageInput {
+                        content: Some(content.clone()),
+                        status: Some(MessageStatus::Final),
+                        kind: Some(MessageKind::Reply),
+                    },
                 )
-            });
+                .await?
+                .unwrap_or_else(|| {
+                    apply_message_update(
+                        &current_message,
+                        &content,
+                        MessageStatus::Final,
+                        MessageKind::Reply,
+                    )
+                })
+        };
         if let Some(patch) = discussion_patch {
             if let Some(updated) = self
                 .messages
@@ -867,13 +883,13 @@ impl ChatService {
             last.failure_kind = None;
             last.error = None;
         }
-        let finished = self
+        let mut finished = self
             .runs
             .finish(
                 run.id,
                 crate::store::runs::FinishRunInput {
                     status: RunStatus::Succeeded,
-                    result: Some(content.clone()),
+                    result: if silent { None } else { Some(content.clone()) },
                     error: None,
                     failure_kind: None,
                     model_attempts: attempts.clone(),
@@ -901,6 +917,19 @@ impl ChatService {
                     );
                 }
             }
+        }
+        // 静默运行：水位与 hash 已提交，但不广播 MessageFinal、不生成建议、不归档。
+        if silent {
+            finished.silent = true;
+            tracing::info!(
+                event = "agent_run_silent",
+                room_id,
+                agent_id = agent.id,
+                run_id = run.id,
+                duration_ms = started_at.elapsed().as_millis() as u64,
+                "agent run finished with NO_REPLY"
+            );
+            return Ok(finished);
         }
         self.broadcast(room_id, RoomEvent::MessageFinal {
             room_id,

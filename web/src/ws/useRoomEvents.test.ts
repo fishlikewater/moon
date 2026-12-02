@@ -39,6 +39,7 @@ const EVENT_TYPE_COVERAGE: Record<RoomEvent["type"], true> = {
   message_started: true,
   message_delta: true,
   message_final: true,
+  message_deleted: true,
   message_reactions_changed: true,
   interaction_requested: true,
   interaction_resolved: true,

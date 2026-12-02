@@ -90,6 +90,7 @@ impl RunStore {
             checkpoint_before: None,
             checkpoint_after: None,
             checkpoint_workspace: None,
+            silent: false,
         })
     }
 
@@ -349,5 +350,6 @@ fn map_run_row(row: RunRow) -> AppResult<AgentRun> {
         checkpoint_before: row.checkpoint_before,
         checkpoint_after: row.checkpoint_after,
         checkpoint_workspace: row.checkpoint_workspace,
+        silent: false,
     })
 }
