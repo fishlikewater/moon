@@ -2,6 +2,8 @@
 
 use super::*;
 
+use crate::domain::agent::AgentStatus;
+
 impl ChatService {
     /// 处理用户发言：落库 → 广播 → 解析 @提及 → 依次排入房间队列。
     pub async fn handle_user_message(
@@ -49,6 +51,14 @@ impl ChatService {
         // 成员查询前移到插入之前：插入成功后只剩广播与入队，缩小
         // 「消息已落库但运行没排上」的失败窗口，也让幂等重放直接短路。
         let members = self.rooms.list_members(room_id).await?;
+        // 直聊只有一个成员：暂停时在落库前拒绝，避免留下无人应答的消息。
+        if room.room_type == crate::domain::room::RoomType::Direct {
+            if let Some(agent) = members.first() {
+                if agent.status == AgentStatus::Paused {
+                    return Err(AppError::constraint("智能体已暂停，恢复后再发送消息"));
+                }
+            }
+        }
 
         let (user_message, created) = self
             .messages
@@ -97,7 +107,26 @@ impl ChatService {
             instruction_with_attachments(&instruction_content, &user_message.attachments);
 
         if !mentions.is_empty() {
-            for agent in mentions {
+            // 暂停成员不接新运行；逐个记录并提示，其余成员照常入队。
+            let (paused, active): (Vec<_>, Vec<_>) = mentions
+                .into_iter()
+                .partition(|agent| agent.status == AgentStatus::Paused);
+            if !paused.is_empty() {
+                let names = paused
+                    .iter()
+                    .map(|agent| agent.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join("、");
+                self.post_system_message(
+                    room.id,
+                    &format!("以下成员已暂停，本次 @ 已跳过：{names}"),
+                    None,
+                    None,
+                    None,
+                )
+                .await?;
+            }
+            for agent in active {
                 // 逐个入队：同一房间 FIFO 串行，多个被提及智能体按提及顺序运行。
                 // 显式 @ 内置主持人时也允许其使用讨论/任务协议。
                 let options = if agent.builtin_role == Some(BuiltinAgentRole::Moderator) {

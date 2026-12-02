@@ -2,7 +2,7 @@
 
 use super::*;
 
-use crate::domain::agent::ModelConfig;
+use crate::domain::agent::{AgentStatus, ModelConfig};
 use crate::domain::run::ModelAttempt;
 use crate::services::model_fallback;
 
@@ -19,6 +19,14 @@ impl ChatService {
         task_id: Option<i64>,
         options: &RunAgentOptions,
     ) -> AppResult<AgentRun> {
+        // 暂停只影响新运行：入队时拿到的 agent 可能是旧快照，按库内最新状态判定。
+        let status = match self.agents.get_by_id(agent.id).await? {
+            Some(current) => current.status,
+            None => agent.status,
+        };
+        if status == AgentStatus::Paused {
+            return Err(AppError::constraint("智能体已暂停，暂不接受新运行"));
+        }
         let room = self.require_room(room_id).await?;
 
         // 复用会话时 harness 侧已持有对话上下文，只补它尚未看过的房间增量；

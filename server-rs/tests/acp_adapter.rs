@@ -2051,6 +2051,7 @@ async fn acp_provider_openai_injection_via_default_factory() {
         custom_harness_id: Some(harness.custom_harness_id),
         workspace_dir: None,
         skills: None,
+        status: moon_server::domain::agent::AgentStatus::Active,
         created_at: 1,
     };
     let factory = moon_server::adapters::default_adapter_factory(

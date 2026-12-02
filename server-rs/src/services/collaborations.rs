@@ -613,7 +613,7 @@ pub fn build_round_review_instruction(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::agent::{BuiltinAgentRole, HarnessKind};
+    use crate::domain::agent::{AgentStatus, BuiltinAgentRole, HarnessKind};
     use crate::domain::collaboration::CollaborationStatus;
     use crate::domain::room::{Room, RoomPermissionMode, RoomReplyMode, RoomType};
 
@@ -628,6 +628,7 @@ mod tests {
             custom_harness_id: None,
             workspace_dir: None,
             skills: None,
+            status: AgentStatus::Active,
             created_at: 1,
         }
     }

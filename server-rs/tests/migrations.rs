@@ -733,3 +733,64 @@ async fn v39_adds_model_attempts_json_and_decodes_legacy_runs_as_empty() {
     assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
     db.close().await;
 }
+
+/// v40：agents.status 只追加带默认值的列；旧智能体读作 active，
+/// 回退版本号后可安全重放。
+#[tokio::test]
+async fn v40_adds_agent_status_defaulting_legacy_rows_to_active() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v39-agents.db");
+    let db = Db::open(&path).await.unwrap();
+    sqlx::raw_sql(
+        r#"
+        INSERT INTO agents (name, persona, harness, created_at)
+        VALUES ('旧成员', '人设', 'fake', 1);
+
+        ALTER TABLE agents DROP COLUMN status;
+        PRAGMA user_version = 39;
+        "#,
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    db.close().await;
+
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+
+    let columns: Vec<String> = sqlx::query("PRAGMA table_info(agents)")
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String, _>("name"))
+        .collect();
+    assert!(
+        columns.contains(&"status".to_string()),
+        "v40 应给 agents 加 status 列：{columns:?}"
+    );
+
+    let status: String = sqlx::query_scalar("SELECT status FROM agents WHERE name = '旧成员'")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(status, "active", "旧智能体状态应为 active");
+
+    let store = moon_server::store::AgentStore::new(db.clone());
+    let agent = store.list().await.unwrap().into_iter().next().expect("旧成员");
+    assert_eq!(
+        agent.status,
+        moon_server::domain::agent::AgentStatus::Active,
+        "旧智能体应解码为 active"
+    );
+
+    // 幂等：回退到 v39 后重新打开，同一迁移可重放。
+    sqlx::raw_sql("PRAGMA user_version = 39;")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    db.close().await;
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+    db.close().await;
+}

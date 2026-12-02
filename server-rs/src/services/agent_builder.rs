@@ -15,7 +15,7 @@ use futures_util::StreamExt;
 use serde_json::{Map, Value};
 
 use crate::adapters::{AdapterFactory, RunInput};
-use crate::domain::agent::{Agent, HarnessKind, ModelConfig};
+use crate::domain::agent::{Agent, AgentStatus, HarnessKind, ModelConfig};
 use crate::domain::agent_builder::{
     AgentBuilderChatResponse, AgentBuilderMessage, AgentBuilderRunInfo, AgentDraft,
 };
@@ -124,6 +124,7 @@ impl AgentBuilderService {
             custom_harness_id: None,
             workspace_dir: None,
             skills: None,
+            status: AgentStatus::Active,
             created_at: now_ms(),
         };
 

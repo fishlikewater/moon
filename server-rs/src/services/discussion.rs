@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
-use crate::domain::agent::Agent;
+use crate::domain::agent::{Agent, AgentStatus};
 use crate::domain::discussion::{
     Discussion, DiscussionStatus, DiscussionStopReason, ModeratorDiscussionDraft,
     DEFAULT_DISCUSSION_ROUNDS, DISCUSSION_JUDGE_TRANSCRIPT_LIMIT, DISCUSSION_MESSAGE_CHARS,
@@ -147,6 +147,14 @@ impl DiscussionService {
                 return Err(AppError::validation(format!(
                     "讨论参与者不是房间成员：{agent_id}"
                 )));
+            }
+            if let Some(member) = member_by_id.get(agent_id) {
+                if member.status == AgentStatus::Paused {
+                    return Err(AppError::validation(format!(
+                        "讨论参与者已暂停：{}",
+                        member.name
+                    )));
+                }
             }
             if !seen.insert(*agent_id) {
                 return Err(AppError::validation(format!("讨论参与者重复：{agent_id}")));
@@ -434,6 +442,16 @@ impl DiscussionService {
                     return Ok(());
                 }
 
+                // 暂停发生在讨论进行中：停止讨论而不是继续排队新运行。
+                if member.status == AgentStatus::Paused {
+                    self.fail_discussion(
+                        &discussion,
+                        DiscussionStopReason::ParticipantFailed,
+                        &format!("参与者 {} 已暂停，讨论停止", member.name),
+                    )
+                    .await?;
+                    return Ok(());
+                }
                 let history = self.messages.list_by_discussion(discussion_id).await?;
                 let previous_turns: Vec<Message> = history
                     .iter()
@@ -1731,7 +1749,7 @@ pub fn build_discussion_judge_instruction(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::agent::{BuiltinAgentRole, HarnessKind};
+    use crate::domain::agent::{AgentStatus, BuiltinAgentRole, HarnessKind};
 
     fn agent(id: i64, name: &str, role: Option<BuiltinAgentRole>) -> Agent {
         Agent {
@@ -1744,6 +1762,7 @@ mod tests {
             custom_harness_id: None,
             workspace_dir: None,
             skills: None,
+            status: AgentStatus::Active,
             created_at: 1,
         }
     }

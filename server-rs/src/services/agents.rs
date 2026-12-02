@@ -8,7 +8,9 @@ use std::sync::Arc;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::domain::agent::{Agent, CreateAgentInput, HarnessKind, ModelConfig, UpdateAgentInput};
+use crate::domain::agent::{
+    Agent, AgentStatus, CreateAgentInput, HarnessKind, ModelConfig, UpdateAgentInput,
+};
 use crate::error::{AppError, AppResult};
 use crate::services::rooms::require_workspace_dir_value;
 use crate::services::sessions::SessionService;
@@ -143,6 +145,9 @@ impl AgentService {
         }
         if body.contains_key("skills") {
             patch.skills = Some(parse_skills_option(body.get("skills"))?);
+        }
+        if let Some(value) = body.get("status") {
+            patch.status = Some(parse_agent_status(Some(value))?);
         }
 
         // 以合并后的最终组合做校验：harness 离开 acp 且未显式指定绑定时
@@ -325,6 +330,15 @@ fn parse_harness(value: Option<&Value>) -> AppResult<HarnessKind> {
             "harness 必须是 {} 之一",
             HarnessKind::ALL.map(HarnessKind::as_str).join(" | ")
         ))),
+    }
+}
+
+fn parse_agent_status(value: Option<&Value>) -> AppResult<AgentStatus> {
+    match value.and_then(Value::as_str) {
+        Some(raw) => AgentStatus::parse(raw).ok_or_else(|| {
+            AppError::validation("status 必须是 active 或 paused")
+        }),
+        None => Err(AppError::validation("status 必须是 active 或 paused")),
     }
 }
 

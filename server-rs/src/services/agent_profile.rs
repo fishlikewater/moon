@@ -281,7 +281,7 @@ fn truncate_composed(content: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::agent::{BuiltinAgentRole, HarnessKind};
+    use crate::domain::agent::{AgentStatus, BuiltinAgentRole, HarnessKind};
     use crate::domain::room::{RoomPermissionMode, RoomReplyMode, RoomType};
 
     fn room(name: &str) -> Room {
@@ -312,6 +312,7 @@ mod tests {
             custom_harness_id: None,
             workspace_dir: None,
             skills: None,
+            status: AgentStatus::Active,
             created_at: 0,
         }
     }

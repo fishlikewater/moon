@@ -582,7 +582,7 @@ pub fn build_delegated_instruction(assignment: &ChatAssignment, summary: &str) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::agent::{BuiltinAgentRole, HarnessKind};
+    use crate::domain::agent::{AgentStatus, BuiltinAgentRole, HarnessKind};
     use crate::domain::discussion::DEFAULT_DISCUSSION_ROUNDS;
 
     fn agent(id: i64, name: &str, role: Option<BuiltinAgentRole>) -> Agent {
@@ -596,6 +596,7 @@ mod tests {
             custom_harness_id: None,
             workspace_dir: None,
             skills: None,
+            status: AgentStatus::Active,
             created_at: 1,
         }
     }

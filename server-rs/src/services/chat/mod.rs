@@ -967,7 +967,7 @@ pub type ChatRunActivity = RunActivity;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::agent::HarnessKind;
+    use crate::domain::agent::{AgentStatus, HarnessKind};
 
     fn agent(id: i64, name: &str) -> Agent {
         Agent {
@@ -980,6 +980,7 @@ mod tests {
             custom_harness_id: None,
             workspace_dir: None,
             skills: None,
+            status: AgentStatus::Active,
             created_at: 0,
         }
     }

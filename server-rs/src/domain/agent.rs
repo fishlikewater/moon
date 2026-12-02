@@ -70,6 +70,31 @@ impl BuiltinAgentRole {
     }
 }
 
+/// 智能体启用状态：`paused` 后不再接受新运行，已有运行不受影响。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentStatus {
+    Active,
+    Paused,
+}
+
+impl AgentStatus {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Paused => "paused",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "active" => Some(Self::Active),
+            "paused" => Some(Self::Paused),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Agent {
@@ -87,6 +112,8 @@ pub struct Agent {
     /// 房间技能绑定：`None` 表示全部技能，`Some([])` 表示不注入，
     /// `Some(names)` 表示只注入同名技能。
     pub skills: Option<Vec<String>>,
+    /// 启用状态；旧数据与新建默认 `active`。
+    pub status: AgentStatus,
     pub created_at: i64,
 }
 
@@ -116,4 +143,6 @@ pub struct UpdateAgentInput {
     pub workspace_dir: Option<Option<String>>,
     /// 三态：未传保持原值；`Some(None)` 清空为全部；`Some(Some(names))` 覆盖。
     pub skills: Option<Option<Vec<String>>>,
+    /// 未传保持原值；普通智能体可切换 active/paused。
+    pub status: Option<AgentStatus>,
 }

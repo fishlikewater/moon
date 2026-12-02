@@ -4,13 +4,14 @@ use sqlx::SqlitePool;
 
 use crate::db::Db;
 use crate::domain::agent::{
-    Agent, BuiltinAgentRole, CreateAgentInput, HarnessKind, ModelConfig, UpdateAgentInput,
+    Agent, AgentStatus, BuiltinAgentRole, CreateAgentInput, HarnessKind, ModelConfig,
+    UpdateAgentInput,
 };
 use crate::domain::now_ms;
 use crate::error::{AppError, AppResult};
 
 pub const AGENT_COLUMNS: &str =
-    "id, name, persona, harness, model_config_json, builtin_role, custom_harness_id, workspace_dir, skills_json, created_at";
+    "id, name, persona, harness, model_config_json, builtin_role, custom_harness_id, workspace_dir, skills_json, status, created_at";
 
 #[derive(Debug, Clone)]
 pub struct AgentStore {
@@ -32,8 +33,8 @@ impl AgentStore {
         let skills_json = encode_skills(input.skills.as_deref())?;
         let result = sqlx::query(
             "INSERT INTO agents
-               (name, persona, harness, model_config_json, builtin_role, custom_harness_id, workspace_dir, skills_json, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+               (name, persona, harness, model_config_json, builtin_role, custom_harness_id, workspace_dir, skills_json, status, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&input.name)
         .bind(&input.persona)
@@ -43,6 +44,7 @@ impl AgentStore {
         .bind(input.custom_harness_id)
         .bind(&input.workspace_dir)
         .bind(skills_json)
+        .bind(AgentStatus::Active.as_str())
         .bind(created_at)
         .execute(self.pool())
         .await?;
@@ -57,6 +59,7 @@ impl AgentStore {
             custom_harness_id: input.custom_harness_id,
             workspace_dir: input.workspace_dir,
             skills: input.skills,
+            status: AgentStatus::Active,
             created_at,
         })
     }
@@ -131,11 +134,12 @@ impl AgentStore {
             .unwrap_or_else(|| existing.workspace_dir.clone());
         let skills = patch.skills.unwrap_or_else(|| existing.skills.clone());
         let skills_json = encode_skills(skills.as_deref())?;
+        let status = patch.status.unwrap_or(existing.status);
 
         sqlx::query(
             "UPDATE agents
                 SET name = ?, persona = ?, harness = ?, model_config_json = ?, custom_harness_id = ?,
-                    workspace_dir = ?, skills_json = ?
+                    workspace_dir = ?, skills_json = ?, status = ?
               WHERE id = ?",
         )
         .bind(&name)
@@ -145,6 +149,7 @@ impl AgentStore {
         .bind(custom_harness_id)
         .bind(&workspace_dir)
         .bind(skills_json)
+        .bind(status.as_str())
         .bind(id)
         .execute(self.pool())
         .await?;
@@ -159,6 +164,7 @@ impl AgentStore {
             custom_harness_id,
             workspace_dir,
             skills,
+            status,
             created_at: existing.created_at,
         }))
     }
@@ -271,6 +277,7 @@ pub(crate) struct AgentRow {
     custom_harness_id: Option<i64>,
     workspace_dir: Option<String>,
     skills_json: Option<String>,
+    status: String,
     created_at: i64,
 }
 
@@ -278,6 +285,8 @@ pub(crate) fn map_agent_row(row: AgentRow) -> AppResult<Agent> {
     let harness = HarnessKind::parse(&row.harness).map_err(|_| {
         AppError::internal(format!("agents.harness 非法：{}", row.harness))
     })?;
+    let status = AgentStatus::parse(&row.status)
+        .ok_or_else(|| AppError::internal(format!("agents.status 非法：{}", row.status)))?;
     let model_config = decode_model_config(row.model_config_json.as_deref())?;
     Ok(Agent {
         id: row.id,
@@ -292,6 +301,7 @@ pub(crate) fn map_agent_row(row: AgentRow) -> AppResult<Agent> {
         custom_harness_id: row.custom_harness_id,
         workspace_dir: row.workspace_dir,
         skills: decode_skills(row.skills_json.as_deref())?,
+        status,
         created_at: row.created_at,
     })
 }
