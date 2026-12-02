@@ -665,3 +665,71 @@ async fn v38_adds_agent_skills_json_and_keeps_legacy_rows_null() {
     assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
     db.close().await;
 }
+
+/// v39：agent_runs.model_attempts_json 只追加可空列；旧运行读作空数组，
+/// 回退版本号后可安全重放。
+#[tokio::test]
+async fn v39_adds_model_attempts_json_and_decodes_legacy_runs_as_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v38-runs.db");
+    let db = Db::open(&path).await.unwrap();
+    sqlx::raw_sql(
+        r#"
+        INSERT INTO agents (name, persona, harness, created_at)
+        VALUES ('旧成员', '人设', 'fake', 1);
+
+        INSERT INTO rooms (name, workspace_dir, created_at)
+        VALUES ('旧房间', '.', 1);
+
+        INSERT INTO agent_runs (room_id, agent_id, status, prompt, created_at)
+        VALUES (1, 1, 'succeeded', '旧运行', 1);
+
+        ALTER TABLE agent_runs DROP COLUMN model_attempts_json;
+        PRAGMA user_version = 38;
+        "#,
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    db.close().await;
+
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+
+    let columns: Vec<String> = sqlx::query("PRAGMA table_info(agent_runs)")
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String, _>("name"))
+        .collect();
+    assert!(
+        columns.contains(&"model_attempts_json".to_string()),
+        "v39 应给 agent_runs 加 model_attempts_json 列：{columns:?}"
+    );
+
+    let raw: Option<String> =
+        sqlx::query_scalar("SELECT model_attempts_json FROM agent_runs WHERE id = 1")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(raw, None, "旧运行尝试链应为 NULL");
+
+    let store = moon_server::store::RunStore::new(db.clone());
+    let run = store.get_by_id(1).await.unwrap().expect("旧运行");
+    assert!(
+        run.model_attempts.is_empty(),
+        "旧运行应解码为空尝试链：{:?}",
+        run.model_attempts
+    );
+
+    // 幂等：回退到 v38 后重新打开，同一迁移可重放。
+    sqlx::raw_sql("PRAGMA user_version = 38;")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    db.close().await;
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+    db.close().await;
+}

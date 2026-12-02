@@ -445,7 +445,11 @@ fn parse_skills_option(value: Option<&Value>) -> AppResult<Option<Vec<String>>> 
 fn parse_model_config(value: Option<&Value>) -> AppResult<Option<ModelConfig>> {
     match value {
         None | Some(Value::Null) => Ok(None),
-        Some(Value::Object(map)) => Ok(Some(map.clone())),
+        Some(Value::Object(map)) => {
+            let mut config = map.clone();
+            crate::services::model_fallback::normalize_fallbacks(&mut config)?;
+            Ok(Some(config))
+        }
         Some(_) => Err(AppError::validation("modelConfig 必须是对象或 null")),
     }
 }

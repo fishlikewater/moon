@@ -2,6 +2,10 @@
 
 use super::*;
 
+use crate::domain::agent::ModelConfig;
+use crate::domain::run::ModelAttempt;
+use crate::services::model_fallback;
+
 impl ChatService {
     /// 执行一次智能体运行。
     ///
@@ -74,29 +78,8 @@ impl ChatService {
         });
         let collaboration = options.collaboration.clone();
 
-        let model_id = agent
-            .model_config
-            .as_ref()
-            .and_then(|config| config.get("model"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|model| !model.is_empty())
-            .map(str::to_string);
-        let model_price_micros = match &model_id {
-            Some(model) => match self.model_prices.get(model).await {
-                Ok(price) => price.map(|price| price.price_per_million_micros),
-                Err(error) => {
-                    // 单价只影响成本展示，读取失败不能阻塞运行。
-                    tracing::warn!(
-                        event = "model_price_lookup_failed",
-                        model_id = %model,
-                        error = %error.message
-                    );
-                    None
-                }
-            },
-            None => None,
-        };
+        let (model_id, model_price_micros) =
+            self.model_snapshot(agent.model_config.as_ref()).await;
         let run = self
             .runs
             .create(crate::store::runs::CreateRunInput {
@@ -160,6 +143,20 @@ impl ChatService {
         let mut reasoning_buffer = String::new();
         let mut tool_names: HashMap<String, String> = HashMap::new();
         let mut seen_tool_calls: HashSet<String> = HashSet::new();
+        let mut pending_interactions: HashMap<String, InteractionRequest> = HashMap::new();
+
+        // 模型候选链：初始尝试为主模型；换路后不再尝试主模型或其他候选。
+        let primary_config = agent.model_config.clone();
+        let mut attempt_config = primary_config.clone();
+        let mut fallback = primary_config
+            .as_ref()
+            .and_then(model_fallback::fallback_config);
+        let mut attempts = vec![ModelAttempt {
+            model: model_fallback::model_label(&attempt_config),
+            failure_kind: None,
+            error: None,
+        }];
+        let mut switched = false;
 
         let flush_reasoning = |buffer: &mut String| {
             let text = buffer.trim();
@@ -181,343 +178,410 @@ impl ChatService {
             });
         };
 
-        // 检查点在适配器分支内确定工作区，流结束后仍要用同一路径。
+        // 检查点在首次成功创建适配器时确定工作区，流结束后仍要用同一路径。
         let mut checkpoint_workspace: Option<std::path::PathBuf> = None;
         let mut checkpoint_before: Option<String> = None;
-        let adapter = (self.adapter_factory)(agent);
         let mut cancelled = false;
-        match adapter {
-            Err(error) => {
-                failure = Some((classify_app_error(&error), error.message));
-            }
-            Ok(adapter) => {
-                let members = self.rooms.list_members(room_id).await?;
-                let agent_workspace = match agent.workspace_dir.as_deref() {
-                    Some(dir) => match tokio::fs::metadata(dir).await {
-                        Ok(metadata) if metadata.is_dir() => Some(dir.to_string()),
-                        _ => {
-                            tracing::warn!(dir, "智能体工作区不可用，回退房间主工作区");
-                            None
+        loop {
+            // 每次尝试复用同一运行、消息与检查点；审批表按尝试重置。
+            pending_interactions.clear();
+            let attempt_agent = Agent {
+                model_config: attempt_config.clone(),
+                ..agent.clone()
+            };
+            let adapter = (self.adapter_factory)(&attempt_agent);
+            match adapter {
+                Err(error) => {
+                    failure = Some((classify_app_error(&error), error.message));
+                }
+                Ok(adapter) => {
+                    let members = self.rooms.list_members(room_id).await?;
+                    let agent_workspace = match agent.workspace_dir.as_deref() {
+                        Some(dir) => match tokio::fs::metadata(dir).await {
+                            Ok(metadata) if metadata.is_dir() => Some(dir.to_string()),
+                            _ => {
+                                tracing::warn!(dir, "智能体工作区不可用，回退房间主工作区");
+                                None
+                            }
+                        },
+                        None => None,
+                    };
+                    let task_workspace = match task_id {
+                        Some(task_id) => self
+                            .task_worktree(&room, task_id)
+                            .await
+                            .map(|path| path.to_string_lossy().into_owned()),
+                        None => None,
+                    };
+                    let workspace_dir = task_workspace
+                        .or(agent_workspace)
+                        .unwrap_or_else(|| room.workspace_dir.clone());
+                    let mut additional_directories: Vec<String> = Vec::new();
+                    let mut candidates: Vec<&String> = room.workspace_dirs.iter().collect();
+                    candidates.extend(
+                        members
+                            .iter()
+                            .filter_map(|member| member.workspace_dir.as_ref()),
+                    );
+                    for dir in candidates {
+                        if dir == &workspace_dir || additional_directories.contains(dir) {
+                            continue;
                         }
-                    },
-                    None => None,
-                };
-                let task_workspace = match task_id {
-                    Some(task_id) => self
-                        .task_worktree(&room, task_id)
-                        .await
-                        .map(|path| path.to_string_lossy().into_owned()),
-                    None => None,
-                };
-                let workspace_dir = task_workspace
-                    .or(agent_workspace)
-                    .unwrap_or_else(|| room.workspace_dir.clone());
-                let mut additional_directories: Vec<String> = Vec::new();
-                let mut candidates: Vec<&String> = room.workspace_dirs.iter().collect();
-                candidates.extend(
-                    members
-                        .iter()
-                        .filter_map(|member| member.workspace_dir.as_ref()),
-                );
-                for dir in candidates {
-                    if dir == &workspace_dir || additional_directories.contains(dir) {
-                        continue;
+                        if tokio::fs::metadata(dir)
+                            .await
+                            .map(|metadata| metadata.is_dir())
+                            .unwrap_or(false)
+                        {
+                            additional_directories.push(dir.clone());
+                        }
                     }
-                    if tokio::fs::metadata(dir)
-                        .await
-                        .map(|metadata| metadata.is_dir())
-                        .unwrap_or(false)
-                    {
-                        additional_directories.push(dir.clone());
+                    // 运行前检查点只在首次尝试创建；换路复用同一快照。
+                    if checkpoint_workspace.is_none() {
+                        checkpoint_workspace = Some(std::path::PathBuf::from(&workspace_dir));
+                        if let Some(workspace) = checkpoint_workspace.as_ref() {
+                            checkpoint_before =
+                                self.checkpoint_snapshot(workspace, run.id, "before", None).await;
+                        }
                     }
-                }
-                // 运行前检查点：只对 Git 工作区生效；失败降级为 warn，不影响运行。
-                checkpoint_workspace = Some(std::path::PathBuf::from(&workspace_dir));
-                if let Some(workspace) = checkpoint_workspace.as_ref() {
-                    checkpoint_before =
-                        self.checkpoint_snapshot(workspace, run.id, "before", None).await;
-                }
-                let run_config = self
-                    .settings
-                    .with_harness_bin_override(agent.harness, agent.model_config.clone())
-                    .await?;
-                let input = RunInput {
-                    prompt,
-                    workspace_dir,
-                    additional_directories,
-                    config: run_config,
-                    session: run_session.as_ref().map(|session| session.context.clone()),
-                    system_prompt: system_prompt.clone(),
-                    system_prompt_delivered,
-                    permission_mode: Some(room.permission_mode),
-                    timeout: self.settings.run_timeout().await?,
-                };
-                let interactions = self.interactions.begin(room_id, run.id);
-                let broker: Arc<dyn crate::domain::interaction::InteractionBroker> =
-                    Arc::new(interactions.clone());
-                let mut pending_interactions: HashMap<String, InteractionRequest> = HashMap::new();
-                let mut stream = adapter.run_with_interactions(
-                    input,
-                    Some(broker),
-                    Some(Arc::clone(&cancel_flag)),
-                );
-                let mut cancel_tick = tokio::time::interval(RUN_CANCEL_POLL);
-                loop {
-                    let item = tokio::select! {
-                        item = stream.next() => item,
-                        _ = cancel_tick.tick() => {
-                            if cancel_flag.load(Ordering::Relaxed) {
-                                cancelled = true;
+                    let run_config = self
+                        .settings
+                        .with_harness_bin_override(
+                            attempt_agent.harness,
+                            attempt_config.clone(),
+                        )
+                        .await?;
+                    let input = RunInput {
+                        prompt: prompt.clone(),
+                        workspace_dir,
+                        additional_directories,
+                        config: run_config,
+                        session: run_session.as_ref().map(|session| session.context.clone()),
+                        system_prompt: system_prompt.clone(),
+                        system_prompt_delivered,
+                        permission_mode: Some(room.permission_mode),
+                        timeout: self.settings.run_timeout().await?,
+                    };
+                    let interactions = self.interactions.begin(room_id, run.id);
+                    let broker: Arc<dyn crate::domain::interaction::InteractionBroker> =
+                        Arc::new(interactions.clone());
+                    let mut stream = adapter.run_with_interactions(
+                        input,
+                        Some(broker),
+                        Some(Arc::clone(&cancel_flag)),
+                    );
+                    let mut cancel_tick = tokio::time::interval(RUN_CANCEL_POLL);
+                    loop {
+                        let item = tokio::select! {
+                            item = stream.next() => item,
+                            _ = cancel_tick.tick() => {
+                                if cancel_flag.load(Ordering::Relaxed) {
+                                    cancelled = true;
+                                    break;
+                                }
+                                continue;
+                            }
+                        };
+                        let Some(item) = item else {
+                            break;
+                        };
+                        let event = match item {
+                            Ok(event) => event,
+                            Err(error) => {
+                                failure = Some((classify_app_error(&error), error.message));
                                 break;
+                            }
+                        };
+
+                        if let RunEvent::Reasoning(text) = event {
+                            reasoning_buffer.push_str(&text);
+                            if reasoning_buffer.chars().count() >= REASONING_CHUNK_CHARS {
+                                flush_reasoning(&mut reasoning_buffer);
                             }
                             continue;
                         }
-                    };
-                    let Some(item) = item else {
-                        break;
-                    };
-                    let event = match item {
-                        Ok(event) => event,
-                        Err(error) => {
-                            failure = Some((classify_app_error(&error), error.message));
-                            break;
-                        }
-                    };
+                        flush_reasoning(&mut reasoning_buffer);
 
-                    if let RunEvent::Reasoning(text) = event {
-                        reasoning_buffer.push_str(&text);
-                        if reasoning_buffer.chars().count() >= REASONING_CHUNK_CHARS {
-                            flush_reasoning(&mut reasoning_buffer);
-                        }
-                        continue;
-                    }
-                    flush_reasoning(&mut reasoning_buffer);
-
-                    match event {
-                        RunEvent::TextDelta(text) => {
-                            segment.push_str(&text);
-                            if streaming {
-                                writer.push(&text).await;
+                        match event {
+                            RunEvent::TextDelta(text) => {
+                                segment.push_str(&text);
+                                if streaming {
+                                    writer.push(&text).await;
+                                }
                             }
-                        }
-                        RunEvent::Final(text) => final_text = Some(text),
-                        RunEvent::ToolStart {
-                            tool_call_id,
-                            name,
-                            input,
-                        } => {
-                            // model.streaming.tool_call 与 tool.updated.scheduled 可能同时出现。
-                            if !seen_tool_calls.insert(tool_call_id.clone()) {
-                                continue;
-                            }
-                            if progress_enabled
-                                && segment.trim().chars().count() >= MIN_PROGRESS_CHARS
-                            {
-                                writer.flush().await;
-                                let progress = self
-                                    .messages
-                                    .update(
-                                        current_message.id,
-                                        UpdateMessageInput {
-                                            content: Some(segment.clone()),
-                                            status: Some(MessageStatus::Final),
-                                            kind: Some(MessageKind::Progress),
-                                        },
-                                    )
-                                    .await?
-                                    .unwrap_or_else(|| {
-                                        apply_message_update(
-                                            &current_message,
-                                            &segment,
-                                            MessageStatus::Final,
-                                            MessageKind::Progress,
+                            RunEvent::Final(text) => final_text = Some(text),
+                            RunEvent::ToolStart {
+                                tool_call_id,
+                                name,
+                                input,
+                            } => {
+                                // model.streaming.tool_call 与 tool.updated.scheduled 可能同时出现。
+                                if !seen_tool_calls.insert(tool_call_id.clone()) {
+                                    continue;
+                                }
+                                if progress_enabled
+                                    && segment.trim().chars().count() >= MIN_PROGRESS_CHARS
+                                {
+                                    writer.flush().await;
+                                    let progress = self
+                                        .messages
+                                        .update(
+                                            current_message.id,
+                                            UpdateMessageInput {
+                                                content: Some(segment.clone()),
+                                                status: Some(MessageStatus::Final),
+                                                kind: Some(MessageKind::Progress),
+                                            },
                                         )
-                                    });
-                                let cleared = self
-                                    .messages
-                                    .clear_structured_metadata(current_message.id)
-                                    .await?;
-                                let progress = cleared.unwrap_or(progress);
-                                self.broadcast(room_id, RoomEvent::MessageFinal {
-                                    room_id,
-                                    message: progress,
-                                });
-
-                                current_message = self
-                                    .messages
-                                    .append(AppendMessageInput {
+                                        .await?
+                                        .unwrap_or_else(|| {
+                                            apply_message_update(
+                                                &current_message,
+                                                &segment,
+                                                MessageStatus::Final,
+                                                MessageKind::Progress,
+                                            )
+                                        });
+                                    let cleared = self
+                                        .messages
+                                        .clear_structured_metadata(current_message.id)
+                                        .await?;
+                                    let progress = cleared.unwrap_or(progress);
+                                    self.broadcast(room_id, RoomEvent::MessageFinal {
                                         room_id,
-                                        sender_type: MessageSenderType::Agent,
-                                        sender_agent_id: Some(agent.id),
-                                        content: String::new(),
-                                        status: MessageStatus::Streaming,
-                                        kind: MessageKind::Reply,
-                                        run_id: Some(run.id),
-                                        task_id,
-                                        reply_to_message_id: None,
-                                        discussion: discussion.clone(),
-                                        collaboration: collaboration.clone(),
-                                    })
-                                    .await?;
-                                self.broadcast(room_id, RoomEvent::MessageStarted {
-                                    room_id,
-                                    run_id: run.id,
-                                    message: current_message.clone(),
-                                });
-                                writer = StreamingWriter::new(
-                                    &self.messages,
-                                    &self.broadcast,
-                                    room_id,
-                                    current_message.id,
-                                );
-                                progress_count += 1;
-                                shown_progress.push_str(&segment);
-                                segment.clear();
-                            }
-                            tool_names.insert(tool_call_id, name.clone());
-                            self.record_activity(
-                                room_id,
-                                run.id,
-                                RunActivityKind::Tool,
-                                &format!("调用 {name}"),
-                                summarize_tool_payload(&input).as_deref(),
-                            );
-                        }
-                        RunEvent::ToolEnd {
-                            tool_call_id,
-                            name,
-                            ok,
-                            detail,
-                        } => {
-                            let resolved_name = name
-                                .or_else(|| {
-                                    tool_call_id
-                                        .as_ref()
-                                        .and_then(|id| tool_names.get(id).cloned())
-                                })
-                                .unwrap_or_else(|| "工具".to_string());
-                            let title = format!(
-                                "{resolved_name}{}",
-                                if ok { " 完成" } else { " 失败" }
-                            );
-                            self.record_activity(
-                                room_id,
-                                run.id,
-                                RunActivityKind::Tool,
-                                &title,
-                                summarize_tool_payload(&Value::String(detail)).as_deref(),
-                            );
-                        }
-                        RunEvent::Usage {
-                            token_count,
-                            context_size,
-                            tool_call_count,
-                            duration_ms,
-                        } => {
-                            // 先落库再广播：运行详情即使错过 WS 事件也能读取用量。
-                            self.runs
-                                .set_usage(run.id, token_count, context_size)
-                                .await?;
-                            if let Some(summary) = format_usage_summary(
-                                token_count,
-                                tool_call_count,
-                                duration_ms,
-                            ) {
+                                        message: progress,
+                                    });
+
+                                    current_message = self
+                                        .messages
+                                        .append(AppendMessageInput {
+                                            room_id,
+                                            sender_type: MessageSenderType::Agent,
+                                            sender_agent_id: Some(agent.id),
+                                            content: String::new(),
+                                            status: MessageStatus::Streaming,
+                                            kind: MessageKind::Reply,
+                                            run_id: Some(run.id),
+                                            task_id,
+                                            reply_to_message_id: None,
+                                            discussion: discussion.clone(),
+                                            collaboration: collaboration.clone(),
+                                        })
+                                        .await?;
+                                    self.broadcast(room_id, RoomEvent::MessageStarted {
+                                        room_id,
+                                        run_id: run.id,
+                                        message: current_message.clone(),
+                                    });
+                                    writer = StreamingWriter::new(
+                                        &self.messages,
+                                        &self.broadcast,
+                                        room_id,
+                                        current_message.id,
+                                    );
+                                    progress_count += 1;
+                                    shown_progress.push_str(&segment);
+                                    segment.clear();
+                                }
+                                tool_names.insert(tool_call_id, name.clone());
                                 self.record_activity(
                                     room_id,
                                     run.id,
-                                    RunActivityKind::Usage,
-                                    "本轮用量",
-                                    Some(&summary),
+                                    RunActivityKind::Tool,
+                                    &format!("调用 {name}"),
+                                    summarize_tool_payload(&input).as_deref(),
                                 );
                             }
-                        }
-                        RunEvent::Status(text) => {
-                            self.record_activity(
-                                room_id,
-                                run.id,
-                                RunActivityKind::Status,
-                                "阶段提示",
-                                Some(&text),
-                            );
-                        }
-                        RunEvent::Session(harness_session_id) => {
-                            // 会话 ID 在运行中途才能确定；失败运行也保留会话记录。
-                            if let Some(run_session) = &run_session {
-                                if let Some(service) = &self.session_service {
-                                    if let Err(error) = service
-                                        .record_harness_session(
-                                            run_session.id,
-                                            &harness_session_id,
-                                            run.id,
-                                        )
-                                        .await
-                                    {
-                                        failure = Some((
-                                            classify_app_error(&error),
-                                            error.message,
-                                        ));
-                                        break;
-                                    }
-                                    self.runs
-                                        .attach_session(run.id, &harness_session_id)
-                                        .await?;
+                            RunEvent::ToolEnd {
+                                tool_call_id,
+                                name,
+                                ok,
+                                detail,
+                            } => {
+                                let resolved_name = name
+                                    .or_else(|| {
+                                        tool_call_id
+                                            .as_ref()
+                                            .and_then(|id| tool_names.get(id).cloned())
+                                    })
+                                    .unwrap_or_else(|| "工具".to_string());
+                                let title = format!(
+                                    "{resolved_name}{}",
+                                    if ok { " 完成" } else { " 失败" }
+                                );
+                                self.record_activity(
+                                    room_id,
+                                    run.id,
+                                    RunActivityKind::Tool,
+                                    &title,
+                                    summarize_tool_payload(&Value::String(detail)).as_deref(),
+                                );
+                            }
+                            RunEvent::Usage {
+                                token_count,
+                                context_size,
+                                tool_call_count,
+                                duration_ms,
+                            } => {
+                                // 先落库再广播：运行详情即使错过 WS 事件也能读取用量。
+                                self.runs
+                                    .set_usage(run.id, token_count, context_size)
+                                    .await?;
+                                if let Some(summary) = format_usage_summary(
+                                    token_count,
+                                    tool_call_count,
+                                    duration_ms,
+                                ) {
+                                    self.record_activity(
+                                        room_id,
+                                        run.id,
+                                        RunActivityKind::Usage,
+                                        "本轮用量",
+                                        Some(&summary),
+                                    );
                                 }
                             }
-                        }
-                        RunEvent::Error(message) => {
-                            failure = Some((classify_failure(&message), message));
-                            break;
-                        }
-                        RunEvent::Reasoning(_) => {}
-                        RunEvent::InteractionRequested { request } => {
-                            // 审批先落活动再广播：运行详情与卡片看到同一份请求。
-                            self.record_activity(
-                                room_id,
-                                run.id,
-                                RunActivityKind::Approval,
-                                &request.title,
-                                request.detail.as_deref(),
-                            );
-                            pending_interactions.insert(request.id.clone(), request.clone());
-                            self.broadcast(room_id, RoomEvent::InteractionRequested {
-                                room_id,
-                                run_id: run.id,
-                                request,
-                            });
-                        }
-                        RunEvent::InteractionResolved {
-                            interaction_id,
-                            decision,
-                        } => {
-                            let label = interaction_decision_label(
-                                pending_interactions.remove(&interaction_id).as_ref(),
-                                &decision,
-                            );
-                            self.record_activity(
-                                room_id,
-                                run.id,
-                                RunActivityKind::Approval,
-                                "审批结果",
-                                Some(&label),
-                            );
-                            self.broadcast(room_id, RoomEvent::InteractionResolved {
-                                room_id,
-                                run_id: run.id,
+                            RunEvent::Status(text) => {
+                                self.record_activity(
+                                    room_id,
+                                    run.id,
+                                    RunActivityKind::Status,
+                                    "阶段提示",
+                                    Some(&text),
+                                );
+                            }
+                            RunEvent::Session(harness_session_id) => {
+                                // 会话 ID 在运行中途才能确定；失败运行也保留会话记录。
+                                if let Some(run_session) = &run_session {
+                                    if let Some(service) = &self.session_service {
+                                        if let Err(error) = service
+                                            .record_harness_session(
+                                                run_session.id,
+                                                &harness_session_id,
+                                                run.id,
+                                            )
+                                            .await
+                                        {
+                                            failure = Some((
+                                                classify_app_error(&error),
+                                                error.message,
+                                            ));
+                                            break;
+                                        }
+                                        self.runs
+                                            .attach_session(run.id, &harness_session_id)
+                                            .await?;
+                                    }
+                                }
+                            }
+                            RunEvent::Error(message) => {
+                                failure = Some((classify_failure(&message), message));
+                                break;
+                            }
+                            RunEvent::Reasoning(_) => {}
+                            RunEvent::InteractionRequested { request } => {
+                                // 审批先落活动再广播：运行详情与卡片看到同一份请求。
+                                self.record_activity(
+                                    room_id,
+                                    run.id,
+                                    RunActivityKind::Approval,
+                                    &request.title,
+                                    request.detail.as_deref(),
+                                );
+                                pending_interactions.insert(request.id.clone(), request.clone());
+                                self.broadcast(room_id, RoomEvent::InteractionRequested {
+                                    room_id,
+                                    run_id: run.id,
+                                    request,
+                                });
+                            }
+                            RunEvent::InteractionResolved {
                                 interaction_id,
                                 decision,
-                            });
+                            } => {
+                                let label = interaction_decision_label(
+                                    pending_interactions.remove(&interaction_id).as_ref(),
+                                    &decision,
+                                );
+                                self.record_activity(
+                                    room_id,
+                                    run.id,
+                                    RunActivityKind::Approval,
+                                    "审批结果",
+                                    Some(&label),
+                                );
+                                self.broadcast(room_id, RoomEvent::InteractionResolved {
+                                    room_id,
+                                    run_id: run.id,
+                                    interaction_id,
+                                    decision,
+                                });
+                            }
                         }
                     }
+                    // 适配器可能先于轮询结束（例如收到取消后自行返回）；
+                    // 统一以取消标志判定终态，避免写成成功或失败。
+                    if cancel_flag.load(Ordering::Relaxed) {
+                        cancelled = true;
+                    }
+                    // 运行结束清理残留审批；等待中的 future 会按取消返回。
+                    interactions.finish();
                 }
-                // 适配器可能先于轮询结束（例如收到取消后自行返回）；
-                // 统一以取消标志判定终态，避免写成成功或失败。
-                if cancel_flag.load(Ordering::Relaxed) {
-                    cancelled = true;
-                }
-                // 运行结束清理残留审批；等待中的 future 会按取消返回。
-                interactions.finish();
             }
+
+            if cancelled {
+                break;
+            }
+
+            // 只有可换路分类、尚未换路、存在候选，且本轮没有可见输出/进度
+            // 消息/工具调用/待处理审批时才切换一次；否则保持原失败语义。
+            let can_switch = failure.as_ref().is_some_and(|(kind, _)| {
+                model_fallback::should_switch(*kind)
+                    && !switched
+                    && fallback.is_some()
+                    && segment.is_empty()
+                    && final_text.is_none()
+                    && progress_count == 0
+                    && seen_tool_calls.is_empty()
+                    && pending_interactions.is_empty()
+            });
+            if !can_switch {
+                break;
+            }
+
+            let (kind, message) = failure.take().expect("can_switch 已确认失败");
+            if let Some(last) = attempts.last_mut() {
+                last.failure_kind = Some(kind);
+                last.error = Some(message);
+            }
+            let next = fallback.take().expect("can_switch 已确认候选存在");
+            let next_model = model_fallback::model_label(&Some(next.clone()));
+            attempts.push(ModelAttempt {
+                model: next_model,
+                failure_kind: None,
+                error: None,
+            });
+            let (next_model_id, next_price) = self.model_snapshot(Some(&next)).await;
+            self.runs
+                .set_model(run.id, next_model_id.as_deref(), next_price)
+                .await?;
+            self.runs.set_model_attempts(run.id, &attempts).await?;
+            self.record_activity(
+                room_id,
+                run.id,
+                RunActivityKind::Status,
+                "模型切换",
+                Some(&format!(
+                    "切换到模型 {}",
+                    next_model_id.as_deref().unwrap_or("未配置")
+                )),
+            );
+            attempt_config = Some(next);
+            switched = true;
+            // 候选从干净状态开始：不拼接主模型的部分输出或推理。
+            reasoning_buffer.clear();
+            final_text = None;
+            tool_names.clear();
+            continue;
         }
 
         // 运行后检查点：以运行前 SHA 为 parent，形成同一运行可追溯的两次快照。
@@ -569,6 +633,10 @@ impl ChatService {
                         MessageKind::Reply,
                     )
                 });
+            if let Some(last) = attempts.last_mut() {
+                last.failure_kind = Some(RunFailureKind::Interrupted);
+                last.error = Some("运行已停止".to_string());
+            }
             let stopped_run = self
                 .runs
                 .finish(
@@ -578,6 +646,7 @@ impl ChatService {
                         result: Some(stopped_content),
                         error: Some("运行已停止".to_string()),
                         failure_kind: Some(RunFailureKind::Interrupted),
+                        model_attempts: attempts.clone(),
                     },
                 )
                 .await?
@@ -676,6 +745,10 @@ impl ChatService {
                         MessageKind::Reply,
                     )
                 });
+            if let Some(last) = attempts.last_mut() {
+                last.failure_kind = Some(failure_kind);
+                last.error = Some(message.clone());
+            }
             let finished = self
                 .runs
                 .finish(
@@ -689,6 +762,7 @@ impl ChatService {
                         },
                         error: Some(message.clone()),
                         failure_kind: Some(failure_kind),
+                        model_attempts: attempts.clone(),
                     },
                 )
                 .await?
@@ -780,6 +854,11 @@ impl ChatService {
                 );
             }
         }
+        // 成功终态：最后一条尝试保持无失败分类。
+        if let Some(last) = attempts.last_mut() {
+            last.failure_kind = None;
+            last.error = None;
+        }
         let finished = self
             .runs
             .finish(
@@ -789,6 +868,7 @@ impl ChatService {
                     result: Some(content.clone()),
                     error: None,
                     failure_kind: None,
+                    model_attempts: attempts.clone(),
                 },
             )
             .await?
@@ -904,6 +984,35 @@ impl ChatService {
         }
 
         Ok(finished)
+    }
+
+    /// 读取模型 id 与每百万 token 单价快照；单价失败只警告并留空，不阻塞运行。
+    async fn model_snapshot(
+        &self,
+        config: Option<&ModelConfig>,
+    ) -> (Option<String>, Option<i64>) {
+        let model_id = config
+            .and_then(|config| config.get("model"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
+            .map(str::to_string);
+        let model_price_micros = match &model_id {
+            Some(model) => match self.model_prices.get(model).await {
+                Ok(price) => price.map(|price| price.price_per_million_micros),
+                Err(error) => {
+                    // 单价只影响成本展示，读取失败不能阻塞运行。
+                    tracing::warn!(
+                        event = "model_price_lookup_failed",
+                        model_id = %model,
+                        error = %error.message
+                    );
+                    None
+                }
+            },
+            None => None,
+        };
+        (model_id, model_price_micros)
     }
 }
 

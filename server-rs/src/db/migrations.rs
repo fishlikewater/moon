@@ -11,7 +11,7 @@ use sqlx::{Row, SqlitePool, Transaction};
 
 use crate::error::AppResult;
 
-pub const LATEST_VERSION: i64 = 38;
+pub const LATEST_VERSION: i64 = 39;
 
 enum Step {
     /// 一段可包含多条语句的 DDL/DML。
@@ -487,6 +487,16 @@ const MIGRATIONS: &[Migration] = &[
         steps: &[Step::AddColumn {
             table: "agents",
             column: "skills_json",
+            definition: "TEXT",
+        }],
+    },
+    Migration {
+        // v39：运行模型尝试链。NULL（旧行）= 空数组，数组元素为
+        // `{ model, failureKind, error }`；编解码在 store 层完成。
+        version: 39,
+        steps: &[Step::AddColumn {
+            table: "agent_runs",
+            column: "model_attempts_json",
             definition: "TEXT",
         }],
     },

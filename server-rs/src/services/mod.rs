@@ -19,6 +19,7 @@ pub mod harness_capabilities;
 pub mod harness_models;
 pub mod interactions;
 pub mod message_artifacts;
+pub mod model_fallback;
 pub mod moderator;
 pub mod orchestrator;
 pub mod reactions;

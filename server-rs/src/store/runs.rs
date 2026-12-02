@@ -4,13 +4,13 @@ use sqlx::SqlitePool;
 
 use crate::db::Db;
 use crate::domain::now_ms;
-use crate::domain::run::{AgentRun, RunFailureKind, RunStatus};
+use crate::domain::run::{AgentRun, ModelAttempt, RunFailureKind, RunStatus};
 use crate::error::{AppError, AppResult};
 
 const RUN_COLUMNS: &str = "id, room_id, agent_id, task_id, status, prompt, result, error, \
      failure_kind, token_count, context_size, model_id, model_price_micros, \
-     harness_session_id, created_at, finished_at, checkpoint_before, checkpoint_after, \
-     checkpoint_workspace";
+     model_attempts_json, harness_session_id, created_at, finished_at, checkpoint_before, \
+     checkpoint_after, checkpoint_workspace";
 
 #[derive(Debug, Clone)]
 pub struct CreateRunInput {
@@ -32,6 +32,8 @@ pub struct FinishRunInput {
     pub error: Option<String>,
     /// 失败分类；成功运行传 None。
     pub failure_kind: Option<RunFailureKind>,
+    /// 本次运行的模型尝试链；终态写入。
+    pub model_attempts: Vec<ModelAttempt>,
 }
 
 #[derive(Debug, Clone)]
@@ -81,6 +83,7 @@ impl RunStore {
             context_size: None,
             model_id: input.model_id,
             model_price_micros: input.model_price_micros,
+            model_attempts: Vec::new(),
             harness_session_id: None,
             created_at,
             finished_at: None,
@@ -130,6 +133,38 @@ impl RunStore {
         .bind(id)
         .execute(self.pool())
         .await?;
+        Ok(())
+    }
+
+    /// 换路后把运行生效模型与单价改写为最终尝试的模型；单价未知时留空。
+    pub async fn set_model(
+        &self,
+        id: i64,
+        model_id: Option<&str>,
+        model_price_micros: Option<i64>,
+    ) -> AppResult<()> {
+        sqlx::query(
+            "UPDATE agent_runs
+                SET model_id = ?, model_price_micros = ?
+              WHERE id = ?",
+        )
+        .bind(model_id)
+        .bind(model_price_micros)
+        .bind(id)
+        .execute(self.pool())
+        .await?;
+        Ok(())
+    }
+
+    /// 覆盖运行尝试链；用于换路时即时持久化，终态 `finish` 也会写入最终快照。
+    pub async fn set_model_attempts(&self, id: i64, attempts: &[ModelAttempt]) -> AppResult<()> {
+        let json = serde_json::to_string(attempts)
+            .map_err(|error| AppError::internal(format!("模型尝试链序列化失败：{error}")))?;
+        sqlx::query("UPDATE agent_runs SET model_attempts_json = ? WHERE id = ?")
+            .bind(json)
+            .bind(id)
+            .execute(self.pool())
+            .await?;
         Ok(())
     }
 
@@ -226,16 +261,20 @@ impl RunStore {
         let finished_at = now_ms();
         let result = input.result.or(existing.result.clone());
         let error = input.error.or(existing.error.clone());
+        let attempts_json = serde_json::to_string(&input.model_attempts)
+            .map_err(|error| AppError::internal(format!("模型尝试链序列化失败：{error}")))?;
 
         sqlx::query(
             "UPDATE agent_runs
-                SET status = ?, result = ?, error = ?, failure_kind = ?, finished_at = ?
+                SET status = ?, result = ?, error = ?, failure_kind = ?,
+                    model_attempts_json = ?, finished_at = ?
               WHERE id = ?",
         )
         .bind(input.status.as_str())
         .bind(&result)
         .bind(&error)
         .bind(input.failure_kind.map(RunFailureKind::as_str))
+        .bind(attempts_json)
         .bind(finished_at)
         .bind(id)
         .execute(self.pool())
@@ -246,6 +285,7 @@ impl RunStore {
             result,
             error,
             failure_kind: input.failure_kind,
+            model_attempts: input.model_attempts,
             finished_at: Some(finished_at),
             ..existing
         }))
@@ -267,6 +307,7 @@ struct RunRow {
     context_size: Option<i64>,
     model_id: Option<String>,
     model_price_micros: Option<i64>,
+    model_attempts_json: Option<String>,
     harness_session_id: Option<String>,
     created_at: i64,
     finished_at: Option<i64>,
@@ -278,6 +319,12 @@ struct RunRow {
 fn map_run_row(row: RunRow) -> AppResult<AgentRun> {
     let status = RunStatus::parse(&row.status)
         .ok_or_else(|| AppError::internal(format!("agent_runs.status 非法：{}", row.status)))?;
+    let model_attempts = match row.model_attempts_json.as_deref() {
+        None => Vec::new(),
+        Some(raw) => serde_json::from_str::<Vec<ModelAttempt>>(raw).map_err(|error| {
+            AppError::internal(format!("agent_runs.model_attempts_json 非法：{error}"))
+        })?,
+    };
     Ok(AgentRun {
         id: row.id,
         room_id: row.room_id,
@@ -295,6 +342,7 @@ fn map_run_row(row: RunRow) -> AppResult<AgentRun> {
         context_size: row.context_size,
         model_id: row.model_id,
         model_price_micros: row.model_price_micros,
+        model_attempts,
         harness_session_id: row.harness_session_id,
         created_at: row.created_at,
         finished_at: row.finished_at,

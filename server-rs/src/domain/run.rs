@@ -96,6 +96,17 @@ impl RunFailureKind {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelAttempt {
+    /// 本次尝试使用的模型 id；未配置模型时为 None。
+    pub model: Option<String>,
+    /// 本次尝试的失败分类；成功尝试为 None。
+    pub failure_kind: Option<RunFailureKind>,
+    /// 失败摘要；成功尝试为 None。
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentRun {
@@ -113,10 +124,12 @@ pub struct AgentRun {
     pub token_count: Option<i64>,
     /// harness 的上下文窗口/已用大小；仅 ACP 上报。
     pub context_size: Option<i64>,
-    /// 创建时快照的模型 id；旧运行或未配置模型为空。
+    /// 本次运行最终生效的模型 id；换路后为候选模型，旧运行或未配置模型为空。
     pub model_id: Option<String>,
-    /// 创建时快照的每百万 token 单价（美元 micros）；未知为空。
+    /// 最终生效模型的每百万 token 单价（美元 micros）；未知为空。
     pub model_price_micros: Option<i64>,
+    /// 本次运行的模型尝试链；旧数据为空数组。
+    pub model_attempts: Vec<ModelAttempt>,
     pub harness_session_id: Option<String>,
     pub created_at: i64,
     pub finished_at: Option<i64>,

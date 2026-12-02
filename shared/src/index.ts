@@ -24,6 +24,25 @@ export interface ModelConfig {
   sessionMode?: string;
   /** 绑定的模型供应商 id（api_providers）；仅 harness=acp 允许携带。 */
   apiProviderId?: number;
+  /** 候选模型；v1 最多一个，运行遇到可换路失败时切换一次。 */
+  fallbacks?: ModelFallback[];
+  [key: string]: unknown;
+}
+
+/**
+ * 候选模型配置：与主模型同 harness，只覆盖模型相关字段。
+ * 未识别的字段原样保留，由各 harness 适配器解释。
+ */
+export interface ModelFallback {
+  model: string;
+  /** 模型支持的思考等级；留空表示使用模型默认。 */
+  reasoningLevel?: string;
+  /** 模型提供方标识（harness 内部使用）；留空不继承主模型。 */
+  providerId?: string;
+  /** ACP 会话模式（agent 宣告的 mode id）。 */
+  sessionMode?: string;
+  /** 绑定的模型供应商 id（api_providers）；仅 harness=acp 允许携带。 */
+  apiProviderId?: number;
   [key: string]: unknown;
 }
 
@@ -1008,6 +1027,16 @@ export type RunFailureKind =
   | "interrupted"
   | "unknown";
 
+/** 一次模型尝试；运行详情按发生顺序返回全部尝试。 */
+export interface ModelAttempt {
+  /** 本次尝试使用的模型 id；未配置模型时为 null。 */
+  model: string | null;
+  /** 本次尝试的失败分类；成功尝试为 null。 */
+  failureKind: RunFailureKind | null;
+  /** 失败摘要；成功尝试为 null。 */
+  error: string | null;
+}
+
 export interface AgentRun {
   id: number;
   roomId: number;
@@ -1030,10 +1059,12 @@ export interface AgentRun {
   checkpointBefore?: string | null;
   /** 运行后检查点提交 SHA；非 Git 工作区或旧运行为 null。 */
   checkpointAfter?: string | null;
-  /** 创建时快照的模型 id；旧运行或未配置模型缺省。 */
+  /** 本次运行最终生效的模型 id；换路后为候选模型，旧运行或未配置模型缺省。 */
   modelId?: string | null;
-  /** 创建时快照的每百万 token 单价（美元 micros）；旧运行缺省。 */
+  /** 最终生效模型的每百万 token 单价（美元 micros）；旧运行缺省。 */
   modelPriceMicros?: number | null;
+  /** 本次运行的模型尝试链；旧数据缺省为空数组。 */
+  modelAttempts?: ModelAttempt[] | null;
   /** epoch 毫秒 */
   createdAt: number;
   /** 终态时间；运行中为 null，epoch 毫秒 */
