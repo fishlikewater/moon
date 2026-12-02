@@ -794,3 +794,65 @@ async fn v40_adds_agent_status_defaulting_legacy_rows_to_active() {
     assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
     db.close().await;
 }
+
+/// v41：agent_routines 表与到期索引；回退版本并删表后可安全重建。
+#[tokio::test]
+async fn v41_creates_agent_routines_table_and_due_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v41-routines.db");
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+
+    let columns: Vec<String> = sqlx::query("PRAGMA table_info(agent_routines)")
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String, _>("name"))
+        .collect();
+    for column in [
+        "agent_id",
+        "room_id",
+        "name",
+        "cron",
+        "prompt",
+        "enabled",
+        "last_triggered_at",
+        "last_status",
+        "last_error",
+        "next_run_at",
+    ] {
+        assert!(
+            columns.contains(&column.to_string()),
+            "v41 应包含 {column} 列：{columns:?}"
+        );
+    }
+
+    let indexes: Vec<String> = sqlx::query("PRAGMA index_list(agent_routines)")
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String, _>("name"))
+        .collect();
+    assert!(
+        indexes.contains(&"idx_agent_routines_due".to_string()),
+        "v41 应创建到期扫描索引：{indexes:?}"
+    );
+
+    // 回退到 v40 并删表，模拟旧库升级；重开必须重建表与索引。
+    sqlx::raw_sql("DROP TABLE agent_routines; PRAGMA user_version = 40;")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    db.close().await;
+
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+    let rebuilt: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_routines")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(rebuilt, 0);
+    db.close().await;
+}

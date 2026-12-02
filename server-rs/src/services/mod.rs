@@ -28,6 +28,8 @@ pub mod remote_access;
 pub mod remote_server;
 pub mod room_history;
 pub mod rooms;
+pub mod routine_scheduler;
+pub mod routines;
 pub mod run_activity;
 pub mod run_failure;
 pub mod sessions;

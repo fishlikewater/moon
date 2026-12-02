@@ -56,6 +56,8 @@ use crate::services::remote_access::RemoteAccessService;
 use crate::services::remote_server::RemoteServer;
 use crate::services::room_history::{RoomBusyFn, RoomHistoryOptions, RoomHistoryService};
 use crate::services::rooms::RoomService;
+use crate::services::routine_scheduler::RoutineScheduler;
+use crate::services::routines::RoutineService;
 use crate::services::sessions::SessionService;
 use crate::services::settings::SettingsService;
 use crate::services::task_scheduler::{spawn_loop, TaskScheduler};
@@ -69,7 +71,7 @@ use crate::static_web::StaticAssets;
 use crate::store::{
     AgentStore, ApiProviderStore, AttachmentStore, CollaborationStore, CustomHarnessStore,
     DiscussionStore, MessageStore, ModelPriceStore, QueueStore, RemoteDeviceStore, RoomStore,
-    RunStore, SessionStore, SettingsStore, TaskStore, WebhookStore, WorkflowStore,
+    RunStore, RoutineStore, SessionStore, SettingsStore, TaskStore, WebhookStore, WorkflowStore,
     WorkflowTriggerStore,
 };
 use crate::ws::RoomSocketHub;
@@ -82,11 +84,15 @@ pub struct AppState {
     /// 智能体工作方法与长期记忆的文件读写。
     pub agent_profile_service: Arc<AgentProfileService>,
     pub room_service: Arc<RoomService>,
+    /// 成员级例行任务的 CRUD 与直聊绑定。
+    pub routine_service: Arc<RoutineService>,
     pub session_service: Arc<SessionService>,
     pub chat: Arc<ChatService>,
     pub task_service: Arc<TaskService>,
     /// 定时任务调度器；生产启动时由 `spawn_loop` 驱动，测试可直接 `tick`。
     pub task_scheduler: Arc<TaskScheduler>,
+    /// 例行任务调度器；与任务调度共用周期循环参数，测试可直接 `tick`。
+    pub routine_scheduler: Arc<RoutineScheduler>,
     pub timeline_service: Arc<TimelineService>,
     pub history_service: Arc<RoomHistoryService>,
     pub reaction_service: Arc<ReactionService>,
@@ -265,6 +271,18 @@ impl AppState {
             agent_profiles: agent_profile_service.clone(),
         }));
 
+        let routine_store = RoutineStore::new(db.clone());
+        let routine_service = Arc::new(RoutineService::new(
+            routine_store.clone(),
+            agent_store.clone(),
+            room_service.clone(),
+        ));
+        let routine_scheduler = Arc::new(RoutineScheduler::new(
+            routine_store,
+            agent_store.clone(),
+            chat.clone(),
+        ));
+
         // 会话归档/删除与历史清理需要知道房间是否仍有排队或运行中的任务。
         let is_room_busy: RoomBusyFn = {
             let chat_weak = Arc::downgrade(&chat);
@@ -386,16 +404,23 @@ impl AppState {
 
         // 定时任务调度：首轮延迟一个周期，避免与启动恢复抢跑。
         spawn_loop(task_scheduler.clone(), std::time::Duration::from_secs(15));
+        // 例行任务调度：与任务调度共用周期循环参数，互不阻塞。
+        crate::services::routine_scheduler::spawn_routine_loop(
+            routine_scheduler.clone(),
+            std::time::Duration::from_secs(15),
+        );
 
         Ok(Self {
             db,
             agent_service,
             agent_profile_service,
             room_service,
+            routine_service,
             session_service,
             chat,
             task_service,
             task_scheduler,
+            routine_scheduler,
             timeline_service,
             history_service,
             reaction_service,

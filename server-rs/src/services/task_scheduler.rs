@@ -106,14 +106,30 @@ fn is_permanent_schedule_failure(error: &AppError) -> bool {
     )
 }
 
-/// 生产启动循环：首轮延迟一个周期，避免与启动恢复抢跑。
-pub fn spawn_loop(scheduler: Arc<TaskScheduler>, period: Duration) {
+/// 周期循环：首轮延迟一个周期，避免与启动恢复抢跑；错过的周期跳过。
+///
+/// 任务调度与例行任务调度共用本函数，保证两者的启动时序一致。
+pub fn spawn_periodic<F, Fut>(period: Duration, mut tick: F)
+where
+    F: FnMut() -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
     tokio::spawn(async move {
         tokio::time::sleep(period).await;
         let mut interval = tokio::time::interval(period);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             interval.tick().await;
+            tick().await;
+        }
+    });
+}
+
+/// 生产启动循环：首轮延迟一个周期，避免与启动恢复抢跑。
+pub fn spawn_loop(scheduler: Arc<TaskScheduler>, period: Duration) {
+    spawn_periodic(period, move || {
+        let scheduler = scheduler.clone();
+        async move {
             match scheduler.tick(now_ms()).await {
                 Ok(report) if !report.started.is_empty() || !report.failed.is_empty() => {
                     tracing::info!(

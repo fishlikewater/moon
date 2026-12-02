@@ -9,6 +9,7 @@ use serde::Deserialize;
 
 use crate::domain::agent::Agent;
 use crate::domain::room::Room;
+use crate::domain::routine::AgentRoutine;
 use crate::error::{AppError, AppResult};
 use crate::routes::parse_json_body;
 use crate::services::agents::AgentSkills;
@@ -29,6 +30,53 @@ pub fn router() -> Router<AppState> {
             "/api/agents/{id}/direct-chat",
             get(get_direct_chat).post(create_direct_chat),
         )
+        .route(
+            "/api/agents/{id}/routines",
+            get(list_routines).post(create_routine),
+        )
+        .route(
+            "/api/agents/{id}/routines/{routine_id}",
+            patch(update_routine).delete(delete_routine),
+        )
+}
+
+async fn list_routines(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<Vec<AgentRoutine>>> {
+    Ok(Json(state.routine_service.list(&id).await?))
+}
+
+async fn create_routine(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> AppResult<(StatusCode, Json<AgentRoutine>)> {
+    let routine = state
+        .routine_service
+        .create(&id, parse_json_body(&body)?)
+        .await?;
+    Ok((StatusCode::CREATED, Json(routine)))
+}
+
+async fn update_routine(
+    State(state): State<AppState>,
+    Path((id, routine_id)): Path<(String, String)>,
+    body: Bytes,
+) -> AppResult<Json<AgentRoutine>> {
+    let routine = state
+        .routine_service
+        .update(&id, &routine_id, parse_json_body(&body)?)
+        .await?;
+    Ok(Json(routine))
+}
+
+async fn delete_routine(
+    State(state): State<AppState>,
+    Path((id, routine_id)): Path<(String, String)>,
+) -> AppResult<StatusCode> {
+    state.routine_service.delete(&id, &routine_id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Debug, Deserialize)]

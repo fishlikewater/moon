@@ -16,6 +16,7 @@ pub mod message;
 pub mod provider;
 pub mod remote;
 pub mod room;
+pub mod routine;
 pub mod run;
 pub mod run_event;
 pub mod session;

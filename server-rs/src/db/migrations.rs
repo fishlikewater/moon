@@ -11,7 +11,7 @@ use sqlx::{Row, SqlitePool, Transaction};
 
 use crate::error::AppResult;
 
-pub const LATEST_VERSION: i64 = 40;
+pub const LATEST_VERSION: i64 = 41;
 
 enum Step {
     /// 一段可包含多条语句的 DDL/DML。
@@ -509,7 +509,34 @@ const MIGRATIONS: &[Migration] = &[
             definition: "TEXT NOT NULL DEFAULT 'active'",
         }],
     },
+    Migration {
+        // v41：成员级例行任务。room_id 固定指向智能体直聊；删除智能体或
+        // 直聊时级联清理，调度只扫描 enabled + next_run_at。
+        version: 41,
+        steps: &[Step::Sql(V41_AGENT_ROUTINES)],
+    },
 ];
+
+/// v41：成员级例行任务。
+const V41_AGENT_ROUTINES: &str = r#"
+CREATE TABLE IF NOT EXISTS agent_routines (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    agent_id INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+    room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    cron TEXT NOT NULL,
+    prompt TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_triggered_at INTEGER,
+    last_status TEXT,
+    last_error TEXT,
+    next_run_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_routines_due ON agent_routines(enabled, next_run_at);
+"#;
 
 /// v36：模型单价表；键为模型 id，金额是每百万 token 的美元 micros。
 const V36_MODEL_PRICES: &str = r#"

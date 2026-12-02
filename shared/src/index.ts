@@ -347,6 +347,32 @@ export interface Agent {
   createdAt: number;
 }
 
+/** 例行任务最近一次调度结果；null 表示尚未运行。 */
+export type AgentRoutineStatus =
+  | "triggered"
+  | "skipped_paused"
+  | "skipped_busy"
+  | "failed";
+
+/** 成员级 cron 例行任务；roomId 固定指向该智能体的直聊。 */
+export interface AgentRoutine {
+  id: number;
+  agentId: number;
+  roomId: number;
+  name: string;
+  cron: string;
+  prompt: string;
+  enabled: boolean;
+  /** 计划触发点（epoch 毫秒）；未运行过为 null。 */
+  lastTriggeredAt: number | null;
+  lastStatus: AgentRoutineStatus | null;
+  lastError: string | null;
+  /** 下一次到期时间（epoch 毫秒）。 */
+  nextRunAt: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
 /** 房间默认回复模式：仅响应 @ 提及，或由内置主持人接管无 @ 消息。 */
 export type RoomReplyMode = "mentions" | "moderator";
 
