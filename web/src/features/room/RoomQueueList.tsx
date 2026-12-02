@@ -4,6 +4,7 @@ import {
   canEditQueueJob,
   canPromoteQueueJob,
   formatWait,
+  queueJobElapsed,
   queueJobExcerpt,
   queueKindLabel,
   queueStateLabel,
@@ -21,6 +22,17 @@ export interface RoomQueueListProps {
   onCancel: (jobId: number) => void;
   onPromote: (jobId: number) => void;
   onEdit: (job: QueueJob) => void;
+}
+
+/** 队列项的时间文案：运行中/等待显示持续时长，终态显示实际耗时。 */
+function queueJobTiming(job: QueueJob, now: number): string {
+  if (job.state === "running") {
+    return `已运行 ${formatWait(now - (job.startedAt ?? job.enqueuedAt))}`;
+  }
+  if (job.state === "waiting") {
+    return `#${job.position} · 等待 ${formatWait(now - job.enqueuedAt)}`;
+  }
+  return `耗时 ${formatWait(queueJobElapsed(job))}`;
 }
 
 /** 队列列表：关联消息摘要与编辑/插队/取消的可用性。 */
@@ -67,11 +79,7 @@ export function RoomQueueList({
               </p>
             )}
             <div className="queue-item-meta">
-              <span>
-                {job.state === "running"
-                  ? `已运行 ${formatWait(now - (job.startedAt ?? job.enqueuedAt))}`
-                  : `#${job.position} · 等待 ${formatWait(now - job.enqueuedAt)}`}
-              </span>
+              <span>{queueJobTiming(job, now)}</span>
               <span className="queue-item-actions">
                 {canPromoteQueueJob(job, queue.jobs) && (
                   <button

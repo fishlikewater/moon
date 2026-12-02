@@ -127,12 +127,17 @@ async fn queue_body(app: &TestApp, room_id: i64) -> Value {
 async fn wait_for_queue_len(app: &TestApp, room_id: i64, len: usize) -> Value {
     for _ in 0..200 {
         let body = queue_body(app, room_id).await;
-        if body["jobs"].as_array().map(Vec::len) == Some(len) {
+        let active = body["jobs"].as_array().map(|jobs| {
+            jobs.iter()
+                .filter(|job| matches!(job["state"].as_str(), Some("waiting" | "running")))
+                .count()
+        });
+        if active == Some(len) {
             return body;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    panic!("队列未达到 {len} 个任务");
+    panic!("队列未达到 {len} 个活动任务");
 }
 
 async fn room_runs(app: &TestApp, room_id: i64) -> Vec<Value> {
@@ -187,7 +192,7 @@ async fn pause_persists_and_holds_queue_until_resume() {
     let body = wait_for_queue_len(&app, room_id, 2).await;
     assert_eq!(body["paused"], true);
     for job in body["jobs"].as_array().unwrap() {
-        assert_eq!(job["state"], "queued", "暂停期间任务不能开跑：{job:?}");
+        assert_eq!(job["state"], "waiting", "暂停期间任务不能开跑：{job:?}");
     }
     tokio::time::sleep(Duration::from_millis(120)).await;
     assert!(
@@ -462,7 +467,7 @@ async fn paused_room_restores_multiple_rows_in_order() {
     let body = wait_for_queue_len(&app, room_id, 2).await;
     assert_eq!(body["paused"], true);
     assert!(
-        body["jobs"].as_array().unwrap().iter().all(|job| job["state"] == "queued"),
+        body["jobs"].as_array().unwrap().iter().all(|job| job["state"] == "waiting"),
         "暂停房间的两条恢复任务都应保持排队：{body:?}"
     );
     let jobs = body["jobs"].as_array().unwrap();
@@ -542,14 +547,14 @@ async fn moderator_job_persists_and_restores_with_trigger_options() {
 
     let body = wait_for_queue_len(&app, room_id, 1).await;
     assert_eq!(body["jobs"][0]["kind"], "moderator");
-    assert_eq!(body["jobs"][0]["state"], "queued");
+    assert_eq!(body["jobs"][0]["state"], "waiting");
 
     let (factory, _) = recording_factory();
     let app = restart(app, Some(factory)).await;
     let restored = wait_for_queue_len(&app, room_id, 1).await;
     assert_eq!(restored["paused"], true);
     assert_eq!(restored["jobs"][0]["kind"], "moderator");
-    assert_eq!(restored["jobs"][0]["state"], "queued");
+    assert_eq!(restored["jobs"][0]["state"], "waiting");
 
     let resumed = put(
         &app,
@@ -622,9 +627,11 @@ async fn pause_does_not_interrupt_running_job() {
     release.add_permits(2);
     let body = loop {
         let body = queue_body(&app, room_id).await;
-        if body["jobs"].as_array().map(Vec::len) == Some(1)
-            && body["jobs"][0]["state"] == "queued"
-        {
+        let settled = body["jobs"].as_array().is_some_and(|jobs| {
+            jobs.iter().all(|job| job["state"] != "running")
+                && jobs.iter().filter(|job| job["state"] == "waiting").count() == 1
+        });
+        if settled {
             break body;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;

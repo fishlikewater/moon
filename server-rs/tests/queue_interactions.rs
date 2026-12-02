@@ -87,12 +87,17 @@ async fn queue_body(app: &TestApp, room_id: i64) -> Value {
 async fn wait_for_queue_len(app: &TestApp, room_id: i64, len: usize) -> Value {
     for _ in 0..200 {
         let body = queue_body(app, room_id).await;
-        if body["jobs"].as_array().map(Vec::len) == Some(len) {
+        let active = body["jobs"].as_array().map(|jobs| {
+            jobs.iter()
+                .filter(|job| matches!(job["state"].as_str(), Some("waiting" | "running")))
+                .count()
+        });
+        if active == Some(len) {
             return body;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    panic!("队列未达到 {len} 个任务");
+    panic!("队列未达到 {len} 个活动任务");
 }
 
 fn queued_job(body: &Value) -> Value {
@@ -100,7 +105,7 @@ fn queued_job(body: &Value) -> Value {
         .as_array()
         .unwrap()
         .iter()
-        .find(|job| job["state"] == "queued")
+        .find(|job| job["state"] == "waiting")
         .expect("应有排队任务")
         .clone()
 }
@@ -189,7 +194,7 @@ async fn edit_queued_message_updates_message_queue_row_and_next_run() {
     assert_eq!(status, StatusCode::OK, "{edited:?}");
     assert_eq!(edited["id"], queued["id"]);
     assert_eq!(edited["messageId"].as_i64(), Some(second_message_id));
-    assert_eq!(edited["state"], "queued");
+    assert_eq!(edited["state"], "waiting");
 
     let messages = get(&app, &format!("/api/rooms/{room_id}/messages")).await;
     let target = messages
@@ -301,9 +306,9 @@ async fn edit_rejects_attachments_replies_blank_and_non_chat_jobs() {
     assert_eq!(jobs.len(), 3, "{body:?}");
     let attachment_job = jobs
         .iter()
-        .find(|job| job["state"] == "queued" && job["messageId"].as_i64() != Some(first_message_id))
+        .find(|job| job["state"] == "waiting" && job["messageId"].as_i64() != Some(first_message_id))
         .expect("应有附件或回复任务");
-    let queued_jobs: Vec<&Value> = jobs.iter().filter(|job| job["state"] == "queued").collect();
+    let queued_jobs: Vec<&Value> = jobs.iter().filter(|job| job["state"] == "waiting").collect();
     assert_eq!(queued_jobs.len(), 2);
 
     // 空白正文先于任务类型校验。
@@ -352,6 +357,8 @@ async fn edit_rejects_attachments_replies_blank_and_non_chat_jobs() {
                         message_id: None,
                         instruction: None,
                         ticket: None,
+                        batch: None,
+                        outcome: None,
                     },
                     || async move {
                         let wait = task_wait.lock().await.take().unwrap();
@@ -411,7 +418,7 @@ async fn promote_reorders_queue_and_changes_next_run() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|job| job["state"] == "queued")
+        .filter(|job| job["state"] == "waiting")
         .collect();
     assert_eq!(queued_jobs.len(), 2);
     assert_eq!(queued_jobs[0]["messageId"].as_i64(), Some(second_message_id));
@@ -433,7 +440,7 @@ async fn promote_reorders_queue_and_changes_next_run() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|job| job["state"] == "queued")
+        .filter(|job| job["state"] == "waiting")
         .collect();
     assert_eq!(promoted[0]["messageId"].as_i64(), Some(third_message_id));
     assert_eq!(promoted[0]["position"], 1);
@@ -590,6 +597,8 @@ async fn promote_error_cases_keep_queue_unchanged() {
                         message_id: None,
                         instruction: None,
                         ticket: None,
+                        batch: None,
+                        outcome: None,
                     },
                     || async {},
                 )
@@ -621,7 +630,7 @@ async fn promote_error_cases_keep_queue_unchanged() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|job| job["state"] == "queued")
+        .filter(|job| job["state"] == "waiting")
         .collect();
     assert_eq!(queued_after[0]["messageId"], queued["messageId"]);
 

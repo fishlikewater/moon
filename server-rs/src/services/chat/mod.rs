@@ -48,7 +48,7 @@ use crate::domain::run_event::{RunEvent, RunInput};
 use crate::error::{AppError, AppResult};
 use crate::queue::{
     PersistJobSpec, QueueCancelError, QueueJob, QueueJobInfo, QueueJobKind, QueueJobState,
-    QueueSnapshot, RoomRunQueue,
+    QueueMoveDirection, QueueSnapshot, RoomRunQueue,
 };
 use crate::services::agent_profile::{compose_system_prompt, AgentProfileService};
 use crate::services::attachments::AttachmentService;
@@ -402,6 +402,16 @@ impl ChatService {
             .get(&run_id)
         {
             flag.store(true, Ordering::Relaxed);
+        }
+        // 停止当前后不自动跑下一位：队列进入暂停，等待继续/停止全部。
+        if let Err(error) = self.queue.set_paused(room_id, true).await {
+            tracing::warn!(
+                event = "queue_pause_after_cancel_failed",
+                room_id,
+                run_id,
+                error = %error.message,
+                "queue pause after run cancel failed"
+            );
         }
         Ok(run)
     }
@@ -776,6 +786,41 @@ fn queue_job_info(
         message_id: editable.then_some(options.source_message_id).flatten(),
         instruction: editable.then_some(instruction).flatten(),
         ticket: None,
+        batch: if editable {
+            options.speech_batch.map(|batch| crate::queue::QueueBatchRef {
+                batch_id: batch.batch_id,
+                index: batch.index,
+                total: batch.total,
+            })
+        } else {
+            None
+        },
+        outcome: editable.then(|| Arc::new(Mutex::new(None))),
+    }
+}
+
+/// 把一次运行结果映射为队列终态；只有带结果槽的聊天/主持人任务使用。
+fn queue_outcome(result: &AppResult<AgentRun>) -> crate::queue::QueueJobOutcome {
+    use crate::queue::{QueueJobOutcome, QueueJobState};
+    match result {
+        Ok(run) => match run.status {
+            RunStatus::Succeeded => QueueJobOutcome {
+                state: QueueJobState::Done,
+                error: None,
+            },
+            RunStatus::Interrupted => QueueJobOutcome {
+                state: QueueJobState::Cancelled,
+                error: Some("运行已停止".to_string()),
+            },
+            _ => QueueJobOutcome {
+                state: QueueJobState::Failed,
+                error: run.error.clone(),
+            },
+        },
+        Err(error) => QueueJobOutcome {
+            state: QueueJobState::Failed,
+            error: Some(error.message.clone()),
+        },
     }
 }
 

@@ -1192,9 +1192,16 @@ export type QueueJobKind =
   | "collaboration"
   | "task";
 
-export type QueueJobState = "queued" | "running";
+/** 任务状态：等待、运行中，以及运行结束后的终态。 */
+export type QueueJobState =
+  | "waiting"
+  | "running"
+  | "done"
+  | "failed"
+  | "skipped"
+  | "cancelled";
 
-/** 房间队列中的单个任务；运行中 position 为 0，排队从 1 开始。 */
+/** 房间队列中的单个任务；运行中与终态 position 为 0，等待从 1 开始。 */
 export interface QueueJob {
   id: number;
   roomId: number;
@@ -1205,14 +1212,24 @@ export interface QueueJob {
   position: number;
   enqueuedAt: number;
   startedAt: number | null;
+  /** 终态落定时间；等待/运行中为 null。 */
+  finishedAt: number | null;
+  /** 失败摘要；成功、跳过与取消为 null。 */
+  error: string | null;
   /** 触发本次运行的用户消息 id；chat/moderator 之外的任务为 null。 */
   messageId: number | null;
+  /** 发言计划批次 id / 计划内序号 / 总条数；非计划任务为 null。 */
+  batchId: number | null;
+  batchIndex: number | null;
+  batchTotal: number | null;
 }
 
 export interface QueueSnapshot {
   roomId: number;
   /** 暂停只阻止后续任务启动；运行中的任务不中断。 */
   paused: boolean;
+  /** 房间仍有排队或运行中的任务；空队列但忙碌表示正在收尾。 */
+  busy: boolean;
   jobs: QueueJob[];
 }
 

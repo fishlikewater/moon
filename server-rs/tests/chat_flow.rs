@@ -1100,7 +1100,7 @@ async fn broadcast_pauses_after_five_turns() {
             .body;
         let waiting = queue["jobs"]
             .as_array()
-            .map(|jobs| jobs.iter().filter(|job| job["state"] == "queued").count())
+            .map(|jobs| jobs.iter().filter(|job| job["state"] == "waiting").count())
             .unwrap_or(0);
         if queue["paused"] == true && waiting == 2 {
             break;
@@ -1108,9 +1108,13 @@ async fn broadcast_pauses_after_five_turns() {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     assert_eq!(queue["paused"], true, "第 6 条前应自动暂停：{queue:?}");
-    let jobs = queue["jobs"].as_array().unwrap();
+    let jobs: Vec<&Value> = queue["jobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|job| job["state"] == "waiting")
+        .collect();
     assert_eq!(jobs.len(), 2, "余下两条仍在队列：{queue:?}");
-    assert!(jobs.iter().all(|job| job["state"] == "queued"));
     assert_eq!(jobs[0]["position"], 1);
     assert_eq!(jobs[1]["position"], 2);
 
@@ -1252,7 +1256,7 @@ async fn cancelled_waiting_turn_skips_no_reply_notice() {
             .body;
         let waiting = queue["jobs"]
             .as_array()
-            .map(|jobs| jobs.iter().filter(|job| job["state"] == "queued").count())
+            .map(|jobs| jobs.iter().filter(|job| job["state"] == "waiting").count())
             .unwrap_or(0);
         if queue["paused"] == true && waiting == 2 {
             break;
@@ -1264,7 +1268,7 @@ async fn cancelled_waiting_turn_skips_no_reply_notice() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|job| job["state"] == "queued")
+        .find(|job| job["state"] == "waiting")
         .and_then(|job| job["id"].as_i64())
         .expect("应有等待中的任务");
 

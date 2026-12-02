@@ -53,6 +53,7 @@ const pageEnv = vi.hoisted(() => {
   const initialQueue = {
     roomId: 1,
     paused: false,
+    busy: true,
     jobs: [
       {
         id: 2,
@@ -60,11 +61,16 @@ const pageEnv = vi.hoisted(() => {
         agentId: 2,
         label: "成员2",
         kind: "chat",
-        state: "queued",
+        state: "waiting",
         position: 1,
         enqueuedAt: 1_000,
         startedAt: null,
+        finishedAt: null,
+        error: null,
         messageId: 10,
+        batchId: null,
+        batchIndex: null,
+        batchTotal: null,
       },
       {
         id: 3,
@@ -72,11 +78,16 @@ const pageEnv = vi.hoisted(() => {
         agentId: 2,
         label: "成员2",
         kind: "chat",
-        state: "queued",
+        state: "waiting",
         position: 2,
         enqueuedAt: 2_000,
         startedAt: null,
+        finishedAt: null,
+        error: null,
         messageId: 11,
+        batchId: null,
+        batchIndex: null,
+        batchTotal: null,
       },
     ],
   };
@@ -585,10 +596,15 @@ describe("RoomQueueList", () => {
       roomId: 1,
       agentId: 2,
       label: `成员${overrides.id}`,
-      position: overrides.state === "running" ? 0 : 1,
+      position: overrides.state === "waiting" ? 1 : 0,
       enqueuedAt: 1_000,
       startedAt: overrides.state === "running" ? 2_000 : null,
+      finishedAt: null,
+      error: null,
       messageId: null,
+      batchId: null,
+      batchIndex: null,
+      batchTotal: null,
     };
     return { ...base, ...overrides };
   }
@@ -623,19 +639,19 @@ describe("RoomQueueList", () => {
     const first = queueJob({
       id: 2,
       kind: "chat",
-      state: "queued",
+      state: "waiting",
       position: 1,
       messageId: 10,
     });
     const second = queueJob({
       id: 3,
       kind: "moderator",
-      state: "queued",
+      state: "waiting",
       position: 2,
       messageId: 11,
     });
     const handlers = renderQueue(
-      { roomId: 1, paused: false, jobs: [running, first, second] },
+      { roomId: 1, paused: false, busy: true, jobs: [running, first, second] },
       [
         message({ id: 10, content: "第一条待编辑" }),
         message({ id: 11, content: "第二条待插队" }),
@@ -671,10 +687,10 @@ describe("RoomQueueList", () => {
     const job = queueJob({
       id: 2,
       kind: "chat",
-      state: "queued",
+      state: "waiting",
       messageId: 10,
     });
-    renderQueue({ roomId: 1, paused: false, jobs: [job] }, [
+    renderQueue({ roomId: 1, paused: false, busy: true, jobs: [job] }, [
       message({
         id: 10,
         attachments: [
@@ -688,10 +704,10 @@ describe("RoomQueueList", () => {
   });
 
   it("空队列按暂停状态显示不同文案", () => {
-    renderQueue({ roomId: 1, paused: false, jobs: [] });
+    renderQueue({ roomId: 1, paused: false, busy: false, jobs: [] });
     expect(screen.getByText("队列空闲")).toBeTruthy();
     cleanup();
-    renderQueue({ roomId: 1, paused: true, jobs: [] });
+    renderQueue({ roomId: 1, paused: true, busy: false, jobs: [] });
     expect(screen.getByText("队列已暂停，暂无任务")).toBeTruthy();
   });
 });

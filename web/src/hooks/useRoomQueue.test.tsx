@@ -25,7 +25,7 @@ vi.mock("../api/client", () => ({
 }));
 
 function snapshot(overrides: Partial<QueueSnapshot> = {}): QueueSnapshot {
-  return { roomId: 1, paused: false, jobs: [], ...overrides };
+  return { roomId: 1, paused: false, busy: false, jobs: [], ...overrides };
 }
 
 function queueJob(overrides: Partial<QueueJob> = {}): QueueJob {
@@ -35,11 +35,16 @@ function queueJob(overrides: Partial<QueueJob> = {}): QueueJob {
     agentId: null,
     label: "排队消息",
     kind: "chat",
-    state: "queued",
+    state: "waiting",
     position: 1,
     enqueuedAt: 1_000,
     startedAt: null,
+    finishedAt: null,
+    error: null,
     messageId: null,
+    batchId: null,
+    batchIndex: null,
+    batchTotal: null,
     ...overrides,
   };
 }

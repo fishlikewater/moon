@@ -449,9 +449,11 @@ impl ChatService {
         let mut info = queue_job_info(agent, task_id, &options, Some(instruction_slot.clone()));
         info.ticket = ticket;
         let message_id = info.message_id;
+        let outcome = info.outcome.clone();
         // 只有用户消息触发的聊天/主持人任务可跨重启恢复；讨论/委派/任务
         // 由各自编排状态机的启动恢复负责。
         if info.kind.is_persistable() && self.queue.store().is_some() {
+            let persisted_outcome = outcome.clone();
             return Ok(self
                 .queue
                 .enqueue_managed_persisted(
@@ -468,8 +470,14 @@ impl ChatService {
                             .lock()
                             .unwrap_or_else(|error| error.into_inner())
                             .clone();
-                        self.run_agent(room_id, agent, &instruction, task_id, &options)
-                            .await
+                        let result = self
+                            .run_agent(room_id, agent, &instruction, task_id, &options)
+                            .await;
+                        if let Some(slot) = &persisted_outcome {
+                            *slot.lock().unwrap_or_else(|error| error.into_inner()) =
+                                Some(queue_outcome(&result));
+                        }
+                        result
                     },
                 )
                 .await?
@@ -482,8 +490,14 @@ impl ChatService {
                     .lock()
                     .unwrap_or_else(|error| error.into_inner())
                     .clone();
-                self.run_agent(room_id, agent, &instruction, task_id, &options)
-                    .await
+                let result = self
+                    .run_agent(room_id, agent, &instruction, task_id, &options)
+                    .await;
+                if let Some(slot) = &outcome {
+                    *slot.lock().unwrap_or_else(|error| error.into_inner()) =
+                        Some(queue_outcome(&result));
+                }
+                result
             })
             .await
             .transpose()?)
@@ -650,6 +664,47 @@ impl ChatService {
         }
     }
 
+    /// 等待任务上移/下移一位，返回最新队列快照。
+    pub async fn move_queued_job(
+        &self,
+        room_id: i64,
+        job_id: u64,
+        direction: QueueMoveDirection,
+    ) -> AppResult<QueueSnapshot> {
+        match self.queue.move_job(room_id, job_id, direction).await {
+            Ok(()) => Ok(self.queue.snapshot(room_id)),
+            Err(QueueCancelError::NotFound) => {
+                Err(AppError::not_found(format!("队列任务不存在：{job_id}")))
+            }
+            Err(QueueCancelError::Running) => {
+                Err(AppError::constraint("该任务已开始运行，不能调整顺序"))
+            }
+            Err(QueueCancelError::NotCancelable) => {
+                Err(AppError::validation("只有聊天/主持人任务支持调整顺序"))
+            }
+        }
+    }
+
+    /// 停止全部：取消本房间活动运行并清空等待队列，保留已完成终态。
+    pub async fn stop_room_queue(self: &Arc<Self>, room_id: i64) -> AppResult<QueueSnapshot> {
+        let active = self.list_active_runs().await?;
+        for run in active.iter().filter(|run| run.room_id == room_id) {
+            if let Err(error) = self
+                .cancel_run(&room_id.to_string(), &run.id.to_string())
+                .await
+            {
+                tracing::warn!(
+                    event = "queue_stop_all_cancel_failed",
+                    room_id,
+                    run_id = run.id,
+                    error = %error.message,
+                    "queue stop-all cancel failed"
+                );
+            }
+        }
+        self.queue.stop_all(room_id).await
+    }
+
     /// 启动恢复：把上次进程退出时仍未开跑的聊天/主持人任务重新入队。
     ///
     /// 行按 id 升序恢复；每个房间的驱动任务等待上一行登记进房间锁等待
@@ -741,8 +796,12 @@ impl ChatService {
             message_id: row.message_id,
             instruction: Some(Arc::new(Mutex::new(row.instruction.clone()))),
             ticket: None,
+            // 重启恢复丢失批次定位，但保留终态卡。
+            batch: None,
+            outcome: Some(Arc::new(Mutex::new(None))),
         };
         let instruction_slot = info.instruction.clone().expect("恢复任务必须有指令槽");
+        let outcome = info.outcome.clone();
         self.queue
             .enqueue_managed_restored(
                 row.room_id,
@@ -759,8 +818,14 @@ impl ChatService {
                         .lock()
                         .unwrap_or_else(|error| error.into_inner())
                         .clone();
-                    self.run_agent(row.room_id, &agent, &instruction, None, &options)
-                        .await
+                    let result = self
+                        .run_agent(row.room_id, &agent, &instruction, None, &options)
+                        .await;
+                    if let Some(slot) = &outcome {
+                        *slot.lock().unwrap_or_else(|error| error.into_inner()) =
+                            Some(queue_outcome(&result));
+                    }
+                    result
                 },
             )
             .await?;

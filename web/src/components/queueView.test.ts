@@ -6,6 +6,7 @@ import {
   canPromoteQueueJob,
   formatWait,
   queueHeadline,
+  queueJobElapsed,
   queueJobExcerpt,
   queueKindLabel,
   queueStateLabel,
@@ -19,10 +20,15 @@ function job(
     roomId: 1,
     agentId: 2,
     label: `任务${overrides.id}`,
-    position: 1,
+    position: overrides.state === "waiting" ? 1 : 0,
     enqueuedAt: 1_000,
     startedAt: overrides.state === "running" ? 2_000 : null,
+    finishedAt: null,
+    error: null,
     messageId: null,
+    batchId: null,
+    batchIndex: null,
+    batchTotal: null,
   };
   return { ...base, ...overrides };
 }
@@ -52,13 +58,17 @@ describe("queueView", () => {
     expect(queueKindLabel("task")).toBe("任务");
   });
 
-  it("映射运行中与排队文案", () => {
+  it("映射六种队列状态文案", () => {
+    expect(queueStateLabel("waiting")).toBe("排队中");
     expect(queueStateLabel("running")).toBe("运行中");
-    expect(queueStateLabel("queued")).toBe("排队中");
+    expect(queueStateLabel("done")).toBe("已完成");
+    expect(queueStateLabel("failed")).toBe("失败");
+    expect(queueStateLabel("skipped")).toBe("已跳过");
+    expect(queueStateLabel("cancelled")).toBe("已取消");
   });
 
   it("队列标题区分空闲、任务数与暂停状态", () => {
-    const pausedJob = job({ id: 1, kind: "chat", state: "queued" });
+    const pausedJob = job({ id: 1, kind: "chat", state: "waiting" });
 
     expect(queueHeadline([], false)).toBe("空闲");
     expect(queueHeadline([pausedJob], false)).toBe("1 个");
@@ -66,17 +76,20 @@ describe("queueView", () => {
     expect(queueHeadline([pausedJob], true)).toBe("1 个 · 已暂停");
   });
 
-  it("运行中置顶，排队按 position 排序且不改入参", () => {
+  it("运行中置顶，等待按 position，终态按结束时间排在最后", () => {
     const input = [
-      job({ id: 3, kind: "chat", state: "queued", position: 2 }),
+      job({ id: 5, kind: "chat", state: "done", finishedAt: 9_000 }),
+      job({ id: 3, kind: "chat", state: "waiting", position: 2 }),
       job({ id: 1, kind: "chat", state: "running", position: 0 }),
-      job({ id: 2, kind: "chat", state: "queued", position: 1 }),
+      job({ id: 6, kind: "chat", state: "failed", finishedAt: 8_000 }),
+      job({ id: 2, kind: "chat", state: "waiting", position: 1 }),
+      job({ id: 4, kind: "chat", state: "cancelled", finishedAt: 5_000 }),
     ];
 
     const sorted = sortQueueJobs(input);
 
-    expect(sorted.map((item) => item.id)).toEqual([1, 2, 3]);
-    expect(input.map((item) => item.id)).toEqual([3, 1, 2]);
+    expect(sorted.map((item) => item.id)).toEqual([1, 2, 3, 4, 6, 5]);
+    expect(input.map((item) => item.id)).toEqual([5, 3, 1, 6, 2, 4]);
     expect(sortQueueJobs([])).toEqual([]);
   });
 
@@ -89,26 +102,47 @@ describe("queueView", () => {
     expect(formatWait(-5_000)).toBe("0s");
   });
 
-  it("只有排队中的聊天与主持人可取消", () => {
-    const queuedChat = job({ id: 1, kind: "chat", state: "queued" });
-    const queuedModerator = job({ id: 2, kind: "moderator", state: "queued" });
-    const queuedDiscussion = job({ id: 3, kind: "discussion", state: "queued" });
-    const queuedTask = job({ id: 4, kind: "task", state: "queued" });
-    const runningChat = job({ id: 5, kind: "chat", state: "running" });
-
-    expect(canCancelQueueJob(queuedChat)).toBe(true);
-    expect(canCancelQueueJob(queuedModerator)).toBe(true);
-    expect(canCancelQueueJob(queuedDiscussion)).toBe(false);
-    expect(canCancelQueueJob(queuedTask)).toBe(false);
-    expect(canCancelQueueJob(runningChat)).toBe(false);
+  it("终态耗时从启动算到结束，无启动时间时从入队算起", () => {
+    expect(
+      queueJobElapsed(
+        job({
+          id: 1,
+          kind: "chat",
+          state: "done",
+          startedAt: 2_000,
+          finishedAt: 9_000,
+        }),
+      ),
+    ).toBe(7_000);
+    expect(
+      queueJobElapsed(
+        job({ id: 2, kind: "chat", state: "cancelled", finishedAt: 4_500 }),
+      ),
+    ).toBe(3_500);
   });
 
-  it("只有排队中的纯文本用户消息可编辑", () => {
-    const chat = job({ id: 1, kind: "chat", state: "queued", messageId: 10 });
+  it("只有等待中的聊天与主持人可取消", () => {
+    const waitingChat = job({ id: 1, kind: "chat", state: "waiting" });
+    const waitingModerator = job({ id: 2, kind: "moderator", state: "waiting" });
+    const waitingDiscussion = job({ id: 3, kind: "discussion", state: "waiting" });
+    const waitingTask = job({ id: 4, kind: "task", state: "waiting" });
+    const runningChat = job({ id: 5, kind: "chat", state: "running" });
+    const doneChat = job({ id: 6, kind: "chat", state: "done" });
+
+    expect(canCancelQueueJob(waitingChat)).toBe(true);
+    expect(canCancelQueueJob(waitingModerator)).toBe(true);
+    expect(canCancelQueueJob(waitingDiscussion)).toBe(false);
+    expect(canCancelQueueJob(waitingTask)).toBe(false);
+    expect(canCancelQueueJob(runningChat)).toBe(false);
+    expect(canCancelQueueJob(doneChat)).toBe(false);
+  });
+
+  it("只有等待中的纯文本用户消息可编辑", () => {
+    const chat = job({ id: 1, kind: "chat", state: "waiting", messageId: 10 });
     const moderator = job({
       id: 2,
       kind: "moderator",
-      state: "queued",
+      state: "waiting",
       messageId: 11,
     });
 
@@ -136,11 +170,11 @@ describe("queueView", () => {
     ).toBe(false);
     expect(canEditQueueJob(chat, undefined)).toBe(false);
     expect(
-      canEditQueueJob(job({ id: 3, kind: "chat", state: "queued" }), message({ id: 10 })),
+      canEditQueueJob(job({ id: 3, kind: "chat", state: "waiting" }), message({ id: 10 })),
     ).toBe(false);
     expect(
       canEditQueueJob(
-        job({ id: 4, kind: "discussion", state: "queued", messageId: 10 }),
+        job({ id: 4, kind: "discussion", state: "waiting", messageId: 10 }),
         message({ id: 10 }),
       ),
     ).toBe(false);
@@ -150,16 +184,22 @@ describe("queueView", () => {
         message({ id: 10 }),
       ),
     ).toBe(false);
+    expect(
+      canEditQueueJob(
+        job({ id: 6, kind: "chat", state: "failed", messageId: 10 }),
+        message({ id: 10 }),
+      ),
+    ).toBe(false);
   });
 
   it("队首与不可取消任务不能插队", () => {
-    const first = job({ id: 1, kind: "chat", state: "queued", position: 1 });
-    const second = job({ id: 2, kind: "chat", state: "queued", position: 2 });
-    const third = job({ id: 3, kind: "moderator", state: "queued", position: 3 });
+    const first = job({ id: 1, kind: "chat", state: "waiting", position: 1 });
+    const second = job({ id: 2, kind: "chat", state: "waiting", position: 2 });
+    const third = job({ id: 3, kind: "moderator", state: "waiting", position: 3 });
     const discussion = job({
       id: 4,
       kind: "discussion",
-      state: "queued",
+      state: "waiting",
       position: 4,
     });
 
@@ -170,7 +210,7 @@ describe("queueView", () => {
   });
 
   it("队列摘要按关联消息生成并截断", () => {
-    const chat = job({ id: 1, kind: "chat", state: "queued", messageId: 10 });
+    const chat = job({ id: 1, kind: "chat", state: "waiting", messageId: 10 });
     const longText = "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十";
 
     expect(
@@ -182,7 +222,7 @@ describe("queueView", () => {
     expect(queueJobExcerpt(chat, [message({ id: 10, content: "   " })])).toBe(null);
     expect(queueJobExcerpt(chat, [])).toBe(null);
     expect(
-      queueJobExcerpt(job({ id: 2, kind: "chat", state: "queued" }), [
+      queueJobExcerpt(job({ id: 2, kind: "chat", state: "waiting" }), [
         message({ id: 10 }),
       ]),
     ).toBe(null);

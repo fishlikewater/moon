@@ -76,6 +76,7 @@ const collaboration: CollaborationBatch = {
 const queue: QueueSnapshot = {
   roomId: 1,
   paused: false,
+  busy: false,
   jobs: [
     {
       id: 3,
@@ -83,11 +84,16 @@ const queue: QueueSnapshot = {
       agentId: 2,
       label: "成员2",
       kind: "chat",
-      state: "queued",
+      state: "waiting",
       position: 1,
       enqueuedAt: 1_000,
       startedAt: null,
+      finishedAt: null,
+      error: null,
       messageId: 30,
+      batchId: null,
+      batchIndex: null,
+      batchTotal: null,
     },
     {
       id: 4,
@@ -95,11 +101,16 @@ const queue: QueueSnapshot = {
       agentId: 2,
       label: "成员2·后续",
       kind: "chat",
-      state: "queued",
+      state: "waiting",
       position: 2,
       enqueuedAt: 2_000,
       startedAt: null,
+      finishedAt: null,
+      error: null,
       messageId: null,
+      batchId: null,
+      batchIndex: null,
+      batchTotal: null,
     },
   ],
 };

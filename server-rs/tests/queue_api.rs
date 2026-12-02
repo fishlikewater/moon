@@ -61,12 +61,17 @@ async fn queue_body(app: &TestApp, room_id: i64) -> Value {
 async fn wait_for_queue_len(app: &TestApp, room_id: i64, len: usize) -> Value {
     for _ in 0..200 {
         let body = queue_body(app, room_id).await;
-        if body["jobs"].as_array().map(Vec::len) == Some(len) {
+        let active = body["jobs"].as_array().map(|jobs| {
+            jobs.iter()
+                .filter(|job| matches!(job["state"].as_str(), Some("waiting" | "running")))
+                .count()
+        });
+        if active == Some(len) {
             return body;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    panic!("队列未达到 {len} 个任务");
+    panic!("队列未达到 {len} 个活动任务");
 }
 
 #[tokio::test]
@@ -177,7 +182,7 @@ async fn cancel_queued_chat_skips_run_without_error_message() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|job| job["state"] == "queued")
+        .find(|job| job["state"] == "waiting")
         .expect("应有排队任务")
         .clone();
     assert_eq!(queued["position"], 1);
@@ -248,6 +253,8 @@ async fn non_cancelable_queued_job_conflict_and_queue_order() {
                         message_id: None,
                         instruction: None,
                         ticket: None,
+                        batch: None,
+                        outcome: None,
                     },
                     || async move {
                         started.add_permits(1);
@@ -273,6 +280,8 @@ async fn non_cancelable_queued_job_conflict_and_queue_order() {
                         message_id: None,
                         instruction: None,
                         ticket: None,
+                        batch: None,
+                        outcome: None,
                     },
                     || async {},
                 )
@@ -286,7 +295,7 @@ async fn non_cancelable_queued_job_conflict_and_queue_order() {
     assert_eq!(jobs[0]["kind"], "task");
     assert_eq!(jobs[0]["position"], 0);
     assert_eq!(jobs[1]["label"], "讨论");
-    assert_eq!(jobs[1]["state"], "queued");
+    assert_eq!(jobs[1]["state"], "waiting");
     assert_eq!(jobs[1]["kind"], "discussion");
     assert_eq!(jobs[1]["position"], 1);
 
