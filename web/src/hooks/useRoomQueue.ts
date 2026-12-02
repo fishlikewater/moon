@@ -26,6 +26,9 @@ export function useRoomQueue({
     null,
   );
   const [queuePauseBusy, setQueuePauseBusy] = useState(false);
+  const [queueStepBusy, setQueueStepBusy] = useState(false);
+  const [queueStopAllBusy, setQueueStopAllBusy] = useState(false);
+  const [movingQueueJobId, setMovingQueueJobId] = useState<number | null>(null);
 
   // 队列快照由服务端轮询；发送/运行事件后立即刷新。
   useEffect(() => {
@@ -66,6 +69,9 @@ export function useRoomQueue({
     setCancellingQueueJobId(null);
     setPromotingQueueJobId(null);
     setQueuePauseBusy(false);
+    setQueueStepBusy(false);
+    setQueueStopAllBusy(false);
+    setMovingQueueJobId(null);
   }, []);
 
   const cancelQueueJob = async (jobId: number) => {
@@ -119,6 +125,58 @@ export function useRoomQueue({
     }
   };
 
+  const stepQueue = async () => {
+    if (roomId === null || queueStepBusy) {
+      return;
+    }
+    setQueueStepBusy(true);
+    setQueueNotice(null);
+    try {
+      const snapshot = await api.rooms.stepQueue(roomId);
+      setQueue(snapshot);
+      setQueueError(false);
+    } catch (cause) {
+      setQueueNotice(errorMessage(cause));
+    } finally {
+      setQueueStepBusy(false);
+    }
+  };
+
+  const stopAllQueue = async () => {
+    if (roomId === null || queueStopAllBusy) {
+      return;
+    }
+    setQueueStopAllBusy(true);
+    setQueueNotice(null);
+    try {
+      const snapshot = await api.rooms.stopAllQueue(roomId);
+      setQueue(snapshot);
+      setQueueError(false);
+      onRefresh();
+    } catch (cause) {
+      setQueueNotice(errorMessage(cause));
+    } finally {
+      setQueueStopAllBusy(false);
+    }
+  };
+
+  const moveQueueJob = async (jobId: number, direction: "up" | "down") => {
+    if (roomId === null || movingQueueJobId !== null) {
+      return;
+    }
+    setMovingQueueJobId(jobId);
+    setQueueNotice(null);
+    try {
+      const snapshot = await api.rooms.moveQueueJob(roomId, jobId, direction);
+      setQueue(snapshot);
+      setQueueError(false);
+    } catch (cause) {
+      setQueueNotice(errorMessage(cause));
+    } finally {
+      setMovingQueueJobId(null);
+    }
+  };
+
   return {
     queue,
     queueError,
@@ -126,9 +184,15 @@ export function useRoomQueue({
     cancellingQueueJobId,
     promotingQueueJobId,
     queuePauseBusy,
+    queueStepBusy,
+    queueStopAllBusy,
+    movingQueueJobId,
     reset,
     cancelQueueJob,
     toggleQueuePaused,
     promoteQueueJob,
+    stepQueue,
+    stopAllQueue,
+    moveQueueJob,
   };
 }

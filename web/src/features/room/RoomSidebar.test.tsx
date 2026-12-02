@@ -193,15 +193,21 @@ function renderSidebar(overrides: Partial<RoomSidebarProps> = {}) {
     queueNotice: null,
     queueError: false,
     queuePauseBusy: false,
+    queueStepBusy: false,
+    queueStopAllBusy: false,
     onToggleQueuePaused: vi.fn(),
+    onStepQueue: vi.fn(),
+    onStopAllQueue: vi.fn(),
     messages: [],
     now: 10_000,
     cancellingQueueJobId: null,
     promotingQueueJobId: null,
+    movingQueueJobId: null,
     editingQueueJobId: null,
     queueEditSaving: false,
     onCancelJob: vi.fn(),
     onPromoteJob: vi.fn(),
+    onMoveJob: vi.fn(),
     onEditJob: vi.fn(),
     roomId: 1,
     files: null,
@@ -307,6 +313,68 @@ describe("RoomSidebar", () => {
     expect(props.onCancelJob).toHaveBeenCalledWith(3);
     fireEvent.click(within(items[1]).getByRole("button", { name: "插队" }));
     expect(props.onPromoteJob).toHaveBeenCalledWith(4);
+  });
+
+  it("暂停且有等待任务时提供继续下一位与停止全部，并透传移动", () => {
+    const props = renderSidebar({
+      sideTab: "queue",
+      queue: { ...queue, paused: true, busy: true },
+    });
+    const panel = screen.getByRole("tabpanel", { name: /^队列/ });
+    expect(within(panel).getByText("2 个 · 已暂停")).toBeTruthy();
+    fireEvent.click(
+      within(panel).getByRole("button", { name: "继续下一位" }),
+    );
+    expect(props.onStepQueue).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(panel).getByRole("button", { name: "停止全部" }));
+    expect(props.onStopAllQueue).toHaveBeenCalledTimes(1);
+
+    const items = within(panel).getAllByRole("listitem");
+    fireEvent.click(within(items[1]).getByRole("button", { name: "上移" }));
+    expect(props.onMoveJob).toHaveBeenCalledWith(4, "up");
+  });
+
+  it("未暂停时不显示继续下一位，空队列按 busy 区分收尾", () => {
+    renderSidebar({ sideTab: "queue", queue });
+    const panel = screen.getByRole("tabpanel", { name: /^队列/ });
+    expect(
+      within(panel).queryByRole("button", { name: "继续下一位" }),
+    ).toBeNull();
+    expect(
+      within(panel).getByRole("button", { name: "停止全部" }),
+    ).toBeTruthy();
+
+    cleanup();
+    renderSidebar({
+      sideTab: "queue",
+      queue: { ...queue, jobs: [], busy: true },
+    });
+    expect(
+      screen.getByText("正在收尾…", { selector: "p.muted.small" }),
+    ).toBeTruthy();
+    expect(screen.queryByText("队列空闲")).toBeNull();
+    expect(screen.queryByRole("button", { name: "停止全部" })).toBeNull();
+  });
+
+  it("操作在途时显示进行中文案并禁用头部按钮", () => {
+    renderSidebar({
+      sideTab: "queue",
+      queue: { ...queue, paused: true },
+      queueStepBusy: true,
+      queueStopAllBusy: true,
+    });
+
+    const step = screen.getByRole("button", { name: "放行中…" });
+    const stopAll = screen.getByRole("button", { name: "停止中…" });
+    expect((step as HTMLButtonElement).disabled).toBe(true);
+    expect((stopAll as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("移动在途时停止全部禁用，避免跨操作快照覆盖", () => {
+    renderSidebar({ sideTab: "queue", queue, movingQueueJobId: 4 });
+
+    const stopAll = screen.getByRole("button", { name: "停止全部" });
+    expect((stopAll as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("文件面板渲染文件并可刷新", () => {

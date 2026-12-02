@@ -2,9 +2,12 @@ import type { Message, QueueJob, QueueSnapshot } from "@moon/shared";
 import {
   canCancelQueueJob,
   canEditQueueJob,
+  canMoveQueueJob,
   canPromoteQueueJob,
   formatWait,
+  queueBatchLabel,
   queueJobElapsed,
+  queueJobError,
   queueJobExcerpt,
   queueKindLabel,
   queueStateLabel,
@@ -17,10 +20,12 @@ export interface RoomQueueListProps {
   now: number;
   cancellingJobId: number | null;
   promotingJobId: number | null;
+  movingJobId: number | null;
   editingJobId: number | null;
   editingBusy: boolean;
   onCancel: (jobId: number) => void;
   onPromote: (jobId: number) => void;
+  onMove: (jobId: number, direction: "up" | "down") => void;
   onEdit: (job: QueueJob) => void;
 }
 
@@ -42,16 +47,22 @@ export function RoomQueueList({
   now,
   cancellingJobId,
   promotingJobId,
+  movingJobId,
   editingJobId,
   editingBusy,
   onCancel,
   onPromote,
+  onMove,
   onEdit,
 }: RoomQueueListProps) {
   if (queue.jobs.length === 0) {
     return (
       <p className="muted small">
-        {queue.paused ? "队列已暂停，暂无任务" : "队列空闲"}
+        {queue.busy
+          ? "正在收尾…"
+          : queue.paused
+            ? "队列已暂停，暂无任务"
+            : "队列空闲"}
       </p>
     );
   }
@@ -62,6 +73,8 @@ export function RoomQueueList({
           ? undefined
           : messages.find((item) => item.id === job.messageId);
         const excerpt = queueJobExcerpt(job, messages);
+        const batchLabel = queueBatchLabel(job);
+        const error = job.state === "failed" ? queueJobError(job) : null;
         return (
           <li key={job.id} className={`queue-item is-${job.state}`}>
             <div className="queue-item-main">
@@ -71,6 +84,9 @@ export function RoomQueueList({
               <span className="queue-agent" title={job.label}>
                 {job.label}
               </span>
+              {batchLabel !== null && (
+                <span className="queue-batch">{batchLabel}</span>
+              )}
               <span className="queue-kind">{queueKindLabel(job.kind)}</span>
             </div>
             {excerpt !== null && (
@@ -78,9 +94,40 @@ export function RoomQueueList({
                 {excerpt}
               </p>
             )}
+            {error !== null && (
+              <p className="queue-item-error" title={job.error ?? undefined}>
+                {error}
+              </p>
+            )}
             <div className="queue-item-meta">
               <span>{queueJobTiming(job, now)}</span>
               <span className="queue-item-actions">
+                {canCancelQueueJob(job) && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm queue-move-up"
+                      onClick={() => onMove(job.id, "up")}
+                      disabled={
+                        movingJobId !== null ||
+                        !canMoveQueueJob(job, queue.jobs, "up")
+                      }
+                    >
+                      上移
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm queue-move-down"
+                      onClick={() => onMove(job.id, "down")}
+                      disabled={
+                        movingJobId !== null ||
+                        !canMoveQueueJob(job, queue.jobs, "down")
+                      }
+                    >
+                      下移
+                    </button>
+                  </>
+                )}
                 {canPromoteQueueJob(job, queue.jobs) && (
                   <button
                     type="button"

@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { Message, QueueJob } from "@moon/shared";
 import {
+  activeQueueJobs,
   canCancelQueueJob,
   canEditQueueJob,
+  canMoveQueueJob,
   canPromoteQueueJob,
   formatWait,
+  queueBatchLabel,
   queueHeadline,
   queueJobElapsed,
+  queueJobError,
   queueJobExcerpt,
   queueKindLabel,
   queueStateLabel,
@@ -67,13 +71,87 @@ describe("queueView", () => {
     expect(queueStateLabel("cancelled")).toBe("已取消");
   });
 
-  it("队列标题区分空闲、任务数与暂停状态", () => {
-    const pausedJob = job({ id: 1, kind: "chat", state: "waiting" });
+  it("队列标题只统计活动任务并区分空闲、收尾与暂停", () => {
+    const waitingJob = job({ id: 1, kind: "chat", state: "waiting" });
+    const doneJob = job({ id: 2, kind: "chat", state: "done", finishedAt: 9_000 });
 
-    expect(queueHeadline([], false)).toBe("空闲");
-    expect(queueHeadline([pausedJob], false)).toBe("1 个");
-    expect(queueHeadline([], true)).toBe("已暂停");
-    expect(queueHeadline([pausedJob], true)).toBe("1 个 · 已暂停");
+    expect(queueHeadline([], false, false)).toBe("空闲");
+    expect(queueHeadline([doneJob], false, false)).toBe("空闲");
+    expect(queueHeadline([], false, true)).toBe("正在收尾…");
+    expect(queueHeadline([doneJob], false, true)).toBe("正在收尾…");
+    expect(queueHeadline([waitingJob], false, true)).toBe("1 个");
+    expect(queueHeadline([waitingJob, doneJob], false, true)).toBe("1 个");
+    expect(queueHeadline([], true, false)).toBe("已暂停");
+    expect(queueHeadline([waitingJob], true, true)).toBe("1 个 · 已暂停");
+    expect(activeQueueJobs([waitingJob, doneJob]).map((item) => item.id)).toEqual([
+      1,
+    ]);
+    expect(activeQueueJobs([doneJob])).toEqual([]);
+  });
+
+  it("批次定位只在同时具备索引与总数时显示", () => {
+    expect(
+      queueBatchLabel(
+        job({
+          id: 1,
+          kind: "chat",
+          state: "waiting",
+          batchId: 7,
+          batchIndex: 2,
+          batchTotal: 3,
+        }),
+      ),
+    ).toBe("2/3");
+    expect(queueBatchLabel(job({ id: 2, kind: "chat", state: "waiting" }))).toBe(
+      null,
+    );
+    expect(
+      queueBatchLabel(
+        job({ id: 3, kind: "chat", state: "waiting", batchIndex: 2 }),
+      ),
+    ).toBe(null);
+  });
+
+  it("失败摘要单行截断，空原因返回 null", () => {
+    expect(
+      queueJobError(
+        job({ id: 1, kind: "chat", state: "failed", error: " 第一行\n第二行 " }),
+      ),
+    ).toBe("第一行 第二行");
+    const longError = "错".repeat(61);
+    expect(
+      queueJobError(
+        job({ id: 2, kind: "chat", state: "failed", error: longError }),
+      ),
+    ).toBe(`${"错".repeat(60)}…`);
+    expect(
+      queueJobError(job({ id: 3, kind: "chat", state: "failed", error: "  " })),
+    ).toBe(null);
+    expect(queueJobError(job({ id: 4, kind: "chat", state: "failed" }))).toBe(
+      null,
+    );
+  });
+
+  it("等待任务可上移/下移，端点与不可取消任务不可移动", () => {
+    const first = job({ id: 1, kind: "chat", state: "waiting", position: 1 });
+    const second = job({ id: 2, kind: "chat", state: "waiting", position: 2 });
+    const third = job({ id: 3, kind: "moderator", state: "waiting", position: 3 });
+    const discussion = job({
+      id: 4,
+      kind: "discussion",
+      state: "waiting",
+      position: 4,
+    });
+    const all = [first, second, third, discussion];
+
+    expect(canMoveQueueJob(first, all, "up")).toBe(false);
+    expect(canMoveQueueJob(first, all, "down")).toBe(true);
+    expect(canMoveQueueJob(second, all, "up")).toBe(true);
+    expect(canMoveQueueJob(second, all, "down")).toBe(true);
+    // 相邻等待任务不要求可取消，后端只交换 ticket 顺序。
+    expect(canMoveQueueJob(third, all, "down")).toBe(true);
+    expect(canMoveQueueJob(discussion, all, "up")).toBe(false);
+    expect(canMoveQueueJob(first, [first], "down")).toBe(false);
   });
 
   it("运行中置顶，等待按 position，终态按结束时间排在最后", () => {

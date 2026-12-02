@@ -150,6 +150,9 @@ const pageEnv = vi.hoisted(() => {
   const promoteQueueJob = vi.fn(async () => initialQueue);
   const cancelQueueJob = vi.fn(async () => {});
   const setQueuePaused = vi.fn(async () => initialQueue);
+  const stepQueue = vi.fn(async () => initialQueue);
+  const stopAllQueue = vi.fn(async () => initialQueue);
+  const moveQueueJob = vi.fn(async () => initialQueue);
   const sendMessage = vi.fn(
     async (
       _roomId: number,
@@ -188,6 +191,9 @@ const pageEnv = vi.hoisted(() => {
     promoteQueueJob,
     cancelQueueJob,
     setQueuePaused,
+    stepQueue,
+    stopAllQueue,
+    moveQueueJob,
     sendMessage,
     uploadAttachment,
     removeAttachment,
@@ -247,6 +253,9 @@ vi.mock("../api/client", async (importOriginal) => {
         promoteQueueJob: pageEnv.promoteQueueJob,
         cancelQueueJob: pageEnv.cancelQueueJob,
         setQueuePaused: pageEnv.setQueuePaused,
+        stepQueue: pageEnv.stepQueue,
+        stopAllQueue: pageEnv.stopAllQueue,
+        moveQueueJob: pageEnv.moveQueueJob,
       },
       agents: {
         ...actual.api.agents,
@@ -354,6 +363,17 @@ describe("RoomPage 队列编辑与插队接线", () => {
     await waitFor(() =>
       expect(pageEnv.promoteQueueJob).toHaveBeenCalledWith(1, 3),
     );
+  });
+
+  it("停止全部调用队列接口并刷新运行态", async () => {
+    const { panel } = await renderRoomPage();
+
+    fireEvent.click(within(panel).getByRole("button", { name: "停止全部" }));
+
+    await waitFor(() =>
+      expect(pageEnv.stopAllQueue).toHaveBeenCalledWith(1),
+    );
+    expect(pageEnv.chat.refreshQueue).toHaveBeenCalled();
   });
 
   it("保存失败保留编辑态并在 composer 上方显示错误", async () => {
@@ -617,6 +637,7 @@ describe("RoomQueueList", () => {
     const handlers = {
       onCancel: vi.fn(),
       onPromote: vi.fn(),
+      onMove: vi.fn(),
       onEdit: vi.fn(),
     };
     render(
@@ -626,6 +647,7 @@ describe("RoomQueueList", () => {
         now={5_000}
         cancellingJobId={null}
         promotingJobId={null}
+        movingJobId={null}
         editingJobId={editingJobId}
         editingBusy={false}
         {...handlers}

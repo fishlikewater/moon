@@ -157,10 +157,16 @@ export default function RoomPage() {
     cancellingQueueJobId,
     promotingQueueJobId,
     queuePauseBusy,
+    queueStepBusy,
+    queueStopAllBusy,
+    movingQueueJobId,
     reset: resetQueueState,
     cancelQueueJob,
     toggleQueuePaused,
     promoteQueueJob,
+    stepQueue,
+    stopAllQueue,
+    moveQueueJob,
   } = useRoomQueue({
     roomId,
     refreshKey: queueRefreshKey,
@@ -533,15 +539,21 @@ export default function RoomPage() {
           queueNotice={queueNotice}
           queueError={queueError}
           queuePauseBusy={queuePauseBusy}
+          queueStepBusy={queueStepBusy}
+          queueStopAllBusy={queueStopAllBusy}
           onToggleQueuePaused={toggleQueuePaused}
+          onStepQueue={stepQueue}
+          onStopAllQueue={stopAllQueue}
           messages={messages}
           now={now}
           cancellingQueueJobId={cancellingQueueJobId}
           promotingQueueJobId={promotingQueueJobId}
+          movingQueueJobId={movingQueueJobId}
           editingQueueJobId={editingQueueJobId}
           queueEditSaving={queueEditSaving}
           onCancelJob={cancelQueueJob}
           onPromoteJob={promoteQueueJob}
+          onMoveJob={moveQueueJob}
           onEditJob={startQueueJobEdit}
           roomId={roomId}
           files={files}

@@ -9,6 +9,9 @@ const mocks = vi.hoisted(() => ({
   cancelQueueJob: vi.fn(),
   setQueuePaused: vi.fn(),
   promoteQueueJob: vi.fn(),
+  stepQueue: vi.fn(),
+  stopAllQueue: vi.fn(),
+  moveQueueJob: vi.fn(),
 }));
 
 vi.mock("../api/client", () => ({
@@ -18,6 +21,9 @@ vi.mock("../api/client", () => ({
       cancelQueueJob: mocks.cancelQueueJob,
       setQueuePaused: mocks.setQueuePaused,
       promoteQueueJob: mocks.promoteQueueJob,
+      stepQueue: mocks.stepQueue,
+      stopAllQueue: mocks.stopAllQueue,
+      moveQueueJob: mocks.moveQueueJob,
     },
   },
   errorMessage: (cause: unknown) =>
@@ -69,6 +75,9 @@ beforeEach(() => {
   mocks.cancelQueueJob.mockResolvedValue(undefined);
   mocks.setQueuePaused.mockResolvedValue(snapshot());
   mocks.promoteQueueJob.mockResolvedValue(snapshot());
+  mocks.stepQueue.mockResolvedValue(snapshot());
+  mocks.stopAllQueue.mockResolvedValue(snapshot());
+  mocks.moveQueueJob.mockResolvedValue(snapshot());
 });
 
 afterEach(() => {
@@ -198,6 +207,84 @@ describe("useRoomQueue", () => {
       await result.current.promoteQueueJob(9);
     });
     expect(result.current.queueNotice).toBe("插队失败");
+  });
+
+  it("继续下一位用服务端快照回填并清空 busy", async () => {
+    mocks.stepQueue.mockResolvedValue(snapshot({ paused: true }));
+    const { result, onRefresh } = renderQueue();
+    await act(async () => {});
+    await act(async () => {
+      await result.current.stepQueue();
+    });
+    expect(mocks.stepQueue).toHaveBeenCalledWith(1);
+    expect(result.current.queue?.paused).toBe(true);
+    expect(result.current.queueStepBusy).toBe(false);
+    expect(onRefresh).not.toHaveBeenCalled();
+  });
+
+  it("继续下一位失败写入 notice", async () => {
+    mocks.stepQueue.mockRejectedValue(new Error("放行失败"));
+    const { result } = renderQueue();
+    await act(async () => {});
+    await act(async () => {
+      await result.current.stepQueue();
+    });
+    expect(result.current.queueNotice).toBe("放行失败");
+    expect(result.current.queueStepBusy).toBe(false);
+  });
+
+  it("停止全部用服务端快照回填并刷新运行态", async () => {
+    mocks.stopAllQueue.mockResolvedValue(
+      snapshot({ paused: false, busy: false }),
+    );
+    const { result, onRefresh } = renderQueue();
+    await act(async () => {});
+    await act(async () => {
+      await result.current.stopAllQueue();
+    });
+    expect(mocks.stopAllQueue).toHaveBeenCalledWith(1);
+    expect(result.current.queue?.busy).toBe(false);
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(result.current.queueStopAllBusy).toBe(false);
+  });
+
+  it("停止全部失败写入 notice 且不刷新", async () => {
+    mocks.stopAllQueue.mockRejectedValue(new Error("停止失败"));
+    const { result, onRefresh } = renderQueue();
+    await act(async () => {});
+    await act(async () => {
+      await result.current.stopAllQueue();
+    });
+    expect(result.current.queueNotice).toBe("停止失败");
+    expect(onRefresh).not.toHaveBeenCalled();
+    expect(result.current.queueStopAllBusy).toBe(false);
+  });
+
+  it("上移/下移携带方向并用服务端快照回填", async () => {
+    mocks.moveQueueJob.mockResolvedValue(snapshot());
+    const { result } = renderQueue();
+    await act(async () => {});
+    await act(async () => {
+      await result.current.moveQueueJob(9, "up");
+    });
+    expect(mocks.moveQueueJob).toHaveBeenCalledWith(1, 9, "up");
+    expect(result.current.movingQueueJobId).toBeNull();
+
+    await act(async () => {
+      await result.current.moveQueueJob(9, "down");
+    });
+    expect(mocks.moveQueueJob).toHaveBeenLastCalledWith(1, 9, "down");
+  });
+
+  it("上移/下移失败写入 notice", async () => {
+    mocks.moveQueueJob.mockRejectedValue(new Error("移动失败"));
+    const { result } = renderQueue();
+    await act(async () => {});
+    await act(async () => {
+      await result.current.moveQueueJob(9, "down");
+    });
+    expect(result.current.queueNotice).toBe("移动失败");
+    expect(result.current.movingQueueJobId).toBeNull();
   });
 
   it("reset 清空快照、错误与操作反馈", async () => {

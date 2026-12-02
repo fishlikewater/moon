@@ -92,15 +92,21 @@ export interface RoomSidebarProps {
   queueNotice: string | null;
   queueError: boolean;
   queuePauseBusy: boolean;
+  queueStepBusy: boolean;
+  queueStopAllBusy: boolean;
   onToggleQueuePaused: () => void;
+  onStepQueue: () => void;
+  onStopAllQueue: () => void;
   messages: Message[];
   now: number;
   cancellingQueueJobId: number | null;
   promotingQueueJobId: number | null;
+  movingQueueJobId: number | null;
   editingQueueJobId: number | null;
   queueEditSaving: boolean;
   onCancelJob: (jobId: number) => void;
   onPromoteJob: (jobId: number) => void;
+  onMoveJob: (jobId: number, direction: "up" | "down") => void;
   onEditJob: (job: QueueJob) => void;
   roomId: number;
   files: RoomFiles | null;
@@ -161,15 +167,21 @@ export function RoomSidebar({
   queueNotice,
   queueError,
   queuePauseBusy,
+  queueStepBusy,
+  queueStopAllBusy,
   onToggleQueuePaused,
+  onStepQueue,
+  onStopAllQueue,
   messages,
   now,
   cancellingQueueJobId,
   promotingQueueJobId,
+  movingQueueJobId,
   editingQueueJobId,
   queueEditSaving,
   onCancelJob,
   onPromoteJob,
+  onMoveJob,
   onEditJob,
   roomId,
   files,
@@ -178,6 +190,15 @@ export function RoomSidebar({
   onFilesError,
   onInsertMention,
 }: RoomSidebarProps) {
+  const queueWaitingCount =
+    queue?.jobs.filter((job) => job.state === "waiting").length ?? 0;
+  const queueRunningCount =
+    queue?.jobs.filter((job) => job.state === "running").length ?? 0;
+  const queueActionBusy =
+    queuePauseBusy ||
+    queueStepBusy ||
+    queueStopAllBusy ||
+    movingQueueJobId !== null;
   return (
   <aside id="room-side" className="room-side" aria-label="房间侧栏">
     <div className="room-side-top">
@@ -558,13 +579,33 @@ export function RoomSidebar({
           <span className="room-side-note">
             {queue === null
               ? "读取中…"
-              : queueHeadline(queue.jobs, queue.paused)}
+              : queueHeadline(queue.jobs, queue.paused, queue.busy)}
           </span>
+          {queue?.paused && queueWaitingCount > 0 && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm queue-step"
+              onClick={() => void onStepQueue()}
+              disabled={queue === null || queueActionBusy}
+            >
+              {queueStepBusy ? "放行中…" : "继续下一位"}
+            </button>
+          )}
+          {queueWaitingCount + queueRunningCount > 0 && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm queue-stop-all"
+              onClick={() => void onStopAllQueue()}
+              disabled={queue === null || queueActionBusy}
+            >
+              {queueStopAllBusy ? "停止中…" : "停止全部"}
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-ghost btn-sm queue-pause"
             onClick={() => void onToggleQueuePaused()}
-            disabled={queue === null || queuePauseBusy}
+            disabled={queue === null || queueActionBusy}
           >
             {queuePauseBusy
               ? "处理中…"
@@ -598,10 +639,12 @@ export function RoomSidebar({
           now={now}
           cancellingJobId={cancellingQueueJobId}
           promotingJobId={promotingQueueJobId}
+          movingJobId={movingQueueJobId}
           editingJobId={editingQueueJobId}
           editingBusy={queueEditSaving}
           onCancel={(jobId) => void onCancelJob(jobId)}
           onPromote={(jobId) => void onPromoteJob(jobId)}
+          onMove={(jobId, direction) => void onMoveJob(jobId, direction)}
           onEdit={onEditJob}
         />
       )}

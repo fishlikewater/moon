@@ -25,15 +25,44 @@ export function queueStateLabel(state: QueueJob["state"]): string {
   return STATE_LABELS[state];
 }
 
+/** 仍在队列或运行中的任务；终态卡不计入。 */
+export function activeQueueJobs(jobs: QueueJob[]): QueueJob[] {
+  return jobs.filter(
+    (job) => job.state === "waiting" || job.state === "running",
+  );
+}
+
 /** 队列标题后缀；读取中由调用方处理。 */
-export function queueHeadline(jobs: QueueJob[], paused: boolean): string {
-  if (paused && jobs.length === 0) {
-    return "已暂停";
+export function queueHeadline(
+  jobs: QueueJob[],
+  paused: boolean,
+  busy: boolean,
+): string {
+  const active = activeQueueJobs(jobs).length;
+  if (active === 0) {
+    if (busy) {
+      return "正在收尾…";
+    }
+    return paused ? "已暂停" : "空闲";
   }
-  if (paused) {
-    return `${jobs.length} 个 · 已暂停`;
+  return paused ? `${active} 个 · 已暂停` : `${active} 个`;
+}
+
+/** 批次定位 k/n；无批次任务返回 null。 */
+export function queueBatchLabel(job: QueueJob): string | null {
+  if (job.batchIndex === null || job.batchTotal === null) {
+    return null;
   }
-  return jobs.length === 0 ? "空闲" : `${jobs.length} 个`;
+  return `${job.batchIndex}/${job.batchTotal}`;
+}
+
+/** 失败摘要：单行、截断 60 字；无失败原因返回 null。 */
+export function queueJobError(job: QueueJob): string | null {
+  const text = job.error?.replace(/\s+/g, " ").trim() ?? "";
+  if (text === "") {
+    return null;
+  }
+  return text.length > 60 ? `${text.slice(0, 60)}…` : text;
 }
 
 /** 运行中优先，等待按 position 升序，终态按结束时间升序；不改动入参数组。 */
@@ -105,6 +134,27 @@ export function canPromoteQueueJob(job: QueueJob, jobs: QueueJob[]): boolean {
     (item) => item.state === "waiting",
   );
   return firstWaiting !== undefined && firstWaiting.id !== job.id;
+}
+
+/** 等待任务可与相邻等待任务交换；队首不能上移，队尾不能下移。 */
+export function canMoveQueueJob(
+  job: QueueJob,
+  jobs: QueueJob[],
+  direction: "up" | "down",
+): boolean {
+  if (!canCancelQueueJob(job)) {
+    return false;
+  }
+  const waiting = sortQueueJobs(jobs).filter(
+    (item) => item.state === "waiting",
+  );
+  const index = waiting.findIndex((item) => item.id === job.id);
+  if (index < 0) {
+    return false;
+  }
+  return direction === "up"
+    ? index > 0
+    : index < waiting.length - 1;
 }
 
 /** 队列项的消息摘要：单行、截断 40 字；无关联消息或正文为空时返回 null。 */

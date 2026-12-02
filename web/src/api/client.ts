@@ -616,6 +616,26 @@ export const api = {
         `/api/rooms/${id}/queue/${jobId}/promote`,
         { method: "POST" },
       ),
+    /** 暂停时只放行下一条，队列保持暂停。 */
+    stepQueue: (id: number): Promise<QueueSnapshot> =>
+      requestJson<QueueSnapshot>(`/api/rooms/${id}/queue/step`, {
+        method: "POST",
+      }),
+    /** 取消活动运行与全部等待任务，并取消暂停。 */
+    stopAllQueue: (id: number): Promise<QueueSnapshot> =>
+      requestJson<QueueSnapshot>(`/api/rooms/${id}/queue/stop-all`, {
+        method: "POST",
+      }),
+    /** 等待任务与相邻等待任务交换一位。 */
+    moveQueueJob: (
+      id: number,
+      jobId: number,
+      direction: "up" | "down",
+    ): Promise<QueueSnapshot> =>
+      requestJson<QueueSnapshot>(`/api/rooms/${id}/queue/${jobId}/move`, {
+        method: "POST",
+        body: JSON.stringify({ direction }),
+      }),
     /** 房间与成员智能体工作区的只读文件清单。 */
     files: (id: number): Promise<RoomFiles> =>
       requestJson<RoomFiles>(`/api/rooms/${id}/files`),
