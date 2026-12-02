@@ -224,7 +224,9 @@ export function RoomComposer({
             ? "讨论进行中，请等待结束或先停止讨论"
             : room?.noMentionMode === "moderator"
               ? "直接发送，内置主持人会接管；输入 @ 指定成员，输入 / 打开主持人命令"
-              : "输入消息并用 @ 指定成员；输入 / 打开主持人命令"
+              : room?.noMentionMode === "all"
+                ? "直接发送，所有伙伴会依次回复；输入 @ 指定成员，输入 / 打开主持人命令"
+                : "输入消息并用 @ 指定成员；输入 / 打开主持人命令"
         }
         rows={1}
         disabled={sending || queueEditSaving || discussionRunning}
@@ -240,7 +242,7 @@ export function RoomComposer({
           className="completion-menu"
           role="listbox"
           aria-label={
-            completionKind === "mention" ? "房间成员" : "主持人命令"
+            completionKind === "mention" ? "提及对象" : "主持人命令"
           }
         >
           {completionOptions.map((option, index) => (

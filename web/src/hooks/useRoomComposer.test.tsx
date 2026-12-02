@@ -103,6 +103,38 @@ describe("useRoomComposer", () => {
     expect(result.current.draft).toBe("@成员2 ");
   });
 
+  it("输入 @ 时先给出 @所有人 与 @所有伙伴 再列成员", () => {
+    const { result } = renderHook(() => useRoomComposer(baseOptions()));
+    act(() => {
+      result.current.handleComposerChange({
+        target: { value: "@", selectionStart: 1 },
+      } as never);
+    });
+    expect(
+      result.current.completionOptions.map((option) => option.label),
+    ).toEqual(["@所有人", "@所有伙伴", "@成员2", "@主持人"]);
+
+    act(() => {
+      result.current.applyCompletion(result.current.completionOptions[0]!);
+    });
+    expect(result.current.draft).toBe("@所有人 ");
+  });
+
+  it("特殊提及候选按 query 过滤并说明成员范围", () => {
+    const { result } = renderHook(() => useRoomComposer(baseOptions()));
+    act(() => {
+      result.current.handleComposerChange({
+        target: { value: "@所有伙", selectionStart: 4 },
+      } as never);
+    });
+    expect(
+      result.current.completionOptions.map((option) => option.label),
+    ).toEqual(["@所有伙伴"]);
+    expect(result.current.completionOptions[0]!.description).toBe(
+      "房间内全部普通成员（不含主持人）",
+    );
+  });
+
   it("暂停成员在 @ 候选中置灰且不可应用", () => {
     const { result } = renderHook(() =>
       useRoomComposer(

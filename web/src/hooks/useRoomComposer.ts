@@ -80,6 +80,25 @@ const MODERATOR_COMMANDS: readonly ModeratorCommand[] = [
 ];
 
 /**
+ * @ 特殊 token：与后端提及解析一致，`@所有人` 展开全部成员（含内置主持人），
+ * `@所有伙伴` 只展开普通成员（不含内置主持人）。
+ */
+const MENTION_SHORTCUTS: readonly RoomCompletionOption[] = [
+  {
+    key: "mention-all",
+    label: "@所有人",
+    description: "房间内全部成员（含主持人）",
+    insert: "@所有人 ",
+  },
+  {
+    key: "mention-partners",
+    label: "@所有伙伴",
+    description: "房间内全部普通成员（不含主持人）",
+    insert: "@所有伙伴 ",
+  },
+];
+
+/**
  * 找出光标前正在输入的 `@成员` 或 `/命令` token。
  *
  * 只识别以 @ 或 / 开头的连续非空白 token，避免把邮箱、路径等误判为补全。
@@ -267,22 +286,28 @@ export function useRoomComposer({
     const query = trigger.query.trim().toLowerCase();
 
     if (trigger.kind === "mention") {
-      return members
-        .filter((member) => member.name.toLowerCase().includes(query))
-        .map((member) => {
-          const paused = member.status === "paused";
-          return {
-            key: `mention-${member.id}`,
-            label: `@${member.name}`,
-            description: paused
-              ? "已暂停，恢复后可 @"
-              : member.builtinRole === "moderator"
-                ? "内置主持人 · 自动接管或编排"
-                : "房间成员",
-            insert: `@${member.name} `,
-            ...(paused ? { disabled: true } : {}),
-          };
-        });
+      const shortcuts = MENTION_SHORTCUTS.filter((option) =>
+        option.label.slice(1).toLowerCase().includes(query),
+      );
+      return [
+        ...shortcuts,
+        ...members
+          .filter((member) => member.name.toLowerCase().includes(query))
+          .map((member) => {
+            const paused = member.status === "paused";
+            return {
+              key: `mention-${member.id}`,
+              label: `@${member.name}`,
+              description: paused
+                ? "已暂停，恢复后可 @"
+                : member.builtinRole === "moderator"
+                  ? "内置主持人 · 自动接管或编排"
+                  : "房间成员",
+              insert: `@${member.name} `,
+              ...(paused ? { disabled: true } : {}),
+            };
+          }),
+      ];
     }
 
     return MODERATOR_COMMANDS.filter(

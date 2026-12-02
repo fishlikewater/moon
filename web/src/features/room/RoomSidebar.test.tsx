@@ -310,4 +310,13 @@ describe("RoomSidebar", () => {
     fireEvent.click(screen.getByRole("button", { name: /成员2/ }));
     expect(props.onInsertMention).toHaveBeenCalledWith("成员2");
   });
+
+  it("回复模式按三态显示对应文案", () => {
+    renderSidebar({ room: { ...room, noMentionMode: "all" } });
+    expect(screen.getByText("全部伙伴响应")).toBeTruthy();
+    cleanup();
+
+    renderSidebar({ room: { ...room, noMentionMode: "moderator" } });
+    expect(screen.getByText("主持人自动接管")).toBeTruthy();
+  });
 });

@@ -40,6 +40,7 @@ import {
 } from "../../components/roomSidebarTabs";
 import { downloadAuthorized } from "../../hooks/useAuthorizedResource";
 import type { ActiveRun } from "../../hooks/roomChatReducer";
+import { noMentionModeLabel } from "./noMentionMode";
 import { RoomQueueList } from "./RoomQueueList";
 
 export interface RoomSidebarMember {
@@ -306,9 +307,9 @@ export function RoomSidebar({
         <div>
           <dt>回复模式</dt>
           <dd>
-            {room?.noMentionMode === "moderator"
-              ? "主持人自动接管"
-              : "仅 @ 成员回复"}
+            {room === null
+              ? "仅 @ 成员回复"
+              : noMentionModeLabel(room.noMentionMode)}
           </dd>
         </div>
         {room !== null && (

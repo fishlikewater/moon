@@ -16,6 +16,7 @@ import { api, errorMessage, ROOM_DISCUSSION_ROUNDS } from "../api/client";
 import { AgentAvatar } from "../components/AgentAvatar";
 import { ContextMenu, useContextMenu } from "../components/ContextMenu";
 import type { ContextMenuItem } from "../components/contextMenuCore";
+import { noMentionModeLabel } from "../features/room/noMentionMode";
 import { EmptyState } from "../components/layout/EmptyState";
 import { ListSkeleton } from "../components/layout/ListSkeleton";
 import { PageHeader } from "../components/layout/PageHeader";
@@ -63,6 +64,11 @@ const REPLY_MODE_OPTIONS: ReadonlyArray<{
     value: "mentioned",
     label: "仅 @ 成员回复",
     hint: "只有被 @ 的成员会运行；主持人仅在被显式 @ 时回复。",
+  },
+  {
+    value: "all",
+    label: "全部伙伴响应",
+    hint: "未 @ 任何成员时，所有普通成员会按顺序回复；主持人仅在被显式 @ 时回复。",
   },
 ];
 
@@ -651,9 +657,7 @@ export default function RoomsPage() {
                                 : nameOf(room.moderatorAgentId))}
                           </span>
                           <span className="badge badge-reply-mode">
-                            {room.noMentionMode === "moderator"
-                              ? "主持人自动接管"
-                              : "仅 @ 成员回复"}
+                            {noMentionModeLabel(room.noMentionMode)}
                           </span>
                           <span className="badge badge-reply-mode">
                             讨论上限：{room.discussionMaxRounds} 轮

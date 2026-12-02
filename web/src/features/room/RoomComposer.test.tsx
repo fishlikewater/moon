@@ -141,7 +141,7 @@ describe("RoomComposer", () => {
       completionOptions: options,
       activeCompletionIndex: 1,
     });
-    expect(screen.getByRole("listbox", { name: "房间成员" })).toBeTruthy();
+    expect(screen.getByRole("listbox", { name: "提及对象" })).toBeTruthy();
     expect(
       screen.getByRole("option", { name: /主持人/ }).getAttribute("aria-selected"),
     ).toBe("true");
@@ -199,5 +199,19 @@ describe("RoomComposer", () => {
     const props = renderComposer({ draft: "你好" });
     fireEvent.submit(screen.getByRole("button", { name: "发送" }).closest("form")!);
     expect(props.onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it("全部伙伴响应模式使用对应占位提示", () => {
+    renderComposer({ room: { ...room, noMentionMode: "all" } });
+    expect(screen.getByPlaceholderText(/所有伙伴会依次回复/)).toBeTruthy();
+  });
+
+  it("主持人接管与仅 @ 模式保持既有占位提示", () => {
+    renderComposer({ room: { ...room, noMentionMode: "moderator" } });
+    expect(screen.getByPlaceholderText(/内置主持人会接管/)).toBeTruthy();
+    cleanup();
+
+    renderComposer();
+    expect(screen.getByPlaceholderText(/输入消息并用 @ 指定成员/)).toBeTruthy();
   });
 });

@@ -117,6 +117,16 @@ describe("RoomTimeline", () => {
     expect(screen.getByText(/还没有消息/)).toBeTruthy();
   });
 
+  it("全部伙伴响应模式给出对应空态文案", () => {
+    renderTimeline({ room: { ...room, noMentionMode: "all" } }, []);
+    expect(screen.getByText(/所有伙伴会按顺序依次回复/)).toBeTruthy();
+  });
+
+  it("主持人接管模式给出对应空态文案", () => {
+    renderTimeline({ room: { ...room, noMentionMode: "moderator" } }, []);
+    expect(screen.getByText(/内置主持人会判断直接回答/)).toBeTruthy();
+  });
+
   it("筛选后没有可见消息时给出清除筛选入口", () => {
     const props = renderTimeline({
       groupedMessages: [],

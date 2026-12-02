@@ -16,7 +16,7 @@ import RoomsPage from "./RoomsPage";
 vi.mock("../api/client", () => ({
   api: {
     agents: { list: vi.fn() },
-    rooms: { list: vi.fn(), remove: vi.fn() },
+    rooms: { list: vi.fn(), remove: vi.fn(), create: vi.fn(), update: vi.fn() },
     settings: { get: vi.fn() },
   },
   errorMessage: (cause: unknown) =>
@@ -51,6 +51,8 @@ function renderPage(rooms: Room[]) {
   vi.mocked(api.agents.list).mockResolvedValue([]);
   vi.mocked(api.rooms.list).mockResolvedValue(rooms);
   vi.mocked(api.rooms.remove).mockResolvedValue(undefined);
+  vi.mocked(api.rooms.create).mockResolvedValue(room());
+  vi.mocked(api.rooms.update).mockResolvedValue(room());
   vi.mocked(api.settings.get).mockRejectedValue(new Error("skip"));
   render(
     <MemoryRouter initialEntries={["/rooms"]}>
@@ -85,6 +87,8 @@ describe("RoomsPage 右键菜单", () => {
     vi.mocked(api.agents.list).mockReset();
     vi.mocked(api.rooms.list).mockReset();
     vi.mocked(api.rooms.remove).mockReset();
+    vi.mocked(api.rooms.create).mockReset();
+    vi.mocked(api.rooms.update).mockReset();
     vi.mocked(api.settings.get).mockReset();
     vi.spyOn(console, "warn").mockImplementation(() => {});
   });
@@ -163,5 +167,70 @@ describe("RoomsPage 右键菜单", () => {
 
     await waitFor(() => expect(api.rooms.remove).toHaveBeenCalledWith(3));
     expect(confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("新建房间选择全部伙伴响应后按 all 提交", async () => {
+    renderPage([]);
+
+    fireEvent.click(screen.getAllByRole("button", { name: "新建房间" })[0]!);
+    fireEvent.change(screen.getByPlaceholderText(/例如：设计讨论间/), {
+      target: { value: "广播房" },
+    });
+    fireEvent.change(screen.getByPlaceholderText(/输入本机绝对路径/), {
+      target: { value: "E:/workspace/broadcast" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+
+    const all = screen.getByRole("radio", {
+      name: /全部伙伴响应/,
+    }) as HTMLInputElement;
+    expect(all.checked).toBe(false);
+    fireEvent.click(all);
+    expect(all.checked).toBe(true);
+
+    vi.mocked(api.rooms.create).mockResolvedValue(
+      room({ name: "广播房", noMentionMode: "all" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "创建房间" }));
+
+    await waitFor(() => expect(api.rooms.create).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(api.rooms.create).mock.calls[0]![0]).toMatchObject({
+      name: "广播房",
+      workspaceDirs: ["E:/workspace/broadcast"],
+      noMentionMode: "all",
+    });
+  });
+
+  it("编辑房间预选回复模式并在保存时携带 all", async () => {
+    renderPage([room({ id: 9, noMentionMode: "all" })]);
+
+    const menu = await openRowMenu("房间 A");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "编辑" }));
+    const dialog = await screen.findByRole("dialog");
+
+    const all = within(dialog).getByRole("radio", {
+      name: /全部伙伴响应/,
+    }) as HTMLInputElement;
+    expect(all.checked).toBe(true);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存修改" }));
+
+    await waitFor(() => expect(api.rooms.update).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(api.rooms.update).mock.calls[0]![0]).toBe(9);
+    expect(vi.mocked(api.rooms.update).mock.calls[0]![1]).toMatchObject({
+      noMentionMode: "all",
+    });
+  });
+
+  it("列表徽标对三种回复模式显示对应文案", async () => {
+    renderPage([
+      room({ id: 1, name: "全部房", noMentionMode: "all" }),
+      room({ id: 2, name: "仅提房", noMentionMode: "mentioned" }),
+      room({ id: 3, name: "主持房", noMentionMode: "moderator" }),
+    ]);
+
+    expect(await screen.findByText("全部伙伴响应")).toBeTruthy();
+    expect(screen.getByText("仅 @ 成员回复")).toBeTruthy();
+    expect(screen.getByText("主持人自动接管")).toBeTruthy();
   });
 });

@@ -1322,5 +1322,16 @@
   "已跳过（暂停）": "Skipped (paused)",
   "已跳过（占用）": "Skipped (busy)",
   "删除例行任务「{0}」？": "Delete routine \"{0}\"?",
-  "例行任务列表": "Routine list"
+  "例行任务列表": "Routine list",
+  "全部伙伴响应": "All partners respond",
+  "未 @ 任何成员时，所有普通成员会按顺序回复；主持人仅在被显式 @ 时回复。": "When no member is @mentioned, all regular members reply in order; the moderator replies only when explicitly @mentioned.",
+  "直接发送，所有伙伴会依次回复；输入 @ 指定成员，输入 / 打开主持人命令": "Send directly and all partners reply in turn; type @ to pick members, / to open moderator commands",
+  "直接发送消息即可：所有伙伴会按顺序依次回复；输入 @ 可指定成员。": "Just send a message: all partners reply in order; type @ to pick members.",
+  "提及对象": "Mention targets",
+  "@所有人": "@Everyone",
+  "@所有人 ": "@Everyone ",
+  "@所有伙伴": "@All partners",
+  "@所有伙伴 ": "@All partners ",
+  "房间内全部成员（含主持人）": "All members in this room (including the moderator)",
+  "房间内全部普通成员（不含主持人）": "All regular members in this room (excluding the moderator)"
 }
