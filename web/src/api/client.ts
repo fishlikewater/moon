@@ -4,6 +4,7 @@ import type {
   AgentBuilderChatResponse,
   AgentRun,
   AgentSession,
+  AgentSkills,
   AcpProbeResponse,
   ApiProvider,
   ApiProviderCreateInput,
@@ -40,6 +41,7 @@ import type {
   RoomMemberSessionSettings,
   RoomPermissionMode,
   RoomReplyMode,
+  RoomSkills,
   RoomSuggestion,
   RoomSessionsResponse,
   RoomType,
@@ -69,6 +71,8 @@ import { apiToken, apiUrl, clearDeviceToken } from "../runtime";
 
 // 页面沿用从 API client 导入工作流类型的既有写法；类型本体在 @moon/shared。
 export type {
+  AgentSkills,
+  RoomSkills,
   WorkflowDefinition,
   WorkflowRun,
   WorkflowRunDetail,
@@ -390,6 +394,18 @@ export const api = {
           method: "POST",
         }),
     },
+    /** 房间技能绑定：null 全部、[] 不注入、数组为白名单。 */
+    skills: {
+      get: (id: number, roomId: number): Promise<AgentSkills> =>
+        requestJson<AgentSkills>(
+          `/api/agents/${id}/skills?roomId=${roomId}`,
+        ),
+      update: (id: number, skills: string[] | null): Promise<Agent> =>
+        requestJson<Agent>(`/api/agents/${id}/skills`, {
+          method: "PUT",
+          body: JSON.stringify({ skills }),
+        }),
+    },
   },
   agentBuilder: {
     chat: (
@@ -566,6 +582,11 @@ export const api = {
     /** 房间与成员智能体工作区的只读文件清单。 */
     files: (id: number): Promise<RoomFiles> =>
       requestJson<RoomFiles>(`/api/rooms/${id}/files`),
+    /** 房间主工作区的完整技能目录；不受智能体绑定过滤。 */
+    skills: {
+      list: (id: number): Promise<RoomSkills> =>
+        requestJson<RoomSkills>(`/api/rooms/${id}/skills`),
+    },
   },
   sessions: {
     /** 全部房间的会话总览（含已归档），带房间名与智能体名。 */
