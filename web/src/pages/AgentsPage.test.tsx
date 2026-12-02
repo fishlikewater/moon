@@ -137,7 +137,7 @@ describe("AgentsPage 右键菜单", () => {
     vi.restoreAllMocks();
   });
 
-  it("普通智能体菜单为开始对话、编辑、技能、工作方法、暂停、删除", async () => {
+  it("普通智能体菜单为开始对话、编辑、技能、工作方法、例行任务、暂停、删除", async () => {
     renderPage([agent()]);
 
     const menu = await openItemMenu("小助手");
@@ -147,6 +147,7 @@ describe("AgentsPage 右键菜单", () => {
       "编辑",
       "技能",
       "工作方法",
+      "例行任务",
       "暂停",
       "删除",
     ]);
@@ -198,6 +199,19 @@ describe("AgentsPage 右键菜单", () => {
     await waitFor(() =>
       expect(screen.getByTestId("location").textContent).toBe(
         "/agents/2/work-methods",
+      ),
+    );
+  });
+
+  it("例行任务走路由导航", async () => {
+    renderPage([agent()]);
+
+    const menu = await openItemMenu("小助手");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "例行任务" }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("location").textContent).toBe(
+        "/agents/2/routines",
       ),
     );
   });

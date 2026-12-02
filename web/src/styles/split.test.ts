@@ -10,8 +10,9 @@ const stylesDir = path.dirname(fileURLToPath(import.meta.url));
 // F1-7 统一消息行后清理孤儿规则（.direct-streaming/.msg-run/.msg-text），基线随之更新。
 // M2-1d 新增智能体技能绑定页样式，基线随之更新。
 // M2-3b 新增 @ 候选置灰样式，基线随之更新。
+// M2-4b 新增例行任务管理页样式，基线随之更新。
 const baselineSha256 =
-  "1ccf35f85b8da85a8c76a8f1684f52d160cbf627bed9b9f6427f1eefcab3e655";
+  "2e74a3c5deaf09f11a9e67b930f0dc91af13b72d6dfb58a5b5cdf34acf697068";
 
 function normalize(value: string): string {
   return value.replace(/\r\n/g, "\n");

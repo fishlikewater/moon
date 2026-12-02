@@ -179,6 +179,12 @@ export default function AgentsPage() {
       });
       items.push({
         kind: "item",
+        id: "routines",
+        label: "例行任务",
+        onSelect: () => navigate(`/agents/${agent.id}/routines`),
+      });
+      items.push({
+        kind: "item",
         id: "toggle-status",
         label: agent.status === "paused" ? "恢复" : "暂停",
         onSelect: () => void toggleStatus(agent),

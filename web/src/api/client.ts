@@ -3,6 +3,7 @@ import type {
   AgentBuilderChatRequest,
   AgentBuilderChatResponse,
   AgentRun,
+  AgentRoutine,
   AgentSession,
   AgentSkills,
   AgentStatus,
@@ -107,6 +108,14 @@ export type AgentUpdateInput = Partial<AgentCreateInput> & {
   /** 仅普通智能体可用；内置主持人由服务端拒绝。 */
   status?: AgentStatus;
 };
+
+/** 例行任务创建/更新输入；创建时 name、cron、prompt 必填（服务端校验）。 */
+export interface AgentRoutineInput {
+  name?: string;
+  cron?: string;
+  prompt?: string;
+  enabled?: boolean;
+}
 
 /** 单个工作方法/长期记忆文件。 */
 export interface AgentProfileFile {
@@ -408,6 +417,29 @@ export const api = {
         requestJson<Agent>(`/api/agents/${id}/skills`, {
           method: "PUT",
           body: JSON.stringify({ skills }),
+        }),
+    },
+    /** 成员级例行任务：创建时服务端负责直聊绑定与下一次触发时间。 */
+    routines: {
+      list: (id: number): Promise<AgentRoutine[]> =>
+        requestJson<AgentRoutine[]>(`/api/agents/${id}/routines`),
+      create: (id: number, input: AgentRoutineInput): Promise<AgentRoutine> =>
+        requestJson<AgentRoutine>(`/api/agents/${id}/routines`, {
+          method: "POST",
+          body: JSON.stringify(input),
+        }),
+      update: (
+        id: number,
+        routineId: number,
+        input: AgentRoutineInput,
+      ): Promise<AgentRoutine> =>
+        requestJson<AgentRoutine>(`/api/agents/${id}/routines/${routineId}`, {
+          method: "PATCH",
+          body: JSON.stringify(input),
+        }),
+      remove: (id: number, routineId: number): Promise<void> =>
+        requestJson<void>(`/api/agents/${id}/routines/${routineId}`, {
+          method: "DELETE",
         }),
     },
   },

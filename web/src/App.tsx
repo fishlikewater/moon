@@ -13,6 +13,7 @@ import { api } from "./api/client";
 import AgentsPage from "./pages/AgentsPage";
 import AgentProfilePage from "./pages/AgentProfilePage";
 import AgentSkillsPage from "./pages/AgentSkillsPage";
+import AgentRoutinesPage from "./pages/AgentRoutinesPage";
 import DirectChatEntryPage from "./pages/DirectChatEntryPage";
 import DirectChatPage from "./pages/DirectChatPage";
 import PairingPage from "./pages/PairingPage";
@@ -571,6 +572,10 @@ function AppShell() {
             <Route
               path="/agents/:id/skills"
               element={<AgentSkillsPage />}
+            />
+            <Route
+              path="/agents/:id/routines"
+              element={<AgentRoutinesPage />}
             />
             <Route path="/models" element={<ModelsPage />} />
             <Route path="/harnesses" element={<HarnessesPage />} />
