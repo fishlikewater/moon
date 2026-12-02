@@ -548,7 +548,7 @@ async fn moderator_chat_also_receives_room_increment() {
             "name": "主持人增量房",
             "workspaceDir": app.dir.path().to_string_lossy(),
             "memberIds": [agent_id],
-            "replyMode": "moderator",
+            "noMentionMode": "moderator",
             "permissionMode": "auto",
         }),
     )

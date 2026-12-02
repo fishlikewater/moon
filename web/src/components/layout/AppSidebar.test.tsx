@@ -24,7 +24,7 @@ function room(id: number, name: string): Room {
     workspaceDirs: [`E:/tmp/${name}`],
     moderatorAgentId: null,
     memberIds: [1, 2],
-    replyMode: "mentions",
+    noMentionMode: "mentioned",
     discussionMaxRounds: 5,
     permissionMode: "auto",
     createdAt: id,

@@ -294,7 +294,7 @@ async fn read_only_device_cannot_write() {
         Method::PATCH,
         &format!("/api/rooms/{room_id}"),
         Some(&token),
-        Some(json!({ "replyMode": "mentions" })),
+        Some(json!({ "noMentionMode": "mentioned" })),
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);

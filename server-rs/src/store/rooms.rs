@@ -5,7 +5,7 @@ use sqlx::SqlitePool;
 use crate::db::Db;
 use crate::domain::agent::Agent;
 use crate::domain::room::{
-    CreateRoomInput, Room, RoomPermissionMode, RoomReplyMode, RoomType, UpdateRoomInput,
+    CreateRoomInput, Room, RoomNoMentionMode, RoomPermissionMode, RoomType, UpdateRoomInput,
 };
 use crate::domain::session::RoomMemberSessionSettings;
 use crate::domain::now_ms;
@@ -13,7 +13,7 @@ use crate::error::{AppError, AppResult};
 use crate::store::agents::{map_agent_row, AgentRow};
 
 const ROOM_COLUMNS: &str =
-    "id, name, workspace_dir, workspace_dirs, moderator_agent_id, reply_mode, discussion_max_rounds, permission_mode, created_at, room_type";
+    "id, name, workspace_dir, workspace_dirs, moderator_agent_id, no_mention_mode, discussion_max_rounds, permission_mode, created_at, room_type";
 
 #[derive(Debug, Clone)]
 pub struct RoomStore {
@@ -148,7 +148,9 @@ impl RoomStore {
             Some(value) => value,
             None => existing.moderator_agent_id,
         };
-        let reply_mode = patch.reply_mode.unwrap_or(existing.reply_mode);
+        let no_mention_mode = patch
+            .no_mention_mode
+            .unwrap_or(existing.no_mention_mode);
         let discussion_max_rounds = patch
             .discussion_max_rounds
             .unwrap_or(existing.discussion_max_rounds);
@@ -159,14 +161,14 @@ impl RoomStore {
         sqlx::query(
             "UPDATE rooms
                 SET name = ?, workspace_dir = ?, workspace_dirs = ?, moderator_agent_id = ?,
-                    reply_mode = ?, discussion_max_rounds = ?, permission_mode = ?
+                    no_mention_mode = ?, discussion_max_rounds = ?, permission_mode = ?
               WHERE id = ?",
         )
         .bind(&name)
         .bind(&workspace_dir)
         .bind(&workspace_dirs_json)
         .bind(moderator_agent_id)
-        .bind(reply_mode.as_str())
+        .bind(no_mention_mode.as_str())
         .bind(discussion_max_rounds)
         .bind(permission_mode.as_str())
         .bind(id)
@@ -181,7 +183,7 @@ impl RoomStore {
             moderator_agent_id,
             room_type: existing.room_type,
             member_ids: existing.member_ids,
-            reply_mode,
+            no_mention_mode,
             discussion_max_rounds,
             permission_mode,
             created_at: existing.created_at,
@@ -512,7 +514,7 @@ struct RoomRow {
     workspace_dir: String,
     workspace_dirs: Option<String>,
     moderator_agent_id: Option<i64>,
-    reply_mode: String,
+    no_mention_mode: String,
     discussion_max_rounds: i64,
     permission_mode: String,
     created_at: i64,
@@ -520,8 +522,8 @@ struct RoomRow {
 }
 
 fn map_room_row(row: RoomRow, member_ids: Vec<i64>) -> AppResult<Room> {
-    let reply_mode = RoomReplyMode::parse(&row.reply_mode)
-        .map_err(|_| AppError::internal(format!("rooms.reply_mode 非法：{}", row.reply_mode)))?;
+    let no_mention_mode = RoomNoMentionMode::parse(&row.no_mention_mode)
+        .map_err(|_| AppError::internal(format!("rooms.no_mention_mode 非法：{}", row.no_mention_mode)))?;
     let permission_mode =
         RoomPermissionMode::parse(&row.permission_mode).map_err(|_| {
             AppError::internal(format!(
@@ -553,7 +555,7 @@ fn map_room_row(row: RoomRow, member_ids: Vec<i64>) -> AppResult<Room> {
         workspace_dirs,
         moderator_agent_id: row.moderator_agent_id,
         member_ids,
-        reply_mode,
+        no_mention_mode,
         discussion_max_rounds: row.discussion_max_rounds,
         permission_mode,
         created_at: row.created_at,
@@ -586,7 +588,7 @@ async fn insert_room(
     })?;
     let result = sqlx::query(
         "INSERT INTO rooms
-           (name, workspace_dir, workspace_dirs, moderator_agent_id, reply_mode,
+           (name, workspace_dir, workspace_dirs, moderator_agent_id, no_mention_mode,
             discussion_max_rounds, permission_mode, created_at, room_type)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
@@ -594,7 +596,7 @@ async fn insert_room(
     .bind(&input.workspace_dir)
     .bind(&workspace_dirs_json)
     .bind(input.moderator_agent_id)
-    .bind(input.reply_mode.as_str())
+    .bind(input.no_mention_mode.as_str())
     .bind(input.discussion_max_rounds)
     .bind(input.permission_mode.as_str())
     .bind(created_at)
@@ -621,7 +623,7 @@ async fn insert_room(
         workspace_dirs,
         moderator_agent_id: input.moderator_agent_id,
         member_ids,
-        reply_mode: input.reply_mode,
+        no_mention_mode: input.no_mention_mode,
         discussion_max_rounds: input.discussion_max_rounds,
         permission_mode: input.permission_mode,
         created_at,

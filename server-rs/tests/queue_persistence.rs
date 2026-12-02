@@ -517,7 +517,7 @@ async fn moderator_job_persists_and_restores_with_trigger_options() {
             "name": "主持人恢复房",
             "workspaceDir": workspace(&app),
             "memberIds": [agent_id],
-            "replyMode": "moderator",
+            "noMentionMode": "moderator",
             "permissionMode": "auto",
         }),
     )

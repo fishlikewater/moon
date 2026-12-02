@@ -83,7 +83,7 @@ impl ChatService {
             message: user_message.clone(),
         });
 
-        let mentions = parse_mentions(&content, &members);
+        let mentions = parse_mention_targets(&content, &members);
         // 附件路径与回复引用进入本次指令，会话复用模式下同样携带。
         let instruction_content = match reply_target.as_ref() {
             Some(target) => {
@@ -108,37 +108,10 @@ impl ChatService {
 
         if !mentions.is_empty() {
             // 暂停成员不接新运行；逐个记录并提示，其余成员照常入队。
-            let (paused, active): (Vec<_>, Vec<_>) = mentions
-                .into_iter()
-                .partition(|agent| agent.status == AgentStatus::Paused);
-            if !paused.is_empty() {
-                let names = paused
-                    .iter()
-                    .map(|agent| agent.name.as_str())
-                    .collect::<Vec<_>>()
-                    .join("、");
-                self.post_system_message(
-                    room.id,
-                    &format!("以下成员已暂停，本次 @ 已跳过：{names}"),
-                    None,
-                    None,
-                    None,
-                )
+            // 同一房间 FIFO 串行，多个目标按提及顺序运行；显式 @ 内置主持人
+            // 时也允许其使用讨论/任务协议。
+            self.enqueue_targets(&room, mentions, instruction.clone(), user_message.id, "本次 @")
                 .await?;
-            }
-            for agent in active {
-                // 逐个入队：同一房间 FIFO 串行，多个被提及智能体按提及顺序运行。
-                // 显式 @ 内置主持人时也允许其使用讨论/任务协议。
-                let options = if agent.builtin_role == Some(BuiltinAgentRole::Moderator) {
-                    moderator_chat_options(&room, user_message.id)
-                } else {
-                    RunAgentOptions {
-                        source_message_id: Some(user_message.id),
-                        ..RunAgentOptions::default()
-                    }
-                };
-                self.enqueue_run(room.clone(), agent, instruction.clone(), options);
-            }
             return Ok(HandleUserMessageResult {
                 user_message,
                 idempotent_replay: false,
@@ -164,11 +137,34 @@ impl ChatService {
             });
         }
 
-        if room.reply_mode != RoomReplyMode::Moderator {
-            return Ok(HandleUserMessageResult {
-                user_message,
-                idempotent_replay: false,
-            });
+        match room.no_mention_mode {
+            RoomNoMentionMode::Mentioned => {
+                return Ok(HandleUserMessageResult {
+                    user_message,
+                    idempotent_replay: false,
+                });
+            }
+            RoomNoMentionMode::All => {
+                // 无 @ 广播只唤醒普通成员（按 id 升序），不自动触发主持人。
+                let partners: Vec<_> = members
+                    .iter()
+                    .filter(|member| member.builtin_role.is_none())
+                    .cloned()
+                    .collect();
+                self.enqueue_targets(
+                    &room,
+                    partners,
+                    instruction.clone(),
+                    user_message.id,
+                    "本次广播",
+                )
+                .await?;
+                return Ok(HandleUserMessageResult {
+                    user_message,
+                    idempotent_replay: false,
+                });
+            }
+            RoomNoMentionMode::Moderator => {}
         }
 
         // 失败讨论的「继续」快路径：复用同一 discussion 从断点续跑，
@@ -270,6 +266,47 @@ impl ChatService {
                 }
             }
         });
+    }
+
+    /// 逐个入队目标成员：暂停成员跳过并提示，主持人使用讨论/任务协议。
+    async fn enqueue_targets(
+        self: &Arc<Self>,
+        room: &Room,
+        agents: Vec<Agent>,
+        instruction: String,
+        trigger_message_id: i64,
+        label: &str,
+    ) -> AppResult<()> {
+        let (paused, active): (Vec<_>, Vec<_>) = agents
+            .into_iter()
+            .partition(|agent| agent.status == AgentStatus::Paused);
+        if !paused.is_empty() {
+            let names = paused
+                .iter()
+                .map(|agent| agent.name.as_str())
+                .collect::<Vec<_>>()
+                .join("、");
+            self.post_system_message(
+                room.id,
+                &format!("以下成员已暂停，{label} 已跳过：{names}"),
+                None,
+                None,
+                None,
+            )
+            .await?;
+        }
+        for agent in active {
+            let options = if agent.builtin_role == Some(BuiltinAgentRole::Moderator) {
+                moderator_chat_options(room, trigger_message_id)
+            } else {
+                RunAgentOptions {
+                    source_message_id: Some(trigger_message_id),
+                    ..RunAgentOptions::default()
+                }
+            };
+            self.enqueue_run(room.clone(), agent, instruction.clone(), options);
+        }
+        Ok(())
     }
 
     /// 在房间串行队列中执行一次运行；排队阶段被取消时返回 `Ok(None)`。

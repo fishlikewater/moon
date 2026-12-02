@@ -10,8 +10,8 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use crate::domain::room::{
-    CreateRoomInput, Room, RoomPermissionMode, RoomReplyMode, RoomType, UpdateRoomInput,
-    DEFAULT_ROOM_DISCUSSION_ROUNDS, DEFAULT_ROOM_PERMISSION_MODE,
+    CreateRoomInput, Room, RoomNoMentionMode, RoomPermissionMode, RoomType, UpdateRoomInput,
+    DEFAULT_ROOM_DISCUSSION_ROUNDS, DEFAULT_ROOM_NO_MENTION_MODE, DEFAULT_ROOM_PERMISSION_MODE,
     MAX_ROOM_DISCUSSION_ROUNDS, MIN_ROOM_DISCUSSION_ROUNDS,
 };
 use crate::error::{AppError, AppResult};
@@ -79,10 +79,7 @@ impl RoomService {
         let (workspace_dir, workspace_dirs) =
             require_workspace_dirs(body.get("workspaceDirs"), body.get("workspaceDir")).await?;
         let member_ids = parse_member_ids(body.get("memberIds"))?;
-        let reply_mode = match body.get("replyMode") {
-            None => RoomReplyMode::Mentions,
-            Some(value) => parse_reply_mode(value)?,
-        };
+        let no_mention_mode = parse_no_mention_mode(&body)?;
         let discussion_max_rounds = match body.get("discussionMaxRounds") {
             None => DEFAULT_ROOM_DISCUSSION_ROUNDS,
             Some(value) => parse_discussion_max_rounds(value)?,
@@ -118,7 +115,7 @@ impl RoomService {
                 workspace_dirs,
                 moderator_agent_id: Some(moderator.id),
                 member_ids: members,
-                reply_mode,
+                no_mention_mode,
                 discussion_max_rounds,
                 permission_mode,
                 room_type: RoomType::Group,
@@ -171,7 +168,7 @@ impl RoomService {
                     workspace_dirs: vec![workspace_dir],
                     moderator_agent_id: None,
                     member_ids: vec![agent_id],
-                    reply_mode: RoomReplyMode::Mentions,
+                    no_mention_mode: RoomNoMentionMode::Mentioned,
                     discussion_max_rounds: 1,
                     permission_mode: DEFAULT_ROOM_PERMISSION_MODE,
                     room_type: RoomType::Direct,
@@ -233,8 +230,8 @@ impl RoomService {
         } else if let Some(value) = body.get("workspaceDir") {
             patch.workspace_dir = Some(require_workspace_dir(Some(value)).await?);
         }
-        if let Some(value) = body.get("replyMode") {
-            patch.reply_mode = Some(parse_reply_mode(value)?);
+        if body.contains_key("noMentionMode") || body.contains_key("replyMode") {
+            patch.no_mention_mode = Some(parse_no_mention_mode(&body)?);
         }
         if let Some(value) = body.get("discussionMaxRounds") {
             patch.discussion_max_rounds = Some(parse_discussion_max_rounds(value)?);
@@ -403,16 +400,25 @@ fn parse_discussion_max_rounds(value: &Value) -> AppResult<i64> {
     }
 }
 
-fn parse_reply_mode(value: &Value) -> AppResult<RoomReplyMode> {
+/// 解析无 @ 模式：优先 `noMentionMode`，兼容旧键 `replyMode`（mentions→mentioned）。
+fn parse_no_mention_mode(
+    body: &serde_json::Map<String, Value>,
+) -> AppResult<RoomNoMentionMode> {
+    let value = body
+        .get("noMentionMode")
+        .or_else(|| body.get("replyMode"));
+    let Some(value) = value else {
+        return Ok(DEFAULT_ROOM_NO_MENTION_MODE);
+    };
     value
         .as_str()
         .ok_or_else(|| {
             AppError::validation(format!(
-                "replyMode 必须是 {} 之一",
-                RoomReplyMode::ALL.map(RoomReplyMode::as_str).join(" | ")
+                "noMentionMode 必须是 {} 之一",
+                RoomNoMentionMode::ALL.map(RoomNoMentionMode::as_str).join(" | ")
             ))
         })
-        .and_then(RoomReplyMode::parse)
+        .and_then(RoomNoMentionMode::parse)
 }
 
 fn parse_permission_mode(value: &Value) -> AppResult<RoomPermissionMode> {

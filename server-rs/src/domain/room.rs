@@ -36,34 +36,46 @@ impl RoomType {
 }
 
 /// 房间默认回复模式：仅响应 @ 提及，或由内置主持人接管无 @ 消息。
+/// 房间无 @ 时的响应模式：
+/// - `all`：普通成员按 id 升序全部响应；
+/// - `mentioned`：仅响应 @ 提及（默认）；
+/// - `moderator`：交给内置主持人接管。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum RoomReplyMode {
-    Mentions,
+pub enum RoomNoMentionMode {
+    All,
+    Mentioned,
     Moderator,
 }
 
-impl RoomReplyMode {
-    pub const ALL: [Self; 2] = [Self::Mentions, Self::Moderator];
+impl RoomNoMentionMode {
+    pub const ALL: [Self; 3] = [Self::All, Self::Mentioned, Self::Moderator];
 
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Mentions => "mentions",
+            Self::All => "all",
+            Self::Mentioned => "mentioned",
             Self::Moderator => "moderator",
         }
     }
 
     pub fn parse(value: &str) -> AppResult<Self> {
         match value {
-            "mentions" => Ok(Self::Mentions),
+            "all" => Ok(Self::All),
+            "mentioned" => Ok(Self::Mentioned),
+            // 兼容 v42 之前的取值。
+            "mentions" => Ok(Self::Mentioned),
             "moderator" => Ok(Self::Moderator),
             _ => Err(AppError::validation(format!(
-                "replyMode 必须是 {} 之一",
+                "noMentionMode 必须是 {} 之一",
                 Self::ALL.map(Self::as_str).join(" | ")
             ))),
         }
     }
 }
+
+/// 新房间默认仅响应 @ 提及；旧房间由 v42 迁移从 reply_mode 映射。
+pub const DEFAULT_ROOM_NO_MENTION_MODE: RoomNoMentionMode = RoomNoMentionMode::Mentioned;
 
 /// 房间级 harness 权限模式。
 ///
@@ -123,7 +135,7 @@ pub struct Room {
     pub moderator_agent_id: Option<i64>,
     /// 房间成员 id，按 id 升序。
     pub member_ids: Vec<i64>,
-    pub reply_mode: RoomReplyMode,
+    pub no_mention_mode: RoomNoMentionMode,
     pub discussion_max_rounds: i64,
     pub permission_mode: RoomPermissionMode,
     pub created_at: i64,
@@ -141,7 +153,7 @@ pub struct CreateRoomInput {
     pub workspace_dirs: Vec<String>,
     pub moderator_agent_id: Option<i64>,
     pub member_ids: Vec<i64>,
-    pub reply_mode: RoomReplyMode,
+    pub no_mention_mode: RoomNoMentionMode,
     pub discussion_max_rounds: i64,
     pub permission_mode: RoomPermissionMode,
     pub room_type: RoomType,
@@ -154,7 +166,7 @@ pub struct UpdateRoomInput {
     pub workspace_dir: Option<String>,
     pub workspace_dirs: Option<Vec<String>>,
     pub moderator_agent_id: Option<Option<i64>>,
-    pub reply_mode: Option<RoomReplyMode>,
+    pub no_mention_mode: Option<RoomNoMentionMode>,
     pub discussion_max_rounds: Option<i64>,
     pub permission_mode: Option<RoomPermissionMode>,
 }

@@ -10,7 +10,7 @@ import type {
   Agent,
   Room,
   RoomPermissionMode,
-  RoomReplyMode,
+  RoomNoMentionMode,
 } from "@moon/shared";
 import { api, errorMessage, ROOM_DISCUSSION_ROUNDS } from "../api/client";
 import { AgentAvatar } from "../components/AgentAvatar";
@@ -50,7 +50,7 @@ const PERMISSION_MODE_OPTIONS: ReadonlyArray<{
 ];
 
 const REPLY_MODE_OPTIONS: ReadonlyArray<{
-  value: RoomReplyMode;
+  value: RoomNoMentionMode;
   label: string;
   hint: string;
 }> = [
@@ -60,7 +60,7 @@ const REPLY_MODE_OPTIONS: ReadonlyArray<{
     hint: "未 @ 任何成员时，由内置主持人判断直接回答、委派或创建任务。",
   },
   {
-    value: "mentions",
+    value: "mentioned",
     label: "仅 @ 成员回复",
     hint: "只有被 @ 的成员会运行；主持人仅在被显式 @ 时回复。",
   },
@@ -72,7 +72,7 @@ interface RoomFormState {
   workspaceDirs: string[];
   workspaceInput: string;
   memberIds: number[];
-  replyMode: RoomReplyMode;
+  noMentionMode: RoomNoMentionMode;
   discussionMaxRounds: string;
   permissionMode: RoomPermissionMode;
 }
@@ -83,7 +83,7 @@ const EMPTY_FORM: RoomFormState = {
   workspaceDirs: [],
   workspaceInput: "",
   memberIds: [],
-  replyMode: "moderator",
+  noMentionMode: "moderator",
   discussionMaxRounds: String(ROOM_DISCUSSION_ROUNDS.fallback),
   permissionMode: "auto",
 };
@@ -307,7 +307,7 @@ export default function RoomsPage() {
           name: form.name.trim(),
           workspaceDirs,
           memberIds: form.memberIds,
-          replyMode: form.replyMode,
+          noMentionMode: form.noMentionMode,
           discussionMaxRounds: Number(form.discussionMaxRounds),
           permissionMode: form.permissionMode,
         });
@@ -316,7 +316,7 @@ export default function RoomsPage() {
         await api.rooms.update(editingId, {
           name: form.name.trim(),
           workspaceDirs,
-          replyMode: form.replyMode,
+          noMentionMode: form.noMentionMode,
           discussionMaxRounds: Number(form.discussionMaxRounds),
           permissionMode: form.permissionMode,
         });
@@ -385,7 +385,7 @@ export default function RoomsPage() {
           : [room.workspaceDir],
       workspaceInput: "",
       memberIds: room.memberIds,
-      replyMode: room.replyMode,
+      noMentionMode: room.noMentionMode,
       discussionMaxRounds: String(room.discussionMaxRounds),
       permissionMode: room.permissionMode,
     });
@@ -651,7 +651,7 @@ export default function RoomsPage() {
                                 : nameOf(room.moderatorAgentId))}
                           </span>
                           <span className="badge badge-reply-mode">
-                            {room.replyMode === "moderator"
+                            {room.noMentionMode === "moderator"
                               ? "主持人自动接管"
                               : "仅 @ 成员回复"}
                           </span>
@@ -843,11 +843,11 @@ export default function RoomsPage() {
                 <label key={option.value} className="reply-mode-option">
                   <input
                     type="radio"
-                    name="replyMode"
+                    name="noMentionMode"
                     value={option.value}
-                    checked={form.replyMode === option.value}
+                    checked={form.noMentionMode === option.value}
                     onChange={() =>
-                      setForm({ ...form, replyMode: option.value })
+                      setForm({ ...form, noMentionMode: option.value })
                     }
                   />
                   <span>

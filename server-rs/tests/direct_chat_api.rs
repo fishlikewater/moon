@@ -13,7 +13,7 @@ use http_body_util::BodyExt;
 use moon_server::adapters::{AdapterFactory, EventStream, HarnessAdapter};
 use moon_server::domain::agent::{Agent, HarnessKind};
 use moon_server::domain::room::{
-    CreateRoomInput, RoomPermissionMode, RoomReplyMode, RoomType,
+    CreateRoomInput, RoomPermissionMode, RoomNoMentionMode, RoomType,
 };
 use moon_server::domain::run_event::{RunEvent, RunInput};
 use serde_json::json;
@@ -80,7 +80,7 @@ async fn direct_chat_creation_is_idempotent_and_sandboxed() {
     assert_eq!(room["name"], "与 直聊伙伴 对话");
     assert_eq!(room["memberIds"], json!([agent_id]));
     assert_eq!(room["moderatorAgentId"], serde_json::Value::Null);
-    assert_eq!(room["replyMode"], "mentions");
+    assert_eq!(room["noMentionMode"], "mentioned");
     assert_eq!(room["permissionMode"], "auto");
     let workspace_dir = room["workspaceDir"].as_str().unwrap();
     let expected_tail = format!("direct-workspaces/direct-{agent_id}");
@@ -303,7 +303,7 @@ fn direct_input(name: &str, workspace_dir: &str, member_ids: Vec<i64>) -> Create
         workspace_dirs: vec![workspace_dir.to_string()],
         moderator_agent_id: None,
         member_ids,
-        reply_mode: RoomReplyMode::Mentions,
+        no_mention_mode: RoomNoMentionMode::Mentioned,
         discussion_max_rounds: 1,
         permission_mode: RoomPermissionMode::Auto,
         room_type: RoomType::Direct,

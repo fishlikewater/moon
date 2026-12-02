@@ -164,7 +164,7 @@ async fn prepare(behavior: Arc<Behavior>) -> (common::TestApp, i64, i64, i64) {
             "name": "编排测试房间",
             "workspaceDir": app.dir.path().to_string_lossy(),
             "memberIds": [a_id, b_id],
-            "replyMode": "moderator",
+            "noMentionMode": "moderator",
         }),
     )
     .await;

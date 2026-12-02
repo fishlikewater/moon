@@ -282,7 +282,7 @@ fn truncate_composed(content: String) -> String {
 mod tests {
     use super::*;
     use crate::domain::agent::{AgentStatus, BuiltinAgentRole, HarnessKind};
-    use crate::domain::room::{RoomPermissionMode, RoomReplyMode, RoomType};
+    use crate::domain::room::{RoomPermissionMode, RoomNoMentionMode, RoomType};
 
     fn room(name: &str) -> Room {
         Room {
@@ -292,7 +292,7 @@ mod tests {
             workspace_dirs: vec![String::from("/tmp/moon")],
             moderator_agent_id: None,
             member_ids: Vec::new(),
-            reply_mode: RoomReplyMode::Mentions,
+            no_mention_mode: RoomNoMentionMode::Mentioned,
             discussion_max_rounds: 5,
             permission_mode: RoomPermissionMode::Auto,
             created_at: 0,

@@ -125,7 +125,7 @@ beforeEach(() => {
       workspaceDirs: ["."],
       moderatorAgentId: null,
       memberIds: [],
-      replyMode: "mentions",
+      noMentionMode: "mentioned",
       discussionMaxRounds: 5,
       permissionMode: "auto",
       createdAt: 1,

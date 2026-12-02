@@ -1775,7 +1775,7 @@ mod tests {
             workspace_dirs: vec![".".to_string()],
             moderator_agent_id: None,
             member_ids: vec![2, 3],
-            reply_mode: crate::domain::room::RoomReplyMode::Moderator,
+            no_mention_mode: crate::domain::room::RoomNoMentionMode::Moderator,
             discussion_max_rounds: 2,
             permission_mode: crate::domain::room::RoomPermissionMode::Auto,
             created_at: 1,

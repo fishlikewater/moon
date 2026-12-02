@@ -11,7 +11,7 @@ function makeRoom(overrides: Partial<Room> = {}): Room {
     workspaceDirs: ["E:\\Projects\\moon"],
     moderatorAgentId: null,
     memberIds: [],
-    replyMode: "mentions",
+    noMentionMode: "mentioned",
     discussionMaxRounds: 5,
     permissionMode: "auto",
     createdAt: 1_700_000_000_000,

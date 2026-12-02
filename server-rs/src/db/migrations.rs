@@ -11,7 +11,7 @@ use sqlx::{Row, SqlitePool, Transaction};
 
 use crate::error::AppResult;
 
-pub const LATEST_VERSION: i64 = 41;
+pub const LATEST_VERSION: i64 = 42;
 
 enum Step {
     /// 一段可包含多条语句的 DDL/DML。
@@ -515,7 +515,27 @@ const MIGRATIONS: &[Migration] = &[
         version: 41,
         steps: &[Step::Sql(V41_AGENT_ROUTINES)],
     },
+    Migration {
+        // v42：房间无 @ 模式。新增 no_mention_mode 并从旧 reply_mode 回填
+        // （mentions→mentioned、moderator→moderator）；旧列保留但不再读写。
+        version: 42,
+        steps: &[
+            Step::AddColumn {
+                table: "rooms",
+                column: "no_mention_mode",
+                definition: "TEXT NOT NULL DEFAULT 'mentioned'",
+            },
+            Step::Sql(V42_BACKFILL_NO_MENTION_MODE),
+        ],
+    },
 ];
+
+/// v42：把旧 reply_mode 映射到 no_mention_mode，可重复执行。
+/// 只提升仍为默认值且旧模式为 moderator 的行，重放不会覆盖新的 all。
+const V42_BACKFILL_NO_MENTION_MODE: &str = r#"
+UPDATE rooms SET no_mention_mode = 'moderator'
+ WHERE no_mention_mode = 'mentioned' AND reply_mode = 'moderator';
+"#;
 
 /// v41：成员级例行任务。
 const V41_AGENT_ROUTINES: &str = r#"

@@ -254,7 +254,7 @@ pub fn wrap_long_lines(text: &str, limit: usize) -> String {
 mod tests {
     use super::*;
     use crate::domain::message::{MessageSenderType, MessageStatus};
-    use crate::domain::room::{RoomPermissionMode, RoomReplyMode};
+    use crate::domain::room::{RoomPermissionMode, RoomNoMentionMode};
 
     #[test]
     fn archived_message_keeps_attachment_paths_in_transcript() {
@@ -267,7 +267,7 @@ mod tests {
             workspace_dirs: vec![workspace],
             moderator_agent_id: None,
             member_ids: Vec::new(),
-            reply_mode: RoomReplyMode::Mentions,
+            no_mention_mode: RoomNoMentionMode::Mentioned,
             discussion_max_rounds: 5,
             permission_mode: RoomPermissionMode::Auto,
             created_at: 1,

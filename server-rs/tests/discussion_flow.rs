@@ -219,7 +219,7 @@ async fn create_discussion_room(
             "name": "讨论测试房间",
             "workspaceDir": app.dir.path().to_string_lossy(),
             "memberIds": member_ids,
-            "replyMode": "moderator",
+            "noMentionMode": "moderator",
             "discussionMaxRounds": discussion_max_rounds,
         }),
     )

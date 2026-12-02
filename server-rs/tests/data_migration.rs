@@ -4,7 +4,7 @@ use std::path::Path;
 
 use moon_server::db::Db;
 use moon_server::domain::room::{
-    CreateRoomInput, RoomReplyMode, RoomType, DEFAULT_ROOM_PERMISSION_MODE,
+    CreateRoomInput, RoomNoMentionMode, RoomType, DEFAULT_ROOM_PERMISSION_MODE,
 };
 use moon_server::migration::migrate_legacy_desktop_data;
 use moon_server::store::RoomStore;
@@ -23,7 +23,7 @@ fn seed_legacy_room(legacy_dir: &Path, room_name: &str) -> i64 {
                 workspace_dirs: vec![".".to_string()],
                 moderator_agent_id: None,
                 member_ids: Vec::new(),
-                reply_mode: RoomReplyMode::Mentions,
+                no_mention_mode: RoomNoMentionMode::Mentioned,
                 discussion_max_rounds: 5,
                 permission_mode: DEFAULT_ROOM_PERMISSION_MODE,
                 room_type: RoomType::Group,
@@ -66,7 +66,7 @@ fn legacy_data_is_queryable_after_migration() {
             .unwrap()
             .expect("迁移后的库必须能查到迁移前写入的房间");
         assert_eq!(room.name, "迁移前房间");
-        assert_eq!(room.reply_mode, RoomReplyMode::Mentions);
+        assert_eq!(room.no_mention_mode, RoomNoMentionMode::Mentioned);
     });
     runtime.shutdown_timeout(std::time::Duration::from_secs(5));
 }

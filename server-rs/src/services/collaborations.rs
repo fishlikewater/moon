@@ -615,7 +615,7 @@ mod tests {
     use super::*;
     use crate::domain::agent::{AgentStatus, BuiltinAgentRole, HarnessKind};
     use crate::domain::collaboration::CollaborationStatus;
-    use crate::domain::room::{Room, RoomPermissionMode, RoomReplyMode, RoomType};
+    use crate::domain::room::{Room, RoomPermissionMode, RoomNoMentionMode, RoomType};
 
     fn agent(id: i64, name: &str, role: Option<BuiltinAgentRole>) -> Agent {
         Agent {
@@ -641,7 +641,7 @@ mod tests {
             workspace_dirs: vec!["C:/tmp".to_string()],
             moderator_agent_id: Some(1),
             member_ids: vec![1, 2],
-            reply_mode: RoomReplyMode::Moderator,
+            no_mention_mode: RoomNoMentionMode::Moderator,
             discussion_max_rounds: 5,
             permission_mode: RoomPermissionMode::Auto,
             created_at: 1,

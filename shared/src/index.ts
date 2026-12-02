@@ -373,8 +373,8 @@ export interface AgentRoutine {
   updatedAt: number;
 }
 
-/** 房间默认回复模式：仅响应 @ 提及，或由内置主持人接管无 @ 消息。 */
-export type RoomReplyMode = "mentions" | "moderator";
+/** 房间无 @ 时的响应模式：全部普通成员 / 仅 @ / 内置主持人接管。 */
+export type RoomNoMentionMode = "all" | "mentioned" | "moderator";
 
 /**
  * 房间类型：普通协作房间，或与单个智能体的一对一直聊。
@@ -512,8 +512,8 @@ export interface Room {
   moderatorAgentId: number | null;
   /** 房间成员 id，按 id 升序（对应 `room_members`） */
   memberIds: number[];
-  /** 默认回复模式；API 缺省为 mentions，新房间由前端选择 moderator。 */
-  replyMode: RoomReplyMode;
+  /** 无 @ 时的响应模式；API 缺省为 mentioned，新房间由前端选择 moderator。 */
+  noMentionMode: RoomNoMentionMode;
   /** 单次讨论允许的最大轮数上限，1–50；主持人发起时可在该范围内选择。 */
   discussionMaxRounds: number;
   /** 房间级 harness 权限模式；所有成员、讨论与委派运行共用。 */

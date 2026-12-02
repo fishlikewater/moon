@@ -42,7 +42,7 @@ import type {
   RoomFiles,
   RoomMemberSessionSettings,
   RoomPermissionMode,
-  RoomReplyMode,
+  RoomNoMentionMode,
   RoomSkills,
   RoomSuggestion,
   RoomSessionsResponse,
@@ -145,7 +145,7 @@ export interface RoomCreateInput {
   /** 至少一个目录；第一个作为运行 cwd，其余作为附加目录。 */
   workspaceDirs: string[];
   memberIds?: number[];
-  replyMode?: RoomReplyMode;
+  noMentionMode?: RoomNoMentionMode;
   discussionMaxRounds?: number;
   permissionMode?: RoomPermissionMode;
 }
@@ -153,7 +153,7 @@ export interface RoomCreateInput {
 export type RoomUpdateInput = Partial<
   Pick<
     RoomCreateInput,
-    "name" | "workspaceDirs" | "replyMode" | "discussionMaxRounds" | "permissionMode"
+    "name" | "workspaceDirs" | "noMentionMode" | "discussionMaxRounds" | "permissionMode"
   >
 >;
 

@@ -184,7 +184,7 @@ async fn create_room(app: &common::TestApp, member_ids: &[i64]) -> i64 {
             "name": "委派测试房间",
             "workspaceDir": app.dir.path().to_string_lossy(),
             "memberIds": member_ids,
-            "replyMode": "moderator",
+            "noMentionMode": "moderator",
         }),
     )
     .await;
@@ -546,7 +546,7 @@ async fn latest_and_stop_report_room_scoped_not_found() {
             "name": "另一房间",
             "workspaceDir": app.dir.path().to_string_lossy(),
             "memberIds": [a_id],
-            "replyMode": "moderator",
+            "noMentionMode": "moderator",
         }),
     )
     .await;

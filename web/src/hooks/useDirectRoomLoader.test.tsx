@@ -31,7 +31,7 @@ const room: Room = {
   workspaceDirs: ["C:/Users/test/.moon/direct-1"],
   moderatorAgentId: null,
   memberIds: [1],
-  replyMode: "mentions",
+  noMentionMode: "mentioned",
   discussionMaxRounds: 1,
   permissionMode: "auto",
   createdAt: 1,

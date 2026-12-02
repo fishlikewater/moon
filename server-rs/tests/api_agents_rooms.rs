@@ -348,7 +348,7 @@ async fn room_creation_uses_builtin_moderator_and_defaults() {
     .await;
     assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
     assert_eq!(created.body["permissionMode"], "auto");
-    assert_eq!(created.body["replyMode"], "mentions");
+    assert_eq!(created.body["noMentionMode"], "mentioned");
     assert_eq!(created.body["discussionMaxRounds"], 5);
     assert_eq!(created.body["moderatorAgentId"], builtin_id);
     assert_eq!(created.body["memberIds"], json!([builtin_id]));
@@ -430,6 +430,92 @@ async fn room_creation_uses_builtin_moderator_and_defaults() {
 }
 
 #[tokio::test]
+async fn room_no_mention_mode_accepts_new_and_legacy_keys() {
+    let app = setup().await;
+
+    let all = post(
+        &app,
+        "/api/rooms",
+        json!({
+            "name": "广播房",
+            "workspaceDir": workspace(&app),
+            "noMentionMode": "all",
+        }),
+    )
+    .await;
+    assert_eq!(all.status, StatusCode::CREATED, "{:?}", all.body);
+    assert_eq!(all.body["noMentionMode"], "all");
+    assert!(
+        all.body.get("replyMode").is_none(),
+        "响应只暴露 noMentionMode：{:?}",
+        all.body
+    );
+    let room_id = all.body["id"].as_i64().unwrap();
+
+    // 旧键兼容：replyMode=mentions 视为 mentioned。
+    let legacy = post(
+        &app,
+        "/api/rooms",
+        json!({
+            "name": "旧键房",
+            "workspaceDir": workspace(&app),
+            "replyMode": "mentions",
+        }),
+    )
+    .await;
+    assert_eq!(legacy.status, StatusCode::CREATED, "{:?}", legacy.body);
+    assert_eq!(legacy.body["noMentionMode"], "mentioned");
+
+    // 新键优先于旧键。
+    let both = post(
+        &app,
+        "/api/rooms",
+        json!({
+            "name": "双键房",
+            "workspaceDir": workspace(&app),
+            "noMentionMode": "all",
+            "replyMode": "moderator",
+        }),
+    )
+    .await;
+    assert_eq!(both.status, StatusCode::CREATED, "{:?}", both.body);
+    assert_eq!(both.body["noMentionMode"], "all");
+
+    let patched = patch(
+        &app,
+        &format!("/api/rooms/{room_id}"),
+        json!({ "noMentionMode": "moderator" }),
+    )
+    .await;
+    assert_eq!(patched.status, StatusCode::OK);
+    assert_eq!(patched.body["noMentionMode"], "moderator");
+
+    let invalid = patch(
+        &app,
+        &format!("/api/rooms/{room_id}"),
+        json!({ "noMentionMode": "nobody" }),
+    )
+    .await;
+    assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        invalid.body["error"]["message"],
+        "noMentionMode 必须是 all | mentioned | moderator 之一"
+    );
+
+    let invalid_create = post(
+        &app,
+        "/api/rooms",
+        json!({
+            "name": "非法房",
+            "workspaceDir": workspace(&app),
+            "noMentionMode": "nobody",
+        }),
+    )
+    .await;
+    assert_eq!(invalid_create.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn room_workspace_dirs_are_persisted_and_primary_is_first() {
     let app = setup().await;
     let primary = app.dir.path().join("primary");
@@ -499,7 +585,7 @@ async fn legacy_room_keeps_full_permission_mode() {
 
     sqlx::query(
         "INSERT INTO rooms
-           (name, workspace_dir, moderator_agent_id, reply_mode,
+           (name, workspace_dir, moderator_agent_id, no_mention_mode,
             discussion_max_rounds, permission_mode, created_at)
          VALUES (?, ?, ?, 'mentions', 5, 'full', 1)",
     )

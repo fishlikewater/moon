@@ -20,7 +20,7 @@ const room: Room = {
   workspaceDirs: ["E:/workspace/room-1"],
   moderatorAgentId: null,
   memberIds: [2],
-  replyMode: "mentions",
+  noMentionMode: "mentioned",
   discussionMaxRounds: 3,
   permissionMode: "auto",
   createdAt: 1,

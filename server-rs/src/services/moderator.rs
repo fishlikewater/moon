@@ -609,7 +609,7 @@ mod tests {
             workspace_dirs: vec!["C:/tmp".to_string()],
             moderator_agent_id: Some(1),
             member_ids: vec![1, 2, 3],
-            reply_mode: crate::domain::room::RoomReplyMode::Moderator,
+            no_mention_mode: crate::domain::room::RoomNoMentionMode::Moderator,
             discussion_max_rounds: 5,
             permission_mode: crate::domain::room::RoomPermissionMode::Auto,
             created_at: 1,

@@ -222,7 +222,7 @@ export function RoomComposer({
         placeholder={
           discussionRunning
             ? "讨论进行中，请等待结束或先停止讨论"
-            : room?.replyMode === "moderator"
+            : room?.noMentionMode === "moderator"
               ? "直接发送，内置主持人会接管；输入 @ 指定成员，输入 / 打开主持人命令"
               : "输入消息并用 @ 指定成员；输入 / 打开主持人命令"
         }
@@ -311,7 +311,7 @@ export function RoomComposer({
       <span className="composer-hint">
         Enter 发送、Shift+Enter 换行；输入 @ 选择成员、/ 打开主持人命令；
         补全时 ↑↓ 选择、Enter 确认、Esc 关闭。支持拖放或粘贴图片。
-        {room?.replyMode !== "moderator" && builtinModeratorName !== null
+        {room?.noMentionMode !== "moderator" && builtinModeratorName !== null
           ? `需要讨论时请 @${builtinModeratorName} 说明主题。`
           : ""}
       </span>

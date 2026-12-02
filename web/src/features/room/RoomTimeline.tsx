@@ -137,7 +137,7 @@ export function RoomTimeline({
     {messages.length === 0 ? (
       <div className="empty-state">
         <p>
-          {room?.replyMode === "moderator"
+          {room?.noMentionMode === "moderator"
             ? "直接发送消息即可：内置主持人会判断直接回答、委派成员或创建任务；输入 @ 可指定成员。"
             : "还没有消息。输入「@成员名 + 内容」即可让智能体在该房间工作目录中开工；需要讨论时请 @主持人 说明主题。"}
         </p>

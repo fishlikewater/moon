@@ -306,7 +306,7 @@ export function RoomSidebar({
         <div>
           <dt>回复模式</dt>
           <dd>
-            {room?.replyMode === "moderator"
+            {room?.noMentionMode === "moderator"
               ? "主持人自动接管"
               : "仅 @ 成员回复"}
           </dd>

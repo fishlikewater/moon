@@ -12,7 +12,7 @@ function room(overrides: Partial<Room> = {}): Room {
     workspaceDirs: ["E:/tmp/direct-1"],
     moderatorAgentId: null,
     memberIds: [1],
-    replyMode: "mentions",
+    noMentionMode: "mentioned",
     discussionMaxRounds: 1,
     permissionMode: "auto",
     createdAt: 1,

@@ -64,7 +64,7 @@ function room(
     workspaceDirs: [`C:/tmp/room-${id}`],
     moderatorAgentId: null,
     memberIds,
-    replyMode: "mentions",
+    noMentionMode: "mentioned",
     discussionMaxRounds: 5,
     permissionMode: "auto",
     createdAt: 1,

@@ -37,7 +37,7 @@ function directRoom(id: number, agentId: number): Room {
     workspaceDirs: [`E:/tmp/direct-${agentId}`],
     moderatorAgentId: null,
     memberIds: [agentId],
-    replyMode: "mentions",
+    noMentionMode: "mentioned",
     discussionMaxRounds: 1,
     permissionMode: "auto",
     createdAt: 1,

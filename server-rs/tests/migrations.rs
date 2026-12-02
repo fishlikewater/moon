@@ -856,3 +856,64 @@ async fn v41_creates_agent_routines_table_and_due_index() {
     assert_eq!(rebuilt, 0);
     db.close().await;
 }
+
+/// v42：rooms.no_mention_mode 从旧 reply_mode 回填，重放不覆盖显式 all。
+#[tokio::test]
+async fn v42_adds_no_mention_mode_and_backfills_legacy_reply_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v42-no-mention.db");
+    let db = Db::open(&path).await.unwrap();
+    sqlx::raw_sql(
+        r#"
+        INSERT INTO rooms (name, workspace_dir, reply_mode, created_at)
+        VALUES ('广播房', 'E:/tmp/all', 'mentions', 1),
+               ('主持房', 'E:/tmp/mod', 'moderator', 2);
+        ALTER TABLE rooms DROP COLUMN no_mention_mode;
+        PRAGMA user_version = 41;
+        "#,
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    db.close().await;
+
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+    let columns = room_columns(&db).await;
+    assert!(
+        columns.contains(&"no_mention_mode".to_string()),
+        "v42 应给 rooms 加 no_mention_mode 列：{columns:?}"
+    );
+
+    let modes: Vec<(String, String)> =
+        sqlx::query_as("SELECT name, no_mention_mode FROM rooms ORDER BY id")
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(
+        modes,
+        vec![
+            ("广播房".to_string(), "mentioned".to_string()),
+            ("主持房".to_string(), "moderator".to_string()),
+        ],
+        "旧 reply_mode 应映射为 mentions→mentioned、moderator→moderator"
+    );
+
+    // 幂等：回退版本后重放，不得把显式设置的新模式重置回默认值。
+    sqlx::raw_sql(
+        "UPDATE rooms SET no_mention_mode = 'all' WHERE name = '广播房'; PRAGMA user_version = 41;",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    db.close().await;
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+    let broadcast: String =
+        sqlx::query_scalar("SELECT no_mention_mode FROM rooms WHERE name = '广播房'")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(broadcast, "all", "重放不得覆盖显式 all");
+    db.close().await;
+}

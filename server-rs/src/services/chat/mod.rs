@@ -38,7 +38,7 @@ use crate::domain::message::{
     CollaborationMessageRole, DiscussionStance, DiscussionStopVote, Message, MessageCollaboration,
     MessageDiscussion, MessageKind, MessageSenderType, MessageStatus,
 };
-use crate::domain::room::{Room, RoomReplyMode};
+use crate::domain::room::{Room, RoomNoMentionMode};
 use crate::domain::run::{
     AgentRun, ContextPreview, RunActivity, RunActivityKind, RunChanges, RunDetailResponse,
     RunFailureKind, RunStatus,
@@ -857,8 +857,16 @@ fn reply_context(content: &str, target: &Message, sender_label: &str) -> String 
     format!("（回复 {sender_label}：{snippet}{ellipsis}）\n{content}")
 }
 
-/// 解析消息中的 @提及，只返回房间成员，按文本出现顺序去重。
-pub fn parse_mentions(content: &str, members: &[Agent]) -> Vec<Agent> {
+/// `@所有人` 特殊 token：展开为房间全部成员（含内置主持人）。
+pub const MENTION_ALL_TOKEN: &str = "所有人";
+/// `@所有伙伴` 特殊 token：展开为普通成员（排除内置主持人）。
+pub const MENTION_PARTNERS_TOKEN: &str = "所有伙伴";
+
+/// 解析消息中的 @目标：特殊 token 与成员名都按文本出现顺序去重。
+///
+/// `@所有人` 展开为全部成员，`@所有伙伴` 展开为普通成员，均按成员 id 升序；
+/// 特殊 token 优先于同名成员，避免成员名抢占。
+pub fn parse_mention_targets(content: &str, members: &[Agent]) -> Vec<Agent> {
     if members.is_empty() || !content.contains('@') {
         return Vec::new();
     }
@@ -871,7 +879,7 @@ pub fn parse_mentions(content: &str, members: &[Agent]) -> Vec<Agent> {
     names.sort_by(|left, right| right.0.chars().count().cmp(&left.0.chars().count()));
 
     let mut seen = HashSet::new();
-    let mut mentioned = Vec::new();
+    let mut mentioned: Vec<Agent> = Vec::new();
     let mut offset = 0_usize;
     while offset < content.len() {
         let Some(character) = content[offset..].chars().next() else {
@@ -884,6 +892,25 @@ pub fn parse_mentions(content: &str, members: &[Agent]) -> Vec<Agent> {
 
         let rest_start = offset + character.len_utf8();
         let rest = &content[rest_start..];
+
+        // 特殊 token 优先：成员恰好同名时也按房间级广播处理。
+        if let Some((token, expand_all)) = special_mention_token(rest) {
+            let mut expanded: Vec<&Agent> = members
+                .iter()
+                .filter(|member| {
+                    expand_all || member.builtin_role.is_none()
+                })
+                .collect();
+            expanded.sort_by_key(|member| member.id);
+            for agent in expanded {
+                if seen.insert(agent.id) {
+                    mentioned.push(agent.clone());
+                }
+            }
+            offset = rest_start + token.len();
+            continue;
+        }
+
         let matched = names.iter().find(|(name, _)| {
             rest.starts_with(*name) && is_mention_boundary(&rest[name.len()..])
         });
@@ -898,6 +925,21 @@ pub fn parse_mentions(content: &str, members: &[Agent]) -> Vec<Agent> {
         offset = rest_start + name.len();
     }
     mentioned
+}
+
+/// 匹配 `@所有人` / `@所有伙伴`；`true` 表示全部成员，`false` 表示仅普通成员。
+fn special_mention_token(rest: &str) -> Option<(&'static str, bool)> {
+    for (token, all) in [(MENTION_ALL_TOKEN, true), (MENTION_PARTNERS_TOKEN, false)] {
+        if rest.starts_with(token) && is_mention_boundary(&rest[token.len()..]) {
+            return Some((token, all));
+        }
+    }
+    None
+}
+
+/// 兼容入口：只解析成员名（特殊 token 也会展开）。
+pub fn parse_mentions(content: &str, members: &[Agent]) -> Vec<Agent> {
+    parse_mention_targets(content, members)
 }
 
 fn is_mention_boundary(rest: &str) -> bool {
@@ -1005,6 +1047,51 @@ mod tests {
         assert_eq!(parse_mentions("@小明", &members).len(), 1);
         assert_eq!(parse_mentions("@小明。", &members).len(), 1);
         assert_eq!(parse_mentions("@小明abc", &members).len(), 0);
+    }
+
+    #[test]
+    fn mention_all_expands_every_member_in_id_order() {
+        // 入参顺序与 id 顺序不同；展开必须按 id 升序。
+        let members = vec![agent(2, "甲"), agent(1, "乙"), agent(3, "主持人")];
+        let ids: Vec<i64> = parse_mention_targets("@所有人 请报到", &members)
+            .iter()
+            .map(|agent| agent.id)
+            .collect();
+        assert_eq!(ids, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn mention_partners_excludes_builtin_moderator() {
+        let mut moderator = agent(3, "主持人");
+        moderator.builtin_role = Some(crate::domain::agent::BuiltinAgentRole::Moderator);
+        let members = vec![agent(1, "甲"), agent(2, "乙"), moderator];
+        let ids: Vec<i64> = parse_mention_targets("@所有伙伴", &members)
+            .iter()
+            .map(|agent| agent.id)
+            .collect();
+        assert_eq!(ids, vec![1, 2]);
+
+        // 混合：先命中的成员保持文本顺序，特殊 token 展开后去重。
+        let mixed: Vec<i64> = parse_mention_targets("@乙 与 @所有伙伴 和 @甲", &members)
+            .iter()
+            .map(|agent| agent.id)
+            .collect();
+        assert_eq!(mixed, vec![2, 1]);
+    }
+
+    #[test]
+    fn special_tokens_win_over_member_names_and_need_boundaries() {
+        let named = agent(4, "所有人");
+        let members = vec![agent(1, "甲"), named];
+        let ids: Vec<i64> = parse_mention_targets("@所有人", &members)
+            .iter()
+            .map(|agent| agent.id)
+            .collect();
+        assert_eq!(ids, vec![1, 4], "特殊 token 应展开全部成员");
+
+        let plain = vec![agent(1, "甲")];
+        assert!(parse_mention_targets("@所有人abc", &plain).is_empty());
+        assert_eq!(parse_mention_targets("@所有伙伴？", &plain).len(), 1);
     }
 
     #[test]

@@ -749,7 +749,7 @@ async fn moderator_room_run_skips_suggestion() {
             "name": "主持人建议房间",
             "workspaceDir": common::workspace(&app),
             "memberIds": [agent_id],
-            "replyMode": "moderator",
+            "noMentionMode": "moderator",
         }),
     )
     .await;
@@ -813,7 +813,7 @@ async fn collaboration_member_runs_skip_suggestion() {
             "name": "协作建议房间",
             "workspaceDir": common::workspace(&app),
             "memberIds": [agent_id],
-            "replyMode": "moderator",
+            "noMentionMode": "moderator",
         }),
     )
     .await;
@@ -1091,7 +1091,7 @@ async fn task_orchestration_runs_skip_suggestion() {
             "name": "任务编排建议房间",
             "workspaceDir": common::workspace(&app),
             "memberIds": [agent_id],
-            "replyMode": "moderator",
+            "noMentionMode": "moderator",
         }),
     )
     .await;

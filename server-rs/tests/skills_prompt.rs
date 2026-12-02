@@ -60,7 +60,7 @@ async fn create_workspace_room(
     app: &TestApp,
     workspace: &Path,
     member_ids: &[i64],
-    reply_mode: &str,
+    no_mention_mode: &str,
 ) -> i64 {
     let response = post(
         app,
@@ -70,7 +70,7 @@ async fn create_workspace_room(
             "workspaceDirs": [workspace.to_string_lossy()],
             "memberIds": member_ids,
             "permissionMode": "auto",
-            "replyMode": reply_mode,
+            "noMentionMode": no_mention_mode,
         }),
     )
     .await;
@@ -117,7 +117,7 @@ async fn room_chat_prompt_contains_skill_index() {
     let workspace = app.dir.path().join("skills-workspace");
     std::fs::create_dir_all(&workspace).unwrap();
     let skill_path = write_skill(&workspace, "alpha", "Alpha desc");
-    let room_id = create_workspace_room(&app, &workspace, &[agent_id], "mentions").await;
+    let room_id = create_workspace_room(&app, &workspace, &[agent_id], "mentioned").await;
 
     send_message(&app, room_id, "@技能助手 你好").await;
     wait_for_runs(&app, room_id, 1).await;
@@ -168,7 +168,7 @@ async fn no_skills_keeps_prompt_without_index() {
     let agent_id = agent["id"].as_i64().unwrap();
     let workspace = app.dir.path().join("plain-workspace");
     std::fs::create_dir_all(&workspace).unwrap();
-    let room_id = create_workspace_room(&app, &workspace, &[agent_id], "mentions").await;
+    let room_id = create_workspace_room(&app, &workspace, &[agent_id], "mentioned").await;
 
     send_message(&app, room_id, "@无技能助手 你好").await;
     wait_for_runs(&app, room_id, 1).await;
@@ -226,12 +226,12 @@ async fn context_preview_counts_skill_index() {
     let workspace = app.dir.path().join("preview-skills-workspace");
     std::fs::create_dir_all(&workspace).unwrap();
     let skill_path = write_skill(&workspace, "alpha", "Alpha desc");
-    let with_skills = create_workspace_room(&app, &workspace, &[agent_id], "mentions").await;
+    let with_skills = create_workspace_room(&app, &workspace, &[agent_id], "mentioned").await;
 
     let empty_workspace = app.dir.path().join("preview-empty-workspace");
     std::fs::create_dir_all(&empty_workspace).unwrap();
     let without_skills =
-        create_workspace_room(&app, &empty_workspace, &[agent_id], "mentions").await;
+        create_workspace_room(&app, &empty_workspace, &[agent_id], "mentioned").await;
 
     let with_preview = get(
         &app,
@@ -269,7 +269,7 @@ async fn agent_binding_limits_skill_index_to_bound_skill() {
     std::fs::create_dir_all(&workspace).unwrap();
     write_skill(&workspace, "alpha", "Alpha desc");
     let beta_path = write_skill(&workspace, "beta", "Beta desc");
-    let room_id = create_workspace_room(&app, &workspace, &[agent_id], "mentions").await;
+    let room_id = create_workspace_room(&app, &workspace, &[agent_id], "mentioned").await;
 
     send_message(&app, room_id, "@绑定助手 你好").await;
     wait_for_runs(&app, room_id, 1).await;
@@ -299,7 +299,7 @@ async fn empty_binding_injects_no_skill_index() {
     let workspace = app.dir.path().join("empty-binding-workspace");
     std::fs::create_dir_all(&workspace).unwrap();
     write_skill(&workspace, "alpha", "Alpha desc");
-    let room_id = create_workspace_room(&app, &workspace, &[agent_id], "mentions").await;
+    let room_id = create_workspace_room(&app, &workspace, &[agent_id], "mentioned").await;
 
     send_message(&app, room_id, "@空绑定助手 你好").await;
     wait_for_runs(&app, room_id, 1).await;
@@ -322,7 +322,7 @@ async fn context_preview_counts_only_bound_skill() {
     std::fs::create_dir_all(&workspace).unwrap();
     write_skill(&workspace, "alpha", "Alpha desc");
     let beta_path = write_skill(&workspace, "beta", "Beta desc");
-    let room_id = create_workspace_room(&app, &workspace, &[agent_id], "mentions").await;
+    let room_id = create_workspace_room(&app, &workspace, &[agent_id], "mentioned").await;
 
     let preview = get(
         &app,

@@ -134,7 +134,188 @@ async fn messages_without_mention_or_moderator_do_not_run() {
 }
 
 #[tokio::test]
-async fn moderator_reply_mode_takes_over_unmentioned_messages() {
+async fn all_no_mention_mode_runs_partners_in_id_order() {
+    let (factory, inputs) = flow_factory(text_events("收到"));
+    let app = setup_with_adapter(Some(factory)).await;
+    let first = create_agent(&app, "甲").await;
+    let second = create_agent(&app, "乙").await;
+    let first_id = first["id"].as_i64().unwrap();
+    let second_id = second["id"].as_i64().unwrap();
+    let moderator_id = builtin_moderator_id(&app).await;
+    let room = post(
+        &app,
+        "/api/rooms",
+        json!({
+            "name": "全员响应房",
+            "workspaceDir": app.dir.path().to_string_lossy(),
+            "memberIds": [second_id, first_id],
+            "noMentionMode": "all",
+            "permissionMode": "auto",
+        }),
+    )
+    .await;
+    assert_eq!(room.status, StatusCode::CREATED, "{:?}", room.body);
+    let room_id = room.body["id"].as_i64().unwrap();
+
+    let response = post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "大家好" }),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::ACCEPTED, "{:?}", response.body);
+
+    let runs = wait_for_runs(&app, room_id, 2).await;
+    // /runs 按创建时间倒序返回，不能证明入队顺序；用 adapter 实际执行顺序断言。
+    let mut agent_ids: Vec<i64> = runs
+        .iter()
+        .map(|run| run["agentId"].as_i64().unwrap())
+        .collect();
+    agent_ids.sort_unstable();
+    assert_eq!(agent_ids, vec![first_id, second_id]);
+    assert!(
+        !agent_ids.contains(&moderator_id),
+        "无 @ all 不应唤醒主持人"
+    );
+
+    let captured = inputs.lock().unwrap();
+    assert_eq!(captured.len(), 2);
+    let prompts: Vec<String> = captured
+        .iter()
+        .map(|input| input.system_prompt.clone().unwrap_or_default())
+        .collect();
+    assert!(
+        prompts[0].contains("「甲」"),
+        "无 @ all 应先执行 id 较小的甲：{prompts:?}"
+    );
+    assert!(
+        prompts[1].contains("「乙」"),
+        "无 @ all 后执行 id 较大的乙：{prompts:?}"
+    );
+}
+
+#[tokio::test]
+async fn mention_all_token_runs_moderator_and_partners() {
+    let (factory, inputs) = flow_factory(text_events("收到"));
+    let app = setup_with_adapter(Some(factory)).await;
+    let partner = create_agent(&app, "甲").await;
+    let partner_id = partner["id"].as_i64().unwrap();
+    let moderator_id = builtin_moderator_id(&app).await;
+    let room = create_room(&app, "全员 E 房", &[partner_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+
+    let response = post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@所有人 请报到" }),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::ACCEPTED, "{:?}", response.body);
+
+    let runs = wait_for_runs(&app, room_id, 2).await;
+    let mut agent_ids: Vec<i64> = runs
+        .iter()
+        .map(|run| run["agentId"].as_i64().unwrap())
+        .collect();
+    agent_ids.sort_unstable();
+    let mut expected = vec![partner_id, moderator_id];
+    expected.sort_unstable();
+    assert_eq!(agent_ids, expected);
+    assert_eq!(inputs.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn mention_partners_token_excludes_moderator() {
+    let (factory, inputs) = flow_factory(text_events("收到"));
+    let app = setup_with_adapter(Some(factory)).await;
+    let first = create_agent(&app, "甲").await;
+    let second = create_agent(&app, "乙").await;
+    let first_id = first["id"].as_i64().unwrap();
+    let second_id = second["id"].as_i64().unwrap();
+    let moderator_id = builtin_moderator_id(&app).await;
+    let room = create_room(&app, "伙伴 E 房", &[first_id, second_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+
+    let response = post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@所有伙伴 请报到" }),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::ACCEPTED, "{:?}", response.body);
+
+    let runs = wait_for_runs(&app, room_id, 2).await;
+    let mut agent_ids: Vec<i64> = runs
+        .iter()
+        .map(|run| run["agentId"].as_i64().unwrap())
+        .collect();
+    agent_ids.sort_unstable();
+    let mut expected = vec![first_id, second_id];
+    expected.sort_unstable();
+    assert_eq!(agent_ids, expected);
+    assert!(
+        !agent_ids.contains(&moderator_id),
+        "@所有伙伴 不应唤醒主持人"
+    );
+    assert_eq!(inputs.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn all_no_mention_mode_skips_paused_partners_with_broadcast_label() {
+    let (factory, inputs) = flow_factory(text_events("收到"));
+    let app = setup_with_adapter(Some(factory)).await;
+    let active = create_agent(&app, "甲").await;
+    let paused = create_agent(&app, "乙").await;
+    let active_id = active["id"].as_i64().unwrap();
+    let paused_id = paused["id"].as_i64().unwrap();
+    let paused_response = patch(
+        &app,
+        &format!("/api/agents/{paused_id}"),
+        json!({ "status": "paused" }),
+    )
+    .await;
+    assert_eq!(
+        paused_response.status,
+        StatusCode::OK,
+        "{:?}",
+        paused_response.body
+    );
+    let room = post(
+        &app,
+        "/api/rooms",
+        json!({
+            "name": "广播暂停房",
+            "workspaceDir": app.dir.path().to_string_lossy(),
+            "memberIds": [active_id, paused_id],
+            "noMentionMode": "all",
+            "permissionMode": "auto",
+        }),
+    )
+    .await;
+    assert_eq!(room.status, StatusCode::CREATED, "{:?}", room.body);
+    let room_id = room.body["id"].as_i64().unwrap();
+
+    post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "大家好" }),
+    )
+    .await;
+
+    let runs = wait_for_runs(&app, room_id, 1).await;
+    assert_eq!(runs[0]["agentId"], active_id);
+    let messages = wait_for_system_message(&app, room_id, "本次广播").await;
+    let notice = messages
+        .iter()
+        .find(|message| message["content"].as_str().unwrap_or("").contains("本次广播"))
+        .expect("广播暂停提示");
+    let content = notice["content"].as_str().unwrap();
+    assert!(content.contains("乙"), "提示应包含暂停成员：{content}");
+    assert_eq!(inputs.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn moderator_no_mention_mode_takes_over_unmentioned_messages() {
     let (factory, inputs) = flow_factory(text_events("主持人回复"));
     let app = setup_with_adapter(Some(factory)).await;
     let room = create_room(&app, "主持人房间", &[]).await;
@@ -144,7 +325,7 @@ async fn moderator_reply_mode_takes_over_unmentioned_messages() {
     let patched = patch(
         &app,
         &format!("/api/rooms/{room_id}"),
-        json!({ "replyMode": "moderator" }),
+        json!({ "noMentionMode": "moderator" }),
     )
     .await;
     assert_eq!(patched.status, StatusCode::OK);
@@ -535,7 +716,7 @@ async fn moderator_chat_uses_separate_system_prompt() {
     let patched = patch(
         &app,
         &format!("/api/rooms/{room_id}"),
-        json!({ "replyMode": "moderator" }),
+        json!({ "noMentionMode": "moderator" }),
     )
     .await;
     assert_eq!(patched.status, StatusCode::OK);
@@ -800,7 +981,7 @@ async fn builtin_moderator_prompt_unchanged() {
     let patched = patch(
         &app,
         &format!("/api/rooms/{room_id}"),
-        json!({ "replyMode": "moderator" }),
+        json!({ "noMentionMode": "moderator" }),
     )
     .await;
     assert_eq!(patched.status, StatusCode::OK);

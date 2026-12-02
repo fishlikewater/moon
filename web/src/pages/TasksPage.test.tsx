@@ -40,7 +40,7 @@ function room(overrides: Partial<Room> = {}): Room {
     workspaceDirs: ["C:/tmp/room-a"],
     moderatorAgentId: null,
     memberIds: [],
-    replyMode: "mentions",
+    noMentionMode: "mentioned",
     discussionMaxRounds: 5,
     permissionMode: "auto",
     createdAt: 1,
