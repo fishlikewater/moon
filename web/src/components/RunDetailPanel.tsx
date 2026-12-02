@@ -17,6 +17,9 @@ import {
   describeAgentModel,
   formatActivityOffset,
   formatRunDuration,
+  runAttemptViews,
+  runFinalModel,
+  runModelSwitch,
   runStatusLabel,
   type RunTimelineEntry,
 } from "./runInspectorView";
@@ -330,6 +333,10 @@ export function RunDetailPanel({
     selectedRun?.failureKind != null
       ? runFailureHint(selectedRun.failureKind)
       : null;
+  const finalModel = selectedRun === null ? null : runFinalModel(selectedRun);
+  const modelSwitch =
+    selectedRun === null ? null : runModelSwitch(selectedRun);
+  const attempts = selectedRun === null ? [] : runAttemptViews(selectedRun);
 
   return (
     <div className="run-detail-layout">
@@ -432,6 +439,25 @@ export function RunDetailPanel({
                   </span>
                 </dd>
               </div>
+              {finalModel !== null && (
+                <div className="detail-row">
+                  <dt>最终模型</dt>
+                  <dd>
+                    <strong>{finalModel}</strong>{" "}
+                    {modelSwitch !== null && (
+                      <>
+                        <span className="status-pill blocked">已切换</span>
+                        {modelSwitch.reason !== null && (
+                          <span className="muted small">
+                            {" "}
+                            · {runFailureLabel(modelSwitch.reason)}
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </dd>
+                </div>
+              )}
               <div className="detail-row">
                 <dt>开始</dt>
                 <dd>{formatDateTime(selectedRun.createdAt)}</dd>
@@ -472,6 +498,53 @@ export function RunDetailPanel({
                 </div>
               )}
             </dl>
+
+            {attempts.length >= 2 && (
+              <details className="run-process" aria-label="模型尝试">
+                <summary>
+                  模型尝试
+                  <span className="run-section-count">{attempts.length}</span>
+                </summary>
+                <ol className="run-activity-list">
+                  {attempts.map((attempt) => {
+                    const preview = activityDetailPreview(attempt.error);
+                    return (
+                      <li
+                        key={attempt.key}
+                        className={
+                          attempt.failureKind === null
+                            ? "run-activity"
+                            : "run-activity is-status"
+                        }
+                      >
+                        <span className="run-activity-kind">
+                          #{attempt.key}
+                        </span>
+                        <div className="run-activity-main">
+                          <div className="run-activity-head">
+                            <strong>{attempt.model}</strong>
+                            <span className="run-activity-time">
+                              {attempt.outcome}
+                            </span>
+                          </div>
+                          {preview.text !== "" &&
+                            (preview.truncated ? (
+                              <details className="run-activity-detail">
+                                <summary>{preview.text}</summary>
+                                <pre>{attempt.error}</pre>
+                              </details>
+                            ) : (
+                              <p className="run-activity-detail">
+                                {preview.text}
+                              </p>
+                            ))}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </details>
+            )}
 
             <div className="run-conversation" aria-label="运行对话">
               <section className="run-turn is-input">

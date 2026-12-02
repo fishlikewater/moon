@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -210,5 +211,96 @@ describe("RunDetailPanel 失败分类", () => {
     renderPanel(detail(), false);
 
     expect(screen.queryByText("失败分类")).toBeNull();
+  });
+});
+
+describe("RunDetailPanel 模型尝试", () => {
+  function unavailableChanges() {
+    return {
+      availability: "unavailable" as const,
+      reason: null,
+      before: null,
+      after: null,
+      files: [],
+    };
+  }
+
+  it("换路运行展示最终模型、已切换原因与两次尝试", () => {
+    vi.spyOn(api.runs, "changes").mockResolvedValue(unavailableChanges());
+    renderPanel(
+      detail({
+        modelId: "backup",
+        modelAttempts: [
+          { model: "primary", failureKind: "quota", error: "额度耗尽" },
+          { model: "backup", failureKind: null, error: null },
+        ],
+      }),
+      false,
+    );
+
+    expect(screen.getByText("最终模型")).toBeTruthy();
+    expect(screen.getByText("已切换")).toBeTruthy();
+    const modelRow = screen.getByText("最终模型").closest(".detail-row");
+    expect(modelRow).not.toBeNull();
+    expect(modelRow!.textContent).toContain("backup");
+    expect(modelRow!.textContent).toContain("额度不足");
+
+    const attempts = screen.getByLabelText("模型尝试");
+    const summary = attempts.querySelector("summary");
+    expect(summary?.textContent).toBe("模型尝试2");
+    expect(
+      within(attempts).getByText("primary").closest("li")!.className,
+    ).toContain("is-status");
+    expect(
+      within(attempts).getByText("backup").closest("li")!.className,
+    ).not.toContain("is-status");
+    expect(screen.getByText("额度耗尽")).toBeTruthy();
+    expect(within(attempts).getByText("额度不足")).toBeTruthy();
+    expect(screen.getByText("成功")).toBeTruthy();
+  });
+
+  it("单次成功运行只展示最终模型，不渲染已切换与尝试列表", () => {
+    vi.spyOn(api.runs, "changes").mockResolvedValue(unavailableChanges());
+    renderPanel(
+      detail({
+        modelId: "primary",
+        modelAttempts: [
+          { model: "primary", failureKind: null, error: null },
+        ],
+      }),
+      false,
+    );
+
+    expect(screen.getByText("最终模型")).toBeTruthy();
+    expect(screen.queryByText("已切换")).toBeNull();
+    expect(screen.queryByLabelText("模型尝试")).toBeNull();
+    expect(screen.getAllByText("primary")).toHaveLength(1);
+  });
+
+  it("旧运行缺少模型字段时不渲染最终模型行", () => {
+    vi.spyOn(api.runs, "changes").mockResolvedValue(unavailableChanges());
+    renderPanel(detail({ modelId: null, modelAttempts: null }), false);
+
+    expect(screen.queryByText("最终模型")).toBeNull();
+    expect(screen.queryByLabelText("模型尝试")).toBeNull();
+  });
+
+  it("运行中换路时最后一次尝试标记进行中", () => {
+    renderPanel(
+      detail({
+        status: "running",
+        finishedAt: null,
+        modelId: "backup",
+        modelAttempts: [
+          { model: "primary", failureKind: "provider", error: "上游 502" },
+          { model: "backup", failureKind: null, error: null },
+        ],
+      }),
+      true,
+    );
+
+    expect(screen.getByText("进行中")).toBeTruthy();
+    const attempts = screen.getByLabelText("模型尝试");
+    expect(attempts.querySelector("summary")?.textContent).toBe("模型尝试2");
   });
 });

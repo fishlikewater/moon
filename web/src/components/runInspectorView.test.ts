@@ -8,6 +8,9 @@ import {
   formatActivityOffset,
   formatRunDuration,
   mergeActivities,
+  runAttemptViews,
+  runFinalModel,
+  runModelSwitch,
   runStatusLabel,
 } from "./runInspectorView";
 
@@ -137,6 +140,142 @@ describe("runStatusLabel", () => {
   it("labels every run status", () => {
     expect(runStatusLabel("running")).toBe("运行中");
     expect(runStatusLabel("failed")).toBe("失败");
+  });
+});
+
+describe("runFinalModel", () => {
+  it("prefers the run model and falls back to the last attempt", () => {
+    expect(runFinalModel(run({ modelId: " backup " }))).toBe("backup");
+    expect(
+      runFinalModel(
+        run({
+          modelId: null,
+          modelAttempts: [
+            { model: "primary", failureKind: "quota", error: "额度耗尽" },
+            { model: "backup", failureKind: null, error: null },
+          ],
+        }),
+      ),
+    ).toBe("backup");
+  });
+
+  it("returns null when neither the run nor attempts record a model", () => {
+    expect(runFinalModel(run({ modelId: null }))).toBeNull();
+    expect(
+      runFinalModel(
+        run({
+          modelId: "",
+          modelAttempts: [{ model: null, failureKind: null, error: null }],
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      runFinalModel(
+        run({ modelId: null, modelAttempts: null }),
+      ),
+    ).toBeNull();
+  });
+});
+
+describe("runModelSwitch", () => {
+  it("returns null for single-attempt and legacy runs", () => {
+    expect(runModelSwitch(run({}))).toBeNull();
+    expect(
+      runModelSwitch(
+        run({
+          modelAttempts: [{ model: "primary", failureKind: "quota", error: "x" }],
+        }),
+      ),
+    ).toBeNull();
+    expect(runModelSwitch(run({ modelAttempts: null }))).toBeNull();
+  });
+
+  it("summarizes the first failure and the final model", () => {
+    const switched = runModelSwitch(
+      run({
+        modelAttempts: [
+          { model: "primary", failureKind: "quota", error: "额度耗尽" },
+          { model: "backup", failureKind: null, error: null },
+        ],
+      }),
+    );
+
+    expect(switched).toEqual({
+      from: "primary",
+      to: "backup",
+      reason: "quota",
+    });
+  });
+
+  it("falls back to the default model label when a model is missing", () => {
+    const switched = runModelSwitch(
+      run({
+        modelAttempts: [
+          { model: null, failureKind: "timeout", error: "超时" },
+          { model: null, failureKind: null, error: null },
+        ],
+      }),
+    );
+
+    expect(switched).toEqual({
+      from: "默认模型",
+      to: "默认模型",
+      reason: "timeout",
+    });
+  });
+});
+
+describe("runAttemptViews", () => {
+  it("returns an empty list for legacy runs", () => {
+    expect(runAttemptViews(run({}))).toEqual([]);
+    expect(runAttemptViews(run({ modelAttempts: null }))).toEqual([]);
+  });
+
+  it("labels failures and the final success", () => {
+    const views = runAttemptViews(
+      run({
+        modelAttempts: [
+          { model: "primary", failureKind: "quota", error: "额度耗尽" },
+          { model: "backup", failureKind: null, error: null },
+        ],
+      }),
+    );
+
+    expect(views).toEqual([
+      {
+        key: 1,
+        model: "primary",
+        outcome: "额度不足",
+        failureKind: "quota",
+        error: "额度耗尽",
+      },
+      {
+        key: 2,
+        model: "backup",
+        outcome: "成功",
+        failureKind: null,
+        error: null,
+      },
+    ]);
+  });
+
+  it("marks the pending last attempt of a running run", () => {
+    const views = runAttemptViews(
+      run({
+        status: "running",
+        finishedAt: null,
+        modelAttempts: [
+          { model: "primary", failureKind: "provider", error: "上游 502" },
+          { model: null, failureKind: null, error: null },
+        ],
+      }),
+    );
+
+    expect(views.map((view) => view.outcome)).toEqual([
+      "上游服务异常",
+      "进行中",
+    ]);
+    expect(views[1]!.model).toBe("默认模型");
   });
 });
 

@@ -1288,5 +1288,8 @@
   "当前候选等级：{0}（不在列表中）": "Current fallback level: {0} (not in list)",
   "当前候选：{0}（不在列表中）": "Current fallback: {0} (not in list)",
   "正在读取候选模型…": "Loading fallback models…",
-  "选择自定义 ACP agent 后可选择候选模型。": "Select a custom ACP agent to choose a fallback model."
+  "选择自定义 ACP agent 后可选择候选模型。": "Select a custom ACP agent to choose a fallback model.",
+  "最终模型": "Final model",
+  "已切换": "Switched",
+  "模型尝试": "Model attempts"
 }

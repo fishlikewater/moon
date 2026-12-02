@@ -4,9 +4,11 @@ import type {
   Message,
   RunActivity,
   RunActivityKind,
+  RunFailureKind,
   RunStatus,
 } from "@moon/shared";
 import { formatElapsed } from "./messageView";
+import { runFailureLabel } from "./runFailureView";
 
 /** 运行状态中文标签；与任务状态区分，避免复用看板文案。 */
 export const RUN_STATUS_LABELS: Record<RunStatus, string> = {
@@ -199,5 +201,72 @@ export function buildRunList(
       return left.active ? -1 : 1;
     }
     return right.startedAt - left.startedAt;
+  });
+}
+
+function trimmedModel(model: string | null | undefined): string {
+  return typeof model === "string" ? model.trim() : "";
+}
+
+/** 运行最终生效模型：优先运行记录，旧数据回退到最后一次尝试。 */
+export function runFinalModel(run: AgentRun): string | null {
+  const fromRun = trimmedModel(run.modelId);
+  if (fromRun !== "") {
+    return fromRun;
+  }
+  const last = (run.modelAttempts ?? []).at(-1);
+  const fromAttempt = trimmedModel(last?.model);
+  return fromAttempt === "" ? null : fromAttempt;
+}
+
+/** 换路摘要：首次尝试的模型、最终模型与首次失败分类。 */
+export interface RunModelSwitch {
+  from: string;
+  to: string;
+  reason: RunFailureKind | null;
+}
+
+/** 仅当尝试链至少两条时视为发生换路；旧运行与单次尝试返回 null。 */
+export function runModelSwitch(run: AgentRun): RunModelSwitch | null {
+  const attempts = run.modelAttempts ?? [];
+  if (attempts.length < 2) {
+    return null;
+  }
+  const first = attempts[0]!;
+  const last = attempts[attempts.length - 1]!;
+  return {
+    from: trimmedModel(first.model) || "默认模型",
+    to: trimmedModel(last.model) || "默认模型",
+    reason: first.failureKind ?? null,
+  };
+}
+
+/** 尝试链展示行：序号、模型、结果标签与失败摘要。 */
+export interface RunAttemptView {
+  key: number;
+  model: string;
+  outcome: string;
+  failureKind: RunFailureKind | null;
+  error: string | null;
+}
+
+export function runAttemptViews(run: AgentRun): RunAttemptView[] {
+  const attempts = run.modelAttempts ?? [];
+  return attempts.map((attempt, index) => {
+    const failureKind = attempt.failureKind ?? null;
+    const last = index === attempts.length - 1;
+    const outcome =
+      failureKind !== null
+        ? runFailureLabel(failureKind)
+        : run.status === "running" && last
+          ? "进行中"
+          : "成功";
+    return {
+      key: index + 1,
+      model: trimmedModel(attempt.model) || "默认模型",
+      outcome,
+      failureKind,
+      error: attempt.error,
+    };
   });
 }
