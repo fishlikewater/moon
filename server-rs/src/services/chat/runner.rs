@@ -1,6 +1,7 @@
 //! 运行入口、队列恢复与主持人/协作编排。
 
 use super::*;
+use super::speech::{plan_mention_speech, plan_no_mention_speech, NoMentionPlan, SpeechPlan};
 
 use crate::domain::agent::AgentStatus;
 
@@ -106,123 +107,105 @@ impl ChatService {
         let instruction =
             instruction_with_attachments(&instruction_content, &user_message.attachments);
 
-        if !mentions.is_empty() {
+        let plan = if !mentions.is_empty() {
             // 暂停成员不接新运行；逐个记录并提示，其余成员照常入队。
             // 同一房间 FIFO 串行，多个目标按提及顺序运行；显式 @ 内置主持人
             // 时也允许其使用讨论/任务协议。
-            self.enqueue_targets(&room, mentions, instruction.clone(), user_message.id, "本次 @")
-                .await?;
-            return Ok(HandleUserMessageResult {
-                user_message,
-                idempotent_replay: false,
-            });
-        }
-
-        // 直聊房间只有一个成员：无 @ 消息直接路由给它，一个回复周期即结束。
-        if room.room_type == crate::domain::room::RoomType::Direct {
-            if let Some(agent) = members.first() {
-                self.enqueue_run(
-                    room.clone(),
-                    agent.clone(),
-                    instruction.clone(),
-                    RunAgentOptions {
-                        source_message_id: Some(user_message.id),
-                        ..RunAgentOptions::default()
-                    },
-                );
-            }
-            return Ok(HandleUserMessageResult {
-                user_message,
-                idempotent_replay: false,
-            });
-        }
-
-        match room.no_mention_mode {
-            RoomNoMentionMode::Mentioned => {
+            plan_mention_speech(&room, mentions, instruction.clone(), user_message.id)
+        } else if room.room_type == crate::domain::room::RoomType::Direct {
+            // 直聊房间只有一个成员：无 @ 消息直接路由给它，一个回复周期即结束。
+            let NoMentionPlan::Plan(plan) =
+                plan_no_mention_speech(&room, &members, instruction.clone(), user_message.id)
+            else {
                 return Ok(HandleUserMessageResult {
                     user_message,
                     idempotent_replay: false,
                 });
-            }
-            RoomNoMentionMode::All => {
-                // 无 @ 广播只唤醒普通成员（按 id 升序），不自动触发主持人。
-                let partners: Vec<_> = members
-                    .iter()
-                    .filter(|member| member.builtin_role.is_none())
-                    .cloned()
-                    .collect();
-                self.enqueue_targets(
-                    &room,
-                    partners,
-                    instruction.clone(),
-                    user_message.id,
-                    "本次广播",
-                )
-                .await?;
-                return Ok(HandleUserMessageResult {
-                    user_message,
-                    idempotent_replay: false,
-                });
-            }
-            RoomNoMentionMode::Moderator => {}
-        }
+            };
+            plan
+        } else {
+            match room.no_mention_mode {
+                RoomNoMentionMode::Mentioned => {
+                    return Ok(HandleUserMessageResult {
+                        user_message,
+                        idempotent_replay: false,
+                    });
+                }
+                RoomNoMentionMode::All => {
+                    // 无 @ 广播只唤醒普通成员（按 id 升序），不自动触发主持人。
+                    let NoMentionPlan::Plan(plan) = plan_no_mention_speech(
+                        &room,
+                        &members,
+                        instruction.clone(),
+                        user_message.id,
+                    ) else {
+                        return Ok(HandleUserMessageResult {
+                            user_message,
+                            idempotent_replay: false,
+                        });
+                    };
+                    plan
+                }
+                RoomNoMentionMode::Moderator => {
+                    // 失败讨论的「继续」快路径：复用同一 discussion 从断点续跑，
+                    // 不再交给主持人重新规划（否则会从第 1 轮重开整场讨论）。
+                    if is_resume_intent(&content) {
+                        if let Some(service) = self.discussion_service() {
+                            if let Some(latest) = service.get_latest(&room.id.to_string()).await? {
+                                if latest.status == DiscussionStatus::Failed {
+                                    match service
+                                        .resume(&room.id.to_string(), &latest.id.to_string())
+                                        .await
+                                    {
+                                        Ok(_) => {
+                                            return Ok(HandleUserMessageResult {
+                                                user_message,
+                                                idempotent_replay: false,
+                                            });
+                                        }
+                                        Err(error) => {
+                                            self.post_system_message(
+                                                room.id,
+                                                &format!("继续讨论失败：{}", error.message),
+                                                None,
+                                                None,
+                                                None,
+                                            )
+                                            .await?;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
 
-        // 失败讨论的「继续」快路径：复用同一 discussion 从断点续跑，
-        // 不再交给主持人重新规划（否则会从第 1 轮重开整场讨论）。
-        if is_resume_intent(&content) {
-            if let Some(service) = self.discussion_service() {
-                if let Some(latest) = service.get_latest(&room.id.to_string()).await? {
-                    if latest.status == DiscussionStatus::Failed {
-                        match service
-                            .resume(&room.id.to_string(), &latest.id.to_string())
-                            .await
-                        {
-                            Ok(_) => {
-                                return Ok(HandleUserMessageResult {
-                                    user_message,
-                                    idempotent_replay: false,
-                                });
-                            }
-                            Err(error) => {
-                                self.post_system_message(
-                                    room.id,
-                                    &format!("继续讨论失败：{}", error.message),
-                                    None,
-                                    None,
-                                    None,
-                                )
-                                .await?;
-                            }
+                    match plan_no_mention_speech(
+                        &room,
+                        &members,
+                        instruction.clone(),
+                        user_message.id,
+                    ) {
+                        NoMentionPlan::Plan(plan) => plan,
+                        NoMentionPlan::MissingModerator => {
+                            self.post_system_message(
+                                room.id,
+                                "该房间未配置内置主持人，无法自动接管消息",
+                                None,
+                                None,
+                                None,
+                            )
+                            .await?;
+                            return Ok(HandleUserMessageResult {
+                                user_message,
+                                idempotent_replay: false,
+                            });
                         }
                     }
                 }
             }
-        }
-
-        let Some(moderator) = members
-            .iter()
-            .find(|member| member.builtin_role == Some(BuiltinAgentRole::Moderator))
-        else {
-            self.post_system_message(
-                room.id,
-                "该房间未配置内置主持人，无法自动接管消息",
-                None,
-                None,
-                None,
-            )
-            .await?;
-            return Ok(HandleUserMessageResult {
-                user_message,
-                idempotent_replay: false,
-            });
         };
 
-        self.enqueue_run(
-            room.clone(),
-            moderator.clone(),
-            instruction,
-            moderator_chat_options(&room, user_message.id),
-        );
+        self.execute_speech_plan(&room, plan).await?;
         Ok(HandleUserMessageResult {
             user_message,
             idempotent_replay: false,
@@ -268,43 +251,26 @@ impl ChatService {
         });
     }
 
-    /// 逐个入队目标成员：暂停成员跳过并提示，主持人使用讨论/任务协议。
-    async fn enqueue_targets(
+    /// 执行发言计划：先落暂停等提示，再按顺序入队每个发言。
+    async fn execute_speech_plan(
         self: &Arc<Self>,
         room: &Room,
-        agents: Vec<Agent>,
-        instruction: String,
-        trigger_message_id: i64,
-        label: &str,
+        plan: SpeechPlan,
     ) -> AppResult<()> {
-        let (paused, active): (Vec<_>, Vec<_>) = agents
-            .into_iter()
-            .partition(|agent| agent.status == AgentStatus::Paused);
-        if !paused.is_empty() {
-            let names = paused
-                .iter()
-                .map(|agent| agent.name.as_str())
-                .collect::<Vec<_>>()
-                .join("、");
-            self.post_system_message(
-                room.id,
-                &format!("以下成员已暂停，{label} 已跳过：{names}"),
-                None,
-                None,
-                None,
-            )
-            .await?;
+        tracing::debug!(
+            event = "speech_plan",
+            room_id = room.id,
+            trigger = ?plan.trigger,
+            turns = plan.turns.len(),
+            notices = plan.notices.len(),
+            "executing speech plan"
+        );
+        for notice in &plan.notices {
+            self.post_system_message(room.id, notice, None, None, None)
+                .await?;
         }
-        for agent in active {
-            let options = if agent.builtin_role == Some(BuiltinAgentRole::Moderator) {
-                moderator_chat_options(room, trigger_message_id)
-            } else {
-                RunAgentOptions {
-                    source_message_id: Some(trigger_message_id),
-                    ..RunAgentOptions::default()
-                }
-            };
-            self.enqueue_run(room.clone(), agent, instruction.clone(), options);
+        for turn in plan.turns {
+            self.enqueue_run(room.clone(), turn.agent, turn.instruction, turn.options);
         }
         Ok(())
     }
