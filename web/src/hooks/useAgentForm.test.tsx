@@ -138,6 +138,9 @@ describe("useAgentForm startEdit", () => {
       sessionMode: "plan",
       customHarnessId: "",
       apiProviderId: "7",
+      fallbackModel: "",
+      fallbackProviderId: "",
+      fallbackReasoningLevel: "",
       baseConfig: modelConfig,
     });
     expect(result.current.formOpen).toBe(true);
@@ -314,5 +317,257 @@ describe("useAgentForm submit", () => {
     expect(apiMock.agentsUpdate).not.toHaveBeenCalled();
     expect(reload).not.toHaveBeenCalled();
     expect(result.current.saving).toBe(false);
+  });
+});
+
+describe("useAgentForm 候选模型", () => {
+  const catalog = {
+    harness: "zcode" as const,
+    available: true,
+    message: null,
+    models: [
+      {
+        key: "openai:primary",
+        providerId: "openai",
+        providerName: "OpenAI",
+        modelId: "primary",
+        reasoningLevels: ["high"],
+        defaultReasoningLevel: null,
+      },
+      {
+        key: "openai:backup",
+        providerId: "openai",
+        providerName: "OpenAI",
+        modelId: "backup",
+        reasoningLevels: ["low", "high"],
+        defaultReasoningLevel: "low",
+      },
+    ],
+  };
+
+  it("编辑时回显候选模型、供应商与思考等级", async () => {
+    const target = agent({
+      id: 9,
+      modelConfig: {
+        model: "primary",
+        fallbacks: [
+          {
+            model: "backup",
+            providerId: "openai",
+            reasoningLevel: "low",
+          },
+        ],
+      },
+    });
+    const { result } = setup([target]);
+    await waitForLoads(result);
+
+    act(() => result.current.startEdit(target));
+
+    expect(result.current.form.fallbackModel).toBe("backup");
+    expect(result.current.form.fallbackProviderId).toBe("openai");
+    expect(result.current.form.fallbackReasoningLevel).toBe("low");
+  });
+
+  it("提交写入候选并保留未知字段，丢弃 sessionMode/apiProviderId", async () => {
+    const { result } = setup();
+    await waitForLoads(result);
+    act(() =>
+      result.current.setForm({
+        ...EMPTY_FORM,
+        name: "候选助手",
+        persona: "回答",
+        harness: "codex",
+        model: "primary",
+        providerId: "openai",
+        fallbackModel: " backup ",
+        fallbackProviderId: " openai ",
+        fallbackReasoningLevel: " low ",
+        baseConfig: {
+          model: "old",
+          fallbacks: [
+            {
+              model: "old-backup",
+              sessionMode: "plan",
+              apiProviderId: 7,
+              custom: "keep",
+            },
+          ],
+        },
+      }),
+    );
+
+    await act(async () => {
+      await result.current.submit(submitEvent());
+    });
+
+    expect(apiMock.agentsCreate).toHaveBeenCalledWith({
+      name: "候选助手",
+      persona: "回答",
+      workspaceDir: null,
+      harness: "codex",
+      modelConfig: {
+        model: "primary",
+        providerId: "openai",
+        fallbacks: [
+          {
+            custom: "keep",
+            model: "backup",
+            providerId: "openai",
+            reasoningLevel: "low",
+          },
+        ],
+      },
+    });
+  });
+
+  it("清空候选后提交不再包含 fallbacks", async () => {
+    const { result } = setup();
+    await waitForLoads(result);
+    act(() =>
+      result.current.setForm({
+        ...EMPTY_FORM,
+        name: "无候选",
+        persona: "回答",
+        harness: "codex",
+        model: "primary",
+        providerId: "openai",
+        baseConfig: {
+          model: "primary",
+          providerId: "openai",
+          fallbacks: [{ model: "backup", custom: "keep" }],
+        },
+      }),
+    );
+
+    await act(async () => {
+      await result.current.submit(submitEvent());
+    });
+
+    const [payload] = apiMock.agentsCreate.mock.calls[0] as [
+      { modelConfig: Record<string, unknown> },
+    ];
+    expect(payload.modelConfig).toEqual({
+      model: "primary",
+      providerId: "openai",
+    });
+    expect("fallbacks" in payload.modelConfig).toBe(false);
+  });
+
+  it("主模型改成候选同项、切换 harness 都会清空候选", async () => {
+    apiMock.harnessModels.mockResolvedValue(catalog);
+    const { result } = setup();
+    await waitForLoads(result);
+    act(() =>
+      result.current.setForm({
+        ...EMPTY_FORM,
+        harness: "zcode",
+        model: "primary",
+        providerId: "openai",
+        fallbackModel: "backup",
+        fallbackProviderId: "openai",
+        fallbackReasoningLevel: "low",
+      }),
+    );
+
+    act(() => result.current.changeModel("openai:backup"));
+    expect(result.current.form.fallbackModel).toBe("");
+
+    act(() =>
+      result.current.setForm({
+        ...result.current.form,
+        fallbackModel: "backup",
+        fallbackProviderId: "openai",
+        fallbackReasoningLevel: "low",
+      }),
+    );
+    act(() => result.current.changeHarness("zcode"));
+    expect(result.current.form.fallbackModel).toBe("");
+    expect(result.current.form.fallbackReasoningLevel).toBe("");
+  });
+
+  it("切换供应商或自定义 ACP agent 都会清空候选", async () => {
+    const { result } = setup();
+    await waitForLoads(result);
+    act(() =>
+      result.current.setForm({
+        ...EMPTY_FORM,
+        harness: "acp",
+        customHarnessId: "5",
+        apiProviderId: "7",
+        fallbackModel: "backup",
+        fallbackProviderId: "openai",
+        fallbackReasoningLevel: "low",
+      }),
+    );
+
+    act(() => result.current.changeCustomHarness("6"));
+    expect(result.current.form.fallbackModel).toBe("");
+
+    act(() =>
+      result.current.setForm({
+        ...result.current.form,
+        fallbackModel: "backup",
+        fallbackProviderId: "openai",
+        fallbackReasoningLevel: "low",
+      }),
+    );
+    act(() => result.current.changeApiProvider("8"));
+    expect(result.current.form.fallbackModel).toBe("");
+    expect(result.current.form.fallbackProviderId).toBe("");
+  });
+
+  it("候选下拉 handler 写入模型与供应商并联动思考等级", async () => {
+    apiMock.harnessModels.mockResolvedValue(catalog);
+    const { result } = setup();
+    await waitForLoads(result);
+    act(() =>
+      result.current.setForm({
+        ...EMPTY_FORM,
+        model: "primary",
+        providerId: "openai",
+      }),
+    );
+
+    act(() => result.current.changeFallbackModel("openai:backup"));
+    expect(result.current.form.fallbackModel).toBe("backup");
+    expect(result.current.form.fallbackProviderId).toBe("openai");
+    expect(result.current.form.fallbackReasoningLevel).toBe("");
+    expect(result.current.fallbackModelSelectValue).toBe("openai:backup");
+    expect(result.current.fallbackReasoningLevels).toEqual(["low", "high"]);
+    expect(result.current.canChooseFallbackReasoning).toBe(true);
+
+    act(() => result.current.changeFallbackReasoningLevel("high"));
+    expect(result.current.form.fallbackReasoningLevel).toBe("high");
+    expect(result.current.fallbackReasoningSelectValue).toBe("high");
+
+    act(() => result.current.changeFallbackModel(""));
+    expect(result.current.form.fallbackModel).toBe("");
+    expect(result.current.form.fallbackProviderId).toBe("");
+    expect(result.current.form.fallbackReasoningLevel).toBe("");
+    expect(result.current.canChooseFallbackReasoning).toBe(false);
+  });
+
+  it("候选目录排除主模型当前项，思考等级来自候选模型声明", async () => {
+    apiMock.harnessModels.mockResolvedValue(catalog);
+    const { result } = setup();
+    await waitForLoads(result);
+    act(() =>
+      result.current.setForm({
+        ...EMPTY_FORM,
+        model: "primary",
+        providerId: "openai",
+        fallbackModel: "backup",
+        fallbackProviderId: "openai",
+      }),
+    );
+
+    expect(
+      result.current.fallbackModelGroups.flatMap((group) =>
+        group.models.map((model) => model.modelId),
+      ),
+    ).toEqual(["backup"]);
+    expect(result.current.fallbackReasoningLevels).toEqual(["low", "high"]);
+    expect(result.current.canChooseFallbackReasoning).toBe(true);
   });
 });

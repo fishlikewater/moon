@@ -11,6 +11,14 @@ import type {
 import { api, errorMessage } from "../api/client";
 import { acpReasoningOption, acpSessionModes } from "../acpAgentCapabilities";
 import {
+  EMPTY_FALLBACK_FORM,
+  fallbackAfterMainChange,
+  fallbackConfigPayload,
+  fallbackFromConfig,
+  fallbackFromOption,
+  type AgentFallbackFormState,
+} from "../components/agentFallbackForm";
+import {
   findProviderById,
   nextCustomHarnessSelection,
   nextProviderSelection,
@@ -43,7 +51,7 @@ export const CUSTOM_SESSION_VALUE = "__custom_session__";
 /** 绑定的供应商已停用或已删除时用该值保持可见。 */
 export const CUSTOM_PROVIDER_VALUE = "__custom_provider__";
 
-export interface AgentFormState {
+export interface AgentFormState extends AgentFallbackFormState {
   editingId: number | null;
   name: string;
   persona: string;
@@ -76,6 +84,7 @@ export const EMPTY_FORM: AgentFormState = {
   sessionMode: "",
   customHarnessId: "",
   apiProviderId: "",
+  ...EMPTY_FALLBACK_FORM,
   baseConfig: null,
 };
 
@@ -513,6 +522,72 @@ export function useAgentForm({
     (_, index) => `agent-reasoning-hint-${index}`,
   );
 
+  // 候选模型与主模型同目录、同 harness；排除主模型当前项，避免后端
+  // 「候选不得与主模型同名」校验失败。
+  const fallbackModelGroups = useMemo(
+    () =>
+      groupModels(
+        (catalogModels ?? []).filter(
+          (option) =>
+            !(
+              option.providerId === form.providerId &&
+              option.modelId === form.model
+            ),
+        ),
+      ),
+    [catalogModels, form.providerId, form.model],
+  );
+  const fallbackSelectedModel =
+    form.fallbackModel === ""
+      ? null
+      : ((catalogModels ?? []).find(
+          (option) =>
+            option.providerId === form.fallbackProviderId &&
+            option.modelId === form.fallbackModel,
+        ) ?? null);
+  const isCustomFallbackModel =
+    form.fallbackModel !== "" && fallbackSelectedModel === null;
+  const fallbackModelSelectValue =
+    form.fallbackModel === ""
+      ? ""
+      : (fallbackSelectedModel?.key ?? CUSTOM_MODEL_VALUE);
+  const fallbackCustomModelLabel =
+    form.fallbackProviderId === ""
+      ? form.fallbackModel
+      : `${form.fallbackProviderId} / ${form.fallbackModel}`;
+  const fallbackReasoningLevels = fallbackSelectedModel?.reasoningLevels ?? [];
+  const isCustomFallbackReasoning =
+    form.fallbackReasoningLevel !== "" &&
+    !fallbackReasoningLevels.includes(form.fallbackReasoningLevel);
+  const fallbackReasoningSelectValue =
+    form.fallbackReasoningLevel === ""
+      ? ""
+      : isCustomFallbackReasoning
+        ? CUSTOM_REASONING_VALUE
+        : form.fallbackReasoningLevel;
+  const canChooseFallbackReasoning =
+    !effectiveCatalogLoading &&
+    fallbackSelectedModel !== null &&
+    fallbackReasoningLevels.length > 0;
+
+  const fallbackModelHints: string[] = [
+    "仅当主模型遇到额度、鉴权、超时或上游故障，且尚未产生输出、工具调用或审批时切换一次；之后不再换回。",
+  ];
+  if (effectiveCatalogLoading) {
+    fallbackModelHints.push("正在读取候选模型…");
+  } else if (form.harness === "acp" && (catalogModels ?? []).length === 0) {
+    fallbackModelHints.push("选择自定义 ACP agent 后可选择候选模型。");
+  } else if (isCustomFallbackModel) {
+    fallbackModelHints.push("当前候选不在目录中；保存时会保留。");
+  } else if (form.fallbackModel !== "") {
+    fallbackModelHints.push(
+      "候选思考等级来自候选模型声明；留空使用模型默认。",
+    );
+  }
+  const fallbackModelHintIds = fallbackModelHints.map(
+    (_, index) => `agent-fallback-model-hint-${index}`,
+  );
+
   const changeHarness = (harness: HarnessKind): void => {
     setForm((current) => ({
       ...current,
@@ -523,6 +598,7 @@ export function useAgentForm({
       sessionMode: "",
       customHarnessId: "",
       apiProviderId: "",
+      ...EMPTY_FALLBACK_FORM,
     }));
   };
 
@@ -531,6 +607,7 @@ export function useAgentForm({
     setForm((current) => ({
       ...current,
       ...nextCustomHarnessSelection(value),
+      ...EMPTY_FALLBACK_FORM,
     }));
   };
 
@@ -539,7 +616,11 @@ export function useAgentForm({
     if (value === CUSTOM_PROVIDER_VALUE) {
       return;
     }
-    setForm((current) => ({ ...current, ...nextProviderSelection(value) }));
+    setForm((current) => ({
+      ...current,
+      ...nextProviderSelection(value),
+      ...EMPTY_FALLBACK_FORM,
+    }));
   };
 
   const changeModel = (value: string): void => {
@@ -560,14 +641,46 @@ export function useAgentForm({
 
     const option = catalogModels?.find((item) => item.key === value);
     if (option !== undefined) {
-      setForm((current) => ({
-        ...current,
-        model: option.modelId,
-        providerId: option.providerId,
-        reasoningLevel:
-          current.harness === "acp" ? current.reasoningLevel : "",
-      }));
+      setForm((current) => {
+        const fallback = fallbackAfterMainChange(
+          current,
+          option.providerId,
+          option.modelId,
+        );
+        return {
+          ...current,
+          model: option.modelId,
+          providerId: option.providerId,
+          reasoningLevel:
+            current.harness === "acp" ? current.reasoningLevel : "",
+          fallbackModel: fallback.fallbackModel,
+          fallbackProviderId: fallback.fallbackProviderId,
+          fallbackReasoningLevel: fallback.fallbackReasoningLevel,
+        };
+      });
     }
+  };
+
+  const changeFallbackModel = (value: string): void => {
+    if (value === CUSTOM_MODEL_VALUE) {
+      return;
+    }
+    if (value === "") {
+      setForm((current) => ({ ...current, ...EMPTY_FALLBACK_FORM }));
+      return;
+    }
+    const option = catalogModels?.find((item) => item.key === value) ?? null;
+    setForm((current) => ({ ...current, ...fallbackFromOption(option) }));
+  };
+
+  const changeFallbackReasoningLevel = (value: string): void => {
+    if (value === CUSTOM_REASONING_VALUE) {
+      return;
+    }
+    setForm((current) => ({
+      ...current,
+      fallbackReasoningLevel: value,
+    }));
   };
 
   const changeReasoningLevel = (value: string): void => {
@@ -616,16 +729,19 @@ export function useAgentForm({
       reasoningLevel: _previousReasoningLevel,
       sessionMode: _previousSessionMode,
       apiProviderId: _previousApiProviderId,
+      fallbacks: _previousFallbacks,
       ...otherConfig
     } = form.baseConfig ?? {};
-    // 五个字段全空才不写模型配置；ACP 可以只选会话模式/思考等级不选模型，
-    // sessionMode 与 reasoningLevel 均独立于 model 保留。
+    const fallback = fallbackConfigPayload(form.baseConfig, form);
+    // 五个主字段全空且没有候选才不写模型配置；ACP 可以只选会话模式/思考等级
+    // 不选模型，sessionMode 与 reasoningLevel 均独立于 model 保留。
     const nextModelConfig: ModelConfig | null =
       model === "" &&
       providerId === "" &&
       reasoningLevel === "" &&
       sessionMode === "" &&
-      apiProviderId === null
+      apiProviderId === null &&
+      fallback === null
         ? Object.keys(otherConfig).length === 0
           ? null
           : otherConfig
@@ -636,6 +752,7 @@ export function useAgentForm({
             ...(reasoningLevel === "" ? {} : { reasoningLevel }),
             ...(sessionMode === "" ? {} : { sessionMode }),
             ...(apiProviderId === null ? {} : { apiProviderId }),
+            ...(fallback === null ? {} : { fallbacks: [fallback] }),
           };
     const payload = {
       name: form.name.trim(),
@@ -723,6 +840,7 @@ export function useAgentForm({
         typeof agent.modelConfig?.apiProviderId === "number"
           ? String(agent.modelConfig.apiProviderId)
           : "",
+      ...fallbackFromConfig(agent.modelConfig),
       baseConfig: agent.modelConfig,
     });
     setError(null);
@@ -780,10 +898,22 @@ export function useAgentForm({
     sessionModeHintIds,
     reasoningHints,
     reasoningHintIds,
+    fallbackModelGroups,
+    fallbackModelSelectValue,
+    fallbackCustomModelLabel,
+    isCustomFallbackModel,
+    fallbackReasoningLevels,
+    isCustomFallbackReasoning,
+    fallbackReasoningSelectValue,
+    canChooseFallbackReasoning,
+    fallbackModelHints,
+    fallbackModelHintIds,
     changeHarness,
     changeCustomHarness,
     changeApiProvider,
     changeModel,
+    changeFallbackModel,
+    changeFallbackReasoningLevel,
     changeReasoningLevel,
     changeSessionMode,
     submit,

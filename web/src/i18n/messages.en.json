@@ -1277,5 +1277,16 @@
   "该智能体还没有加入任何普通房间。": "This agent has not joined any regular rooms yet.",
   "这些技能未出现在当前房间展示的技能中（目录可能被截断，或属于其他房间）；默认保留，取消勾选后保存才会移除。": "These skills are not among the skills shown for the current room (the catalog may be truncated, or they may belong to other rooms); they are kept by default and removed only when unchecked and saved.",
   "（仅展示前 {0} 个）": "(showing the first {0})",
-  "（无描述）": "(no description)"
+  "（无描述）": "(no description)",
+  "不自动切换": "No automatic switch",
+  "仅当主模型遇到额度、鉴权、超时或上游故障，且尚未产生输出、工具调用或审批时切换一次；之后不再换回。": "Switches once only when the primary model hits quota, authentication, timeout, or upstream failure before any output, tool call, or approval; it will not switch back.",
+  "使用候选模型默认": "Use fallback model default",
+  "候选思考等级": "Fallback reasoning level",
+  "候选思考等级来自候选模型声明；留空使用模型默认。": "Fallback reasoning levels come from the fallback model declaration; leave empty to use the model default.",
+  "候选模型（可选）": "Fallback model (optional)",
+  "当前候选不在目录中；保存时会保留。": "The current fallback is not in the catalog; it will be kept on save.",
+  "当前候选等级：{0}（不在列表中）": "Current fallback level: {0} (not in list)",
+  "当前候选：{0}（不在列表中）": "Current fallback: {0} (not in list)",
+  "正在读取候选模型…": "Loading fallback models…",
+  "选择自定义 ACP agent 后可选择候选模型。": "Select a custom ACP agent to choose a fallback model."
 }

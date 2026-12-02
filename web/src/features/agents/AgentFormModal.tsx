@@ -57,10 +57,22 @@ export function AgentFormModal({ controller, error }: AgentFormModalProps) {
     sessionModeHintIds,
     reasoningHints,
     reasoningHintIds,
+    fallbackModelGroups,
+    fallbackModelSelectValue,
+    fallbackCustomModelLabel,
+    isCustomFallbackModel,
+    fallbackReasoningLevels,
+    isCustomFallbackReasoning,
+    fallbackReasoningSelectValue,
+    canChooseFallbackReasoning,
+    fallbackModelHints,
+    fallbackModelHintIds,
     changeHarness,
     changeCustomHarness,
     changeApiProvider,
     changeModel,
+    changeFallbackModel,
+    changeFallbackReasoningLevel,
     changeReasoningLevel,
     changeSessionMode,
     submit,
@@ -498,6 +510,84 @@ export function AgentFormModal({ controller, error }: AgentFormModalProps) {
                   {hint}
                 </span>
               ))}
+            </div>
+
+            <div className="field">
+              <label className="field-label" htmlFor="agent-fallback-model">
+                候选模型（可选）
+              </label>
+              <select
+                id="agent-fallback-model"
+                value={fallbackModelSelectValue}
+                onChange={(event) =>
+                  changeFallbackModel(event.target.value)
+                }
+                disabled={effectiveCatalogLoading}
+                aria-describedby={
+                  fallbackModelHintIds.length === 0
+                    ? undefined
+                    : fallbackModelHintIds.join(" ")
+                }
+              >
+                <option value="">不自动切换</option>
+                {isCustomFallbackModel && (
+                  <option value={CUSTOM_MODEL_VALUE}>
+                    当前候选：{fallbackCustomModelLabel}（不在列表中）
+                  </option>
+                )}
+                {fallbackModelGroups.map((group) => (
+                  <optgroup key={group.providerId} label={group.providerName}>
+                    {group.models.map((option) => (
+                      <option key={option.key} value={option.key}>
+                        {option.modelId}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+              {fallbackModelHints.map((hint, index) => (
+                <span
+                  key={fallbackModelHintIds[index]}
+                  id={fallbackModelHintIds[index]}
+                  className="field-hint"
+                >
+                  {hint}
+                </span>
+              ))}
+            </div>
+
+            <div className="field">
+              <label
+                className="field-label"
+                htmlFor="agent-fallback-reasoning"
+              >
+                候选思考等级
+              </label>
+              <select
+                id="agent-fallback-reasoning"
+                value={fallbackReasoningSelectValue}
+                onChange={(event) =>
+                  changeFallbackReasoningLevel(event.target.value)
+                }
+                disabled={!canChooseFallbackReasoning}
+                aria-describedby={
+                  fallbackModelHintIds.length === 0
+                    ? undefined
+                    : fallbackModelHintIds.join(" ")
+                }
+              >
+                <option value="">使用候选模型默认</option>
+                {isCustomFallbackReasoning && (
+                  <option value={CUSTOM_REASONING_VALUE}>
+                    当前候选等级：{form.fallbackReasoningLevel}（不在列表中）
+                  </option>
+                )}
+                {fallbackReasoningLevels.map((level) => (
+                  <option key={level} value={level}>
+                    {level}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
         </form>

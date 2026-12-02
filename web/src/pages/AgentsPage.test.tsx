@@ -9,8 +9,9 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import type { Agent } from "@moon/shared";
+import type { Agent, HarnessModelCatalog } from "@moon/shared";
 import { api } from "../api/client";
+import { CUSTOM_MODEL_VALUE } from "../hooks/useAgentForm";
 import AgentsPage from "./AgentsPage";
 
 vi.mock("../api/client", () => ({
@@ -50,14 +51,21 @@ function LocationProbe() {
   return <div data-testid="location">{location.pathname}</div>;
 }
 
-function renderPage(agents: Agent[]) {
+function renderPage(
+  agents: Agent[],
+  models: HarnessModelCatalog | null = null,
+) {
   vi.mocked(api.agents.list).mockResolvedValue(agents);
   vi.mocked(api.agents.create).mockResolvedValue(agent());
   vi.mocked(api.agents.update).mockResolvedValue(agent());
   vi.mocked(api.agents.remove).mockResolvedValue(undefined);
   vi.mocked(api.apiProviders.list).mockResolvedValue([]);
   vi.mocked(api.customHarnesses.list).mockResolvedValue([]);
-  vi.mocked(api.harnesses.models).mockRejectedValue(new Error("skip"));
+  if (models === null) {
+    vi.mocked(api.harnesses.models).mockRejectedValue(new Error("skip"));
+  } else {
+    vi.mocked(api.harnesses.models).mockResolvedValue(models);
+  }
   vi.mocked(api.acpRegistry.list).mockResolvedValue({
     agents: [],
     source: "snapshot",
@@ -258,5 +266,140 @@ describe("AgentsPage 右键菜单", () => {
 
     await waitFor(() => expect(api.agents.remove).toHaveBeenCalledWith(2));
     expect(confirm).toHaveBeenCalledTimes(1);
+  });
+
+});
+
+describe("AgentsPage 智能体表单", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  const catalog: HarnessModelCatalog = {
+    harness: "zcode",
+    available: true,
+    message: null,
+    models: [
+      {
+        key: "openai:primary",
+        providerId: "openai",
+        providerName: "OpenAI",
+        modelId: "primary",
+        reasoningLevels: ["high"],
+        defaultReasoningLevel: null,
+      },
+      {
+        key: "openai:backup",
+        providerId: "openai",
+        providerName: "OpenAI",
+        modelId: "backup",
+        reasoningLevels: ["low", "high"],
+        defaultReasoningLevel: "low",
+      },
+      {
+        key: "openai:plain",
+        providerId: "openai",
+        providerName: "OpenAI",
+        modelId: "plain",
+        reasoningLevels: [],
+        defaultReasoningLevel: null,
+      },
+    ],
+  };
+
+  it("选择候选模型后联动思考等级、排除主模型并禁用未声明等级", async () => {
+    renderPage([], catalog);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "新建智能体" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const mainModel = within(dialog).getByLabelText("模型") as HTMLSelectElement;
+    const fallbackModel = within(dialog).getByLabelText(
+      "候选模型（可选）",
+    ) as HTMLSelectElement;
+    const fallbackReasoning = within(dialog).getByLabelText(
+      "候选思考等级",
+    ) as HTMLSelectElement;
+
+    await waitFor(() =>
+      expect(
+        [...fallbackModel.options].map((item) => item.textContent),
+      ).toEqual(["不自动切换", "primary", "backup", "plain"]),
+    );
+    const describedBy = fallbackModel.getAttribute("aria-describedby");
+    expect(describedBy).toBe("agent-fallback-model-hint-0");
+    expect(fallbackReasoning.getAttribute("aria-describedby")).toBe(
+      describedBy,
+    );
+
+    fireEvent.change(mainModel, { target: { value: "openai:primary" } });
+    await waitFor(() =>
+      expect(
+        [...fallbackModel.options].map((item) => item.textContent),
+      ).toEqual(["不自动切换", "backup", "plain"]),
+    );
+
+    fireEvent.change(fallbackModel, { target: { value: "openai:backup" } });
+    expect(fallbackModel.value).toBe("openai:backup");
+    expect(fallbackReasoning.disabled).toBe(false);
+    expect(
+      [...fallbackReasoning.options].map((item) => item.textContent),
+    ).toEqual(["使用候选模型默认", "low", "high"]);
+
+    fireEvent.change(fallbackModel, { target: { value: "openai:plain" } });
+    expect(fallbackReasoning.disabled).toBe(true);
+    expect(
+      [...fallbackReasoning.options].map((item) => item.textContent),
+    ).toEqual(["使用候选模型默认"]);
+    expect(
+      within(dialog).getByText(
+        "仅当主模型遇到额度、鉴权、超时或上游故障，且尚未产生输出、工具调用或审批时切换一次；之后不再换回。",
+      ).tagName,
+    ).toBe("SPAN");
+  });
+
+  it("编辑时保留目录外的候选模型并禁用思考等级", async () => {
+    const target = agent({
+      modelConfig: {
+        model: "primary",
+        providerId: "openai",
+        fallbacks: [
+          {
+            model: "retired",
+            providerId: "old",
+            reasoningLevel: "high",
+          },
+        ],
+      },
+    });
+    renderPage([target], catalog);
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "编辑智能体 小助手",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const fallbackModel = within(dialog).getByLabelText(
+      "候选模型（可选）",
+    ) as HTMLSelectElement;
+    const fallbackReasoning = within(dialog).getByLabelText(
+      "候选思考等级",
+    ) as HTMLSelectElement;
+
+    await waitFor(() =>
+      expect(
+        [...fallbackModel.options].map((item) => item.textContent),
+      ).toEqual([
+        "不自动切换",
+        "当前候选：old / retired（不在列表中）",
+        "backup",
+        "plain",
+      ]),
+    );
+    expect(fallbackModel.value).toBe(CUSTOM_MODEL_VALUE);
+    expect(fallbackReasoning.disabled).toBe(true);
   });
 });
