@@ -11,8 +11,9 @@ const stylesDir = path.dirname(fileURLToPath(import.meta.url));
 // M2-1d 新增智能体技能绑定页样式，基线随之更新。
 // M2-3b 新增 @ 候选置灰样式，基线随之更新。
 // M2-4b 新增例行任务管理页样式，基线随之更新。
+// M2-5b 新增技能预览与行内操作样式，基线随之更新。
 const baselineSha256 =
-  "2e74a3c5deaf09f11a9e67b930f0dc91af13b72d6dfb58a5b5cdf34acf697068";
+  "19267a9a434b7cca0916191f510953bc42af49daf4f5b237c584c8d21e8bf076";
 
 function normalize(value: string): string {
   return value.replace(/\r\n/g, "\n");

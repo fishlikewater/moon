@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { useParams } from "react-router-dom";
 import type { Agent, Room } from "@moon/shared";
 import { api, errorMessage, type RoomSkills } from "../api/client";
@@ -29,6 +29,12 @@ interface SkillRowProps {
   checked: boolean;
   disabled: boolean;
   onToggle?: () => void;
+  /** 管理动作：仅真实技能行提供。 */
+  busy?: boolean;
+  previewOpen?: boolean;
+  onPreview?: () => void;
+  onRemove?: () => void;
+  children?: ReactNode;
 }
 
 function SkillRow({
@@ -38,6 +44,11 @@ function SkillRow({
   checked,
   disabled,
   onToggle,
+  busy = false,
+  previewOpen = false,
+  onPreview,
+  onRemove,
+  children,
 }: SkillRowProps) {
   return (
     <li className="agent-skills-item">
@@ -60,6 +71,32 @@ function SkillRow({
         </p>
       )}
       {path !== undefined && <p className="agent-skills-path">{path}</p>}
+      {(onPreview !== undefined || onRemove !== undefined) && (
+        <div className="agent-skills-row-actions">
+          {onPreview !== undefined && (
+            <button
+              className="btn btn-secondary btn-sm"
+              type="button"
+              onClick={onPreview}
+              disabled={busy}
+              aria-expanded={previewOpen}
+            >
+              {previewOpen ? "收起预览" : "预览"}
+            </button>
+          )}
+          {onRemove !== undefined && (
+            <button
+              className="btn btn-ghost btn-sm"
+              type="button"
+              onClick={onRemove}
+              disabled={busy}
+            >
+              删除
+            </button>
+          )}
+        </div>
+      )}
+      {children}
     </li>
   );
 }
@@ -84,6 +121,13 @@ export default function AgentSkillsPage() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [previewName, setPreviewName] = useState<string | null>(null);
+  const [previewContent, setPreviewContent] = useState<string | null>(null);
+  const [previewPath, setPreviewPath] = useState<string | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [removingName, setRemovingName] = useState<string | null>(null);
+  const previewRequestRef = useRef(0);
 
   const load = useCallback(async () => {
     if (!Number.isSafeInteger(agentId) || agentId <= 0) {
@@ -125,10 +169,17 @@ export default function AgentSkillsPage() {
 
   const loadRoom = useCallback(
     async (targetRoomId: number) => {
+      // 使在途预览请求失效，避免旧房间响应落到新房间。
+      previewRequestRef.current += 1;
       setSkillsLoading(true);
       setSkillsError(null);
       setSaveError(null);
       setSaved(false);
+      setPreviewName(null);
+      setPreviewContent(null);
+      setPreviewPath(null);
+      setPreviewError(null);
+      setPreviewLoading(false);
       try {
         const [agentSkills, roomCatalog] = await Promise.all([
           api.agents.skills.get(agentId, targetRoomId),
@@ -236,6 +287,58 @@ export default function AgentSkillsPage() {
     }
   };
 
+  const togglePreview = async (name: string) => {
+    if (previewName === name) {
+      previewRequestRef.current += 1;
+      setPreviewName(null);
+      setPreviewContent(null);
+      setPreviewPath(null);
+      setPreviewError(null);
+      setPreviewLoading(false);
+      return;
+    }
+    if (roomId === null) return;
+    const requestId = (previewRequestRef.current += 1);
+    setPreviewName(name);
+    setPreviewContent(null);
+    setPreviewPath(null);
+    setPreviewError(null);
+    setPreviewLoading(true);
+    try {
+      const content = await api.rooms.skills.read(roomId, name);
+      if (previewRequestRef.current !== requestId) return;
+      setPreviewContent(content.content);
+      setPreviewPath(content.path);
+    } catch (cause) {
+      if (previewRequestRef.current !== requestId) return;
+      setPreviewError(errorMessage(cause));
+    } finally {
+      if (previewRequestRef.current === requestId) {
+        setPreviewLoading(false);
+      }
+    }
+  };
+
+  const removeSkill = async (name: string) => {
+    if (removingName !== null || roomId === null) return;
+    const message = dirty
+      ? `删除技能「${name}」？将删除工作区 .agents/skills/${name} 目录，未保存的绑定修改也会放弃。`
+      : `删除技能「${name}」？将删除工作区 .agents/skills/${name} 目录。`;
+    if (!window.confirm(message)) {
+      return;
+    }
+    setRemovingName(name);
+    resetSaved();
+    try {
+      await api.rooms.skills.remove(roomId, name);
+      await loadRoom(roomId);
+    } catch (cause) {
+      setSaveError(errorMessage(cause));
+    } finally {
+      setRemovingName(null);
+    }
+  };
+
   const builtin = agent !== null && agent.builtinRole !== null;
   const disabled = saving || builtin;
 
@@ -289,7 +392,12 @@ export default function AgentSkillsPage() {
                     主工作区：{roomSkills.workspaceDir}
                   </p>
                   <div className="agent-skills-summary">
-                    <span>共 {roomSkills.total} 个技能</span>
+                    <span>
+                      共 {roomSkills.total} / {roomSkills.limit} 个技能
+                    </span>
+                    <span>
+                      单文件上限 {Math.round(roomSkills.maxSkillBytes / 1024)} KiB
+                    </span>
                     {roomSkills.truncated && (
                       <span>（仅展示前 {roomSkills.skills.length} 个）</span>
                     )}
@@ -321,7 +429,34 @@ export default function AgentSkillsPage() {
                               ? () => toggleSkill(skill.name)
                               : undefined
                           }
-                        />
+                          busy={removingName !== null}
+                          previewOpen={previewName === skill.name}
+                          onPreview={() => void togglePreview(skill.name)}
+                          onRemove={() => void removeSkill(skill.name)}
+                        >
+                          {previewName === skill.name && (
+                            <div className="agent-skills-preview">
+                              {previewLoading ? (
+                                <span className="muted">正在读取…</span>
+                              ) : previewError !== null ? (
+                                <div className="banner error" role="alert">
+                                  {previewError}
+                                </div>
+                              ) : previewContent !== null ? (
+                                <>
+                                  {previewPath !== null && (
+                                    <p className="agent-skills-preview-path">
+                                      {previewPath}
+                                    </p>
+                                  )}
+                                  <pre className="agent-skills-preview-content">
+                                    {previewContent}
+                                  </pre>
+                                </>
+                              ) : null}
+                            </div>
+                          )}
+                        </SkillRow>
                       ))}
                     </ul>
                   )}

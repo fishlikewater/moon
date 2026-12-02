@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -13,6 +14,7 @@ import type {
   AgentSkills,
   Room,
   RoomSkills,
+  SkillContent,
   SkillSummary,
 } from "@moon/shared";
 import { api } from "../api/client";
@@ -26,7 +28,7 @@ vi.mock("../api/client", () => ({
     },
     rooms: {
       list: vi.fn(),
-      skills: { list: vi.fn() },
+      skills: { list: vi.fn(), read: vi.fn(), remove: vi.fn() },
     },
   },
   errorMessage: (cause: unknown) =>
@@ -114,6 +116,16 @@ function renderPage(entry = "/agents/2/skills") {
   );
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 function mockBase(rooms: Room[]) {
   vi.mocked(api.agents.list).mockResolvedValue([agent()]);
   vi.mocked(api.rooms.list).mockResolvedValue(rooms);
@@ -126,6 +138,8 @@ describe("AgentSkillsPage", () => {
     vi.mocked(api.agents.skills.get).mockReset();
     vi.mocked(api.agents.skills.update).mockReset();
     vi.mocked(api.rooms.skills.list).mockReset();
+    vi.mocked(api.rooms.skills.read).mockReset();
+    vi.mocked(api.rooms.skills.remove).mockReset();
   });
 
   afterEach(() => {
@@ -162,7 +176,8 @@ describe("AgentSkillsPage", () => {
       screen.getByText("C:/tmp/room-1/.agents/skills/alpha/SKILL.md"),
     ).toBeTruthy();
     expect(screen.getByText("主工作区：C:/tmp/room-1")).toBeTruthy();
-    expect(screen.getByText("共 2 个技能")).toBeTruthy();
+    expect(screen.getByText("共 2 / 20 个技能")).toBeTruthy();
+    expect(screen.getByText("单文件上限 64 KiB")).toBeTruthy();
     expect(
       (screen.getByLabelText("技能注入方式") as HTMLSelectElement).value,
     ).toBe("all");
@@ -196,8 +211,242 @@ describe("AgentSkillsPage", () => {
     );
     renderPage();
 
-    expect(await screen.findByText("共 21 个技能")).toBeTruthy();
+    expect(await screen.findByText("共 21 / 20 个技能")).toBeTruthy();
     expect(screen.getByText("（仅展示前 1 个）")).toBeTruthy();
+  });
+
+  it("预览按需读取全文并再次点击收起", async () => {
+    mockBase([room(1, "房间 A", [2])]);
+    vi.mocked(api.agents.skills.get).mockResolvedValue(agentSkills(null));
+    vi.mocked(api.rooms.skills.list).mockResolvedValue(roomSkills());
+    vi.mocked(api.rooms.skills.read).mockResolvedValue({
+      name: "alpha",
+      path: "C:/tmp/room-1/.agents/skills/alpha/SKILL.md",
+      content: "# Alpha\n\nAlpha body\n",
+      chars: 18,
+      limit: 65536,
+    });
+    renderPage();
+
+    const alpha = (await screen.findByText("alpha")).closest("li");
+    if (alpha === null) throw new Error("技能行未渲染");
+    fireEvent.click(within(alpha).getByRole("button", { name: "预览" }));
+    await waitFor(() =>
+      expect(api.rooms.skills.read).toHaveBeenCalledWith(1, "alpha"),
+    );
+    await waitFor(() =>
+      expect(alpha.querySelector("pre")?.textContent).toBe(
+        "# Alpha\n\nAlpha body\n",
+      ),
+    );
+    expect(
+      within(alpha)
+        .getByRole("button", { name: "收起预览" })
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
+
+    fireEvent.click(within(alpha).getByRole("button", { name: "收起预览" }));
+    expect(alpha.querySelector("pre")).toBeNull();
+  });
+
+  it("预览失败显示服务端错误", async () => {
+    mockBase([room(1, "房间 A", [2])]);
+    vi.mocked(api.agents.skills.get).mockResolvedValue(agentSkills(null));
+    vi.mocked(api.rooms.skills.list).mockResolvedValue(roomSkills());
+    vi.mocked(api.rooms.skills.read).mockRejectedValue(
+      new Error("技能文件超过 64 KiB"),
+    );
+    renderPage();
+
+    const alpha = (await screen.findByText("alpha")).closest("li");
+    if (alpha === null) throw new Error("技能行未渲染");
+    fireEvent.click(within(alpha).getByRole("button", { name: "预览" }));
+
+    expect(await screen.findByText("技能文件超过 64 KiB")).toBeTruthy();
+    expect(
+      within(alpha)
+        .getByRole("button", { name: "收起预览" })
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
+
+    fireEvent.click(within(alpha).getByRole("button", { name: "收起预览" }));
+    expect(screen.queryByText("技能文件超过 64 KiB")).toBeNull();
+  });
+
+  it("预览快速切换只保留最新响应", async () => {
+    mockBase([room(1, "房间 A", [2])]);
+    vi.mocked(api.agents.skills.get).mockResolvedValue(agentSkills(null));
+    vi.mocked(api.rooms.skills.list).mockResolvedValue(roomSkills());
+    const alphaRead = deferred<SkillContent>();
+    const betaRead = deferred<SkillContent>();
+    vi.mocked(api.rooms.skills.read)
+      .mockImplementationOnce(() => alphaRead.promise)
+      .mockImplementationOnce(() => betaRead.promise);
+    renderPage();
+
+    const alpha = (await screen.findByText("alpha")).closest("li");
+    const beta = (await screen.findByText("beta")).closest("li");
+    if (alpha === null || beta === null) throw new Error("技能行未渲染");
+    fireEvent.click(within(alpha).getByRole("button", { name: "预览" }));
+    fireEvent.click(within(beta).getByRole("button", { name: "预览" }));
+
+    betaRead.resolve({
+      name: "beta",
+      path: "C:/tmp/room-1/.agents/skills/beta/SKILL.md",
+      content: "BETA BODY",
+      chars: 9,
+      limit: 65536,
+    });
+    await waitFor(() =>
+      expect(beta.querySelector("pre")?.textContent).toBe("BETA BODY"),
+    );
+
+    alphaRead.resolve({
+      name: "alpha",
+      path: "C:/tmp/room-1/.agents/skills/alpha/SKILL.md",
+      content: "ALPHA BODY",
+      chars: 10,
+      limit: 65536,
+    });
+    // 让过期响应完成一次宏任务，确保没有守卫时状态已落地。
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(beta.querySelector("pre")?.textContent).toBe("BETA BODY");
+    expect(alpha.querySelector("pre")).toBeNull();
+  });
+
+  it("切换来源房间清除预览", async () => {
+    mockBase([room(1, "房间 A", [2]), room(2, "房间 B", [2])]);
+    vi.mocked(api.agents.skills.get).mockImplementation((_agentId, roomId) =>
+      Promise.resolve(agentSkills(null, roomId)),
+    );
+    vi.mocked(api.rooms.skills.list).mockImplementation((roomId) =>
+      Promise.resolve(
+        roomSkills({
+          roomId,
+          skills: [skill("alpha", "房间技能")],
+          total: 1,
+        }),
+      ),
+    );
+    vi.mocked(api.rooms.skills.read).mockResolvedValue({
+      name: "alpha",
+      path: "C:/tmp/room-1/.agents/skills/alpha/SKILL.md",
+      content: "ALPHA BODY",
+      chars: 10,
+      limit: 65536,
+    });
+    renderPage();
+
+    const alpha = (await screen.findByText("alpha")).closest("li");
+    if (alpha === null) throw new Error("技能行未渲染");
+    fireEvent.click(within(alpha).getByRole("button", { name: "预览" }));
+    await waitFor(() => expect(alpha.querySelector("pre")).not.toBeNull());
+
+    fireEvent.change(screen.getByLabelText("来源房间"), {
+      target: { value: "2" },
+    });
+
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "收起预览" })).toBeNull(),
+    );
+    const nextAlpha = (await screen.findByText("alpha")).closest("li");
+    if (nextAlpha === null) throw new Error("切换后的技能行未渲染");
+    expect(nextAlpha.querySelector("pre")).toBeNull();
+    expect(
+      within(nextAlpha).getByRole("button", { name: "预览" }),
+    ).toBeTruthy();
+  });
+
+  it("删除前提示未保存的绑定修改", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    mockBase([room(1, "房间 A", [2])]);
+    vi.mocked(api.agents.skills.get).mockResolvedValue(
+      agentSkills(["alpha"]),
+    );
+    vi.mocked(api.rooms.skills.list).mockResolvedValue(roomSkills());
+    renderPage();
+
+    const betaRow = (await screen.findByText("beta")).closest("li");
+    if (betaRow === null) throw new Error("技能行未渲染");
+    fireEvent.click(within(betaRow).getByRole("checkbox"));
+    const alphaRow = (await screen.findByText("alpha")).closest("li");
+    if (alphaRow === null) throw new Error("技能行未渲染");
+    fireEvent.click(within(alphaRow).getByRole("button", { name: "删除" }));
+
+    expect(confirm).toHaveBeenCalledWith(
+      "删除技能「alpha」？将删除工作区 .agents/skills/alpha 目录，未保存的绑定修改也会放弃。",
+    );
+    expect(api.rooms.skills.remove).not.toHaveBeenCalled();
+  });
+
+  it("删除需确认，确认后刷新目录", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    mockBase([room(1, "房间 A", [2])]);
+    vi.mocked(api.agents.skills.get).mockResolvedValue(agentSkills(null));
+    vi.mocked(api.rooms.skills.list)
+      .mockResolvedValueOnce(roomSkills())
+      .mockResolvedValueOnce(
+        roomSkills({
+          skills: [skill("beta", "第二个技能")],
+          total: 1,
+        }),
+      );
+    vi.mocked(api.rooms.skills.remove).mockResolvedValue(undefined);
+    renderPage();
+
+    const alpha = (await screen.findByText("alpha")).closest("li");
+    if (alpha === null) throw new Error("技能行未渲染");
+    fireEvent.click(within(alpha).getByRole("button", { name: "删除" }));
+    expect(confirm).toHaveBeenCalledWith(
+      "删除技能「alpha」？将删除工作区 .agents/skills/alpha 目录。",
+    );
+    expect(api.rooms.skills.remove).not.toHaveBeenCalled();
+
+    confirm.mockReturnValue(true);
+    fireEvent.click(within(alpha).getByRole("button", { name: "删除" }));
+    await waitFor(() =>
+      expect(api.rooms.skills.remove).toHaveBeenCalledWith(1, "alpha"),
+    );
+    await waitFor(() => expect(screen.queryByText("alpha")).toBeNull());
+    expect(screen.getByText("beta")).toBeTruthy();
+    expect(screen.getByText("共 1 / 20 个技能")).toBeTruthy();
+  });
+
+  it("删除失败显示错误横幅且保留列表", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    mockBase([room(1, "房间 A", [2])]);
+    vi.mocked(api.agents.skills.get).mockResolvedValue(agentSkills(null));
+    vi.mocked(api.rooms.skills.list).mockResolvedValue(roomSkills());
+    vi.mocked(api.rooms.skills.remove).mockRejectedValue(
+      new Error("删除技能失败"),
+    );
+    renderPage();
+
+    const alpha = (await screen.findByText("alpha")).closest("li");
+    if (alpha === null) throw new Error("技能行未渲染");
+    fireEvent.click(within(alpha).getByRole("button", { name: "删除" }));
+
+    expect(await screen.findByText("删除技能失败")).toBeTruthy();
+    expect(screen.getByText("alpha")).toBeTruthy();
+  });
+
+  it("其他绑定行不提供预览与删除", async () => {
+    mockBase([room(1, "房间 A", [2])]);
+    vi.mocked(api.agents.skills.get).mockResolvedValue(
+      agentSkills(["ghost"]),
+    );
+    vi.mocked(api.rooms.skills.list).mockResolvedValue(roomSkills());
+    renderPage();
+
+    const alpha = (await screen.findByText("alpha")).closest("li");
+    const ghost = (await screen.findByText("ghost")).closest("li");
+    if (alpha === null || ghost === null) {
+      throw new Error("技能行未渲染");
+    }
+    expect(within(alpha).getByRole("button", { name: "删除" })).toBeTruthy();
+    expect(within(alpha).getByRole("button", { name: "预览" })).toBeTruthy();
+    expect(within(ghost).queryByRole("button", { name: "删除" })).toBeNull();
+    expect(within(ghost).queryByRole("button", { name: "预览" })).toBeNull();
   });
 
   it("空数组绑定加载为不注入且不可误保存", async () => {

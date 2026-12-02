@@ -50,6 +50,7 @@ import type {
   RunDetailResponse,
   RunChanges,
   SessionOverview,
+  SkillContent,
   Task,
   TaskPriority,
   TaskStatus,
@@ -622,6 +623,17 @@ export const api = {
     skills: {
       list: (id: number): Promise<RoomSkills> =>
         requestJson<RoomSkills>(`/api/rooms/${id}/skills`),
+      /** 按目录名读取 SKILL.md 全文。 */
+      read: (id: number, name: string): Promise<SkillContent> =>
+        requestJson<SkillContent>(
+          `/api/rooms/${id}/skills/${encodeURIComponent(name)}`,
+        ),
+      /** 删除技能目录；204 无响应体。 */
+      remove: (id: number, name: string): Promise<void> =>
+        requestJson<void>(
+          `/api/rooms/${id}/skills/${encodeURIComponent(name)}`,
+          { method: "DELETE" },
+        ),
     },
   },
   sessions: {
