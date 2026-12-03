@@ -78,6 +78,23 @@ describe("Dialog", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("keeps the base panel class when a custom panel class is provided", () => {
+    render(
+      <Dialog
+        open
+        title="抽屉"
+        panelClassName="room-settings-drawer"
+        onClose={() => {}}
+      >
+        <button>内部操作</button>
+      </Dialog>,
+    );
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.classList.contains("modal-card")).toBe(true);
+    expect(dialog.classList.contains("room-settings-drawer")).toBe(true);
+  });
+
   it("traps Tab between the first and last focusable", () => {
     render(<Harness />);
     openDialog();

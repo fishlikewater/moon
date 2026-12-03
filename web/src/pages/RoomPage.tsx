@@ -22,9 +22,11 @@ import {
   HistoryIcon,
   PanelIcon,
   SessionsIcon,
+  SettingsIcon,
   TrashIcon,
 } from "../features/room/roomIcons";
 import { CleanupDialog } from "../features/room/CleanupDialog";
+import { RoomSettingsDrawer } from "../features/room/RoomSettingsDrawer";
 import { RoomSidebar } from "../features/room/RoomSidebar";
 import { RoomTimeline } from "../features/room/RoomTimeline";
 import { RoomComposer } from "../features/room/RoomComposer";
@@ -53,6 +55,7 @@ export default function RoomPage() {
 
   const [error, setError] = useState<string | null>(null);
   const [sessionPanelOpen, setSessionPanelOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [editingQueueJobId, setEditingQueueJobId] = useState<number | null>(
     null,
   );
@@ -374,6 +377,16 @@ export default function RoomPage() {
             </button>
             <button
               type="button"
+              className="room-rail-button"
+              title="房间设置"
+              aria-label="房间设置"
+              aria-expanded={settingsOpen}
+              onClick={() => setSettingsOpen(true)}
+            >
+              <SettingsIcon />
+            </button>
+            <button
+              type="button"
               className="room-rail-button is-danger"
               title="清理历史"
               aria-label="清理历史"
@@ -584,6 +597,21 @@ export default function RoomPage() {
           roomId={roomId}
           members={members}
           onClose={() => setSessionPanelOpen(false)}
+        />
+      )}
+
+      {settingsOpen && room !== null && (
+        <RoomSettingsDrawer
+          open
+          room={room}
+          agents={agents}
+          onClose={() => setSettingsOpen(false)}
+          onSaved={setRoom}
+          onDeleted={() => navigate("/rooms")}
+          onOpenCleanup={() => {
+            setSettingsOpen(false);
+            openCleanup();
+          }}
         />
       )}
 

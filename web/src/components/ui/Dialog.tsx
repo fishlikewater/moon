@@ -23,6 +23,8 @@ export interface DialogProps {
   children: ReactNode;
   footer?: ReactNode;
   closeLabel?: string;
+  /** 追加到 .modal-card 的面板类名；默认模态框样式保持不变。 */
+  panelClassName?: string;
 }
 
 /**
@@ -37,6 +39,7 @@ export function Dialog({
   children,
   footer,
   closeLabel = "关闭",
+  panelClassName,
 }: DialogProps) {
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -116,7 +119,11 @@ export function Dialog({
     >
       <div
         ref={dialogRef}
-        className="modal-card"
+        className={
+          panelClassName === undefined
+            ? "modal-card"
+            : `modal-card ${panelClassName}`
+        }
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

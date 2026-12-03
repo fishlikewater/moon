@@ -17,6 +17,7 @@
 @import "./pages/rooms.css";
 @import "./pages/chat/layout.css";
 @import "./pages/chat/sidebar.css";
+@import "./pages/room-settings.css";
 @import "./pages/chat/live.css";
 @import "./pages/chat/summary.css";
 @import "./pages/tasks.css";

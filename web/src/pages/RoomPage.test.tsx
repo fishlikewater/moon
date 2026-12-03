@@ -153,6 +153,11 @@ const pageEnv = vi.hoisted(() => {
   const stepQueue = vi.fn(async () => initialQueue);
   const stopAllQueue = vi.fn(async () => initialQueue);
   const moveQueueJob = vi.fn(async () => initialQueue);
+  const updateRoom = vi.fn(async (_roomId: number, patch: object) => ({
+    ...room,
+    ...patch,
+  }));
+  const removeRoom = vi.fn(async (_roomId: number) => {});
   const sendMessage = vi.fn(
     async (
       _roomId: number,
@@ -194,6 +199,8 @@ const pageEnv = vi.hoisted(() => {
     stepQueue,
     stopAllQueue,
     moveQueueJob,
+    updateRoom,
+    removeRoom,
     sendMessage,
     uploadAttachment,
     removeAttachment,
@@ -256,6 +263,8 @@ vi.mock("../api/client", async (importOriginal) => {
         stepQueue: pageEnv.stepQueue,
         stopAllQueue: pageEnv.stopAllQueue,
         moveQueueJob: pageEnv.moveQueueJob,
+        update: pageEnv.updateRoom,
+        remove: pageEnv.removeRoom,
       },
       agents: {
         ...actual.api.agents,
@@ -924,4 +933,77 @@ describe("MessageCard 右键菜单", () => {
       within(userMenu).queryByRole("menuitem", { name: /边聊/ }),
     ).toBeNull();
   });
+});
+
+describe("RoomPage 房间设置抽屉", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("保存名称后刷新房间，并从归档区复用清理历史", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    render(<RoomPage />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "房间设置" }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "房间设置" });
+    const name = within(dialog).getByRole("textbox", { name: "名称" });
+    expect((name as HTMLInputElement).value).toBe("测试房间");
+    fireEvent.change(name, { target: { value: "改名房" } });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "保存修改" }),
+    );
+
+    await waitFor(() =>
+      expect(pageEnv.updateRoom).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({ name: "改名房" }),
+      ),
+    );
+    await within(dialog).findByDisplayValue("改名房");
+
+    fireEvent.click(within(dialog).getByRole("tab", { name: "归档" }));
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "清理历史…" }),
+    );
+    expect(
+      screen.queryByRole("dialog", { name: "房间设置" }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("heading", { name: "清理历史消息" }),
+    ).toBeTruthy();
+  }, 10_000);
+
+  it("归档区确认删除后调用删除接口并返回房间列表", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    render(<RoomPage />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "房间设置" }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "房间设置" });
+    fireEvent.click(within(dialog).getByRole("tab", { name: "归档" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "删除房间" }));
+
+    await waitFor(() => expect(pageEnv.removeRoom).toHaveBeenCalledWith(1));
+    expect(pageEnv.navigate).toHaveBeenCalledWith("/rooms");
+  }, 10_000);
 });

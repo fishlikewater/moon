@@ -12,8 +12,9 @@ const stylesDir = path.dirname(fileURLToPath(import.meta.url));
 // M2-3b 新增 @ 候选置灰样式，基线随之更新。
 // M2-4b 新增例行任务管理页样式，基线随之更新。
 // M2-5b 新增技能预览与行内操作样式，基线随之更新。
+// R3-6 新增房间设置抽屉样式，基线随之更新。
 const baselineSha256 =
-  "19267a9a434b7cca0916191f510953bc42af49daf4f5b237c584c8d21e8bf076";
+  "2d5956e01d81837bfd735c0087d042e652e4b564d35bea3b5967b470ea0a75e8";
 
 function normalize(value: string): string {
   return value.replace(/\r\n/g, "\n");

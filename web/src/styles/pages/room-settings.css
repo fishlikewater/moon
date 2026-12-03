@@ -1,0 +1,157 @@
+/* 房间设置抽屉：右侧全高面板，导航在左、内容在右。 */
+.room-settings-drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(760px, 100vw);
+  height: 100%;
+  max-height: none;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  border-radius: 0;
+  border-top: 0;
+  border-right: 0;
+  border-bottom: 0;
+}
+
+.room-settings-drawer .modal-head {
+  flex: none;
+  padding: var(--space-4) var(--space-5);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.room-settings-drawer .modal-actions {
+  flex: none;
+  margin: 0;
+  padding: var(--space-3) var(--space-5);
+  background: var(--color-surface);
+  border-top: 1px solid var(--color-border);
+}
+
+.room-settings-shell {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.room-settings-nav {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 168px;
+  padding: var(--space-3);
+  overflow-y: auto;
+  background: var(--color-surface-muted);
+  border-right: 1px solid var(--color-border);
+}
+
+.room-settings-nav button {
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.room-settings-nav button:hover {
+  color: var(--color-text);
+  background: var(--color-surface);
+}
+
+.room-settings-nav button[aria-selected="true"] {
+  color: var(--color-primary-deep);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.room-settings-nav button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.room-settings-body {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-5);
+  overflow-y: auto;
+}
+
+.room-settings-section {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.room-settings-facts {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.room-settings-facts > div {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: baseline;
+}
+
+.room-settings-facts dt {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.room-settings-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.room-settings-danger {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.room-settings-danger h3 {
+  margin: 0;
+  font-size: var(--text-base);
+}
+
+.room-settings-danger .btn {
+  justify-self: start;
+}
+
+@media (max-width: 720px) {
+  .room-settings-drawer {
+    width: 100vw;
+  }
+
+  .room-settings-shell {
+    flex-direction: column;
+  }
+
+  .room-settings-nav {
+    flex-direction: row;
+    width: auto;
+    padding: var(--space-2);
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .room-settings-nav button {
+    flex: none;
+    text-align: center;
+  }
+
+  .room-settings-body {
+    padding: var(--space-4);
+  }
+}
