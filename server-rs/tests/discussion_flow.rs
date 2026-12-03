@@ -346,6 +346,18 @@ async fn starts_from_chat_strips_protocol_and_completes_on_all_stop() {
             "讨论第 {index} 次运行不应注入房间历史：{prompt}"
         );
     }
+    for (index, (_, prompt)) in prompts.iter().enumerate() {
+        let envelope = prompt
+            .find("【房间上下文】")
+            .unwrap_or_else(|| panic!("讨论第 {index} 次运行缺少信封：{prompt}"));
+        let instruction = prompt
+            .find("moon-discussion")
+            .unwrap_or_else(|| panic!("讨论第 {index} 次运行缺少协议块：{prompt}"));
+        assert!(envelope < instruction, "信封必须在讨论指令之前：{prompt}");
+        assert!(prompt.contains("房间：讨论测试房间"));
+        assert!(prompt.contains("成员："));
+        assert!(prompt.contains("低信任声明："));
+    }
 
     let messages = room_messages(&app, room_id).await;
     let serialized = serde_json::to_string(&messages).unwrap();

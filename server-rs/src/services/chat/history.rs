@@ -1,5 +1,6 @@
 //! 房间历史加载、未读摘要、提示词构建与上下文预览。
 
+use super::envelope::build_context_envelope;
 use super::*;
 
 impl ChatService {
@@ -189,8 +190,14 @@ impl ChatService {
         skill_index: &str,
         options: &RunAgentOptions,
     ) -> AppResult<String> {
+        let members = self.rooms.list_members(room.id).await?;
+        // 信封每轮重新生成：成员/房间变化只影响下一轮，不进入 system prompt。
+        let envelope =
+            build_context_envelope(room, agent, &members, history, !options.skip_room_context);
+        let envelope_chars = envelope.chars().count();
+
         // 更早未读摘要先于最近窗口构建；摘要最多占用可用预算的一半，
-        // 预算同时扣除技能索引与当前指令，避免低预算下摘要本身超限。
+        // 预算同时扣除技能索引、信封与当前指令，避免低预算下摘要本身超限。
         let settings = self.settings.get().await?.settings;
         let instruction_chars = instruction.chars().count();
         let skill_index_chars = skill_index.chars().count();
@@ -198,7 +205,7 @@ impl ChatService {
             usize::try_from(settings.context_budget_chars).unwrap_or(0);
         let digest_budget = DIGEST_MAX_CHARS.min(
             available_budget
-                .saturating_sub(instruction_chars + skill_index_chars)
+                .saturating_sub(instruction_chars + skill_index_chars + envelope_chars)
                 / 2,
         );
         let preamble = if options.skip_room_context {
@@ -211,15 +218,14 @@ impl ChatService {
 
         // 主持人普通聊天走专用协议提示词；编排循环的提示词由引擎自建。
         if options.moderator_chat && agent.builtin_role == Some(BuiltinAgentRole::Moderator) {
-            let members = self.rooms.list_members(room.id).await?;
             let mut compaction = CompactionOptions::new(
                 settings.context_compression_enabled,
                 settings.context_budget_chars,
             );
-            compaction.budget_chars = compaction
-                .budget_chars
-                .saturating_sub(instruction_chars + preamble_chars + skill_index_chars);
-            return Ok(build_moderator_chat_instruction(
+            compaction.budget_chars = compaction.budget_chars.saturating_sub(
+                instruction_chars + preamble_chars + skill_index_chars + envelope_chars,
+            );
+            let prompt = build_moderator_chat_instruction(
                 room,
                 agent,
                 &members,
@@ -228,27 +234,28 @@ impl ChatService {
                 instruction,
                 &compaction,
                 skill_index,
-            ));
+            );
+            return Ok(format!("{envelope}\n\n{prompt}"));
         }
 
         // instruction 已自带完整上下文（讨论、轮次评审等），不再包房间历史；
-        // 技能索引仍前置到指令前，供这些运行读取技能全文。
+        // 技能索引仍前置到指令前，信封紧随其后，当前指令保持在最后。
         if options.skip_room_context {
-            return Ok(prepend_skill_index(instruction, skill_index));
+            return Ok(compose_skip_prompt(instruction, skill_index, &envelope));
         }
 
         let mut compaction = CompactionOptions::new(
             settings.context_compression_enabled,
             settings.context_budget_chars,
         );
-        compaction.budget_chars = compaction
-            .budget_chars
-            .saturating_sub(instruction_chars + preamble_chars + skill_index_chars);
+        compaction.budget_chars = compaction.budget_chars.saturating_sub(
+            instruction_chars + preamble_chars + skill_index_chars + envelope_chars,
+        );
         let context = self
             .build_history_transcript(room, history, &compaction)
             .await?;
 
-        let mut lines = Vec::new();
+        let mut lines = vec![envelope, String::new()];
         if let Some(preamble) = &preamble {
             lines.push(preamble.clone());
             lines.push(String::new());
@@ -338,13 +345,8 @@ impl ChatService {
             .get_by_id(agent_id)
             .await?
             .ok_or_else(|| AppError::not_found(format!("智能体不存在：{agent_id}")))?;
-        if !self
-            .rooms
-            .list_members(room_id)
-            .await?
-            .iter()
-            .any(|member| member.id == agent_id)
-        {
+        let members = self.rooms.list_members(room_id).await?;
+        if !members.iter().any(|member| member.id == agent_id) {
             return Err(AppError::not_found(format!(
                 "智能体不是房间成员：{agent_id}"
             )));
@@ -392,6 +394,8 @@ impl ChatService {
         let loaded = self
             .load_history(room_id, &agent, session_state.as_ref(), false)
             .await?;
+        let envelope = build_context_envelope(&room, &agent, &members, &loaded.recent, true);
+        let envelope_chars = envelope.chars().count();
         let instruction_chars = instruction.chars().count();
         let available_budget =
             usize::try_from(settings.context_budget_chars).unwrap_or(0);
@@ -404,7 +408,7 @@ impl ChatService {
         let skill_index_chars = skill_index.chars().count();
         let digest_budget = DIGEST_MAX_CHARS.min(
             available_budget
-                .saturating_sub(instruction_chars + skill_index_chars)
+                .saturating_sub(instruction_chars + skill_index_chars + envelope_chars)
                 / 2,
         );
         let preamble = self
@@ -420,9 +424,9 @@ impl ChatService {
             settings.context_compression_enabled,
             settings.context_budget_chars,
         );
-        compaction.budget_chars = compaction
-            .budget_chars
-            .saturating_sub(instruction_chars + preamble_chars + skill_index_chars);
+        compaction.budget_chars = compaction.budget_chars.saturating_sub(
+            instruction_chars + preamble_chars + skill_index_chars + envelope_chars,
+        );
         let context = self
             .build_history_transcript(&room, &loaded.recent, &compaction)
             .await?;
@@ -433,8 +437,8 @@ impl ChatService {
         } else {
             context.effective_chars + preamble_chars
         };
-        // 技能索引作为提示词固定段存在，即使无历史也占用预算。
-        effective_chars += skill_index_chars;
+        // 技能索引与信封作为提示词固定段存在，即使无历史也占用预算。
+        effective_chars += skill_index_chars + envelope_chars;
         Ok(ContextPreview {
             enabled: settings.context_compression_enabled,
             budget_chars: settings.context_budget_chars,
@@ -453,29 +457,36 @@ impl ChatService {
     }
 }
 
-/// `skip_room_context` 路径把技能索引前置到指令前；空索引原样返回。
-fn prepend_skill_index(instruction: &str, skill_index: &str) -> String {
-    if skill_index.is_empty() {
-        instruction.to_string()
-    } else {
-        format!("{skill_index}\n\n{instruction}")
+/// `skip_room_context` 路径的固定顺序：技能索引 → 信封 → 当前指令。
+fn compose_skip_prompt(instruction: &str, skill_index: &str, envelope: &str) -> String {
+    let mut sections = Vec::new();
+    if !skill_index.is_empty() {
+        sections.push(skill_index);
     }
+    sections.push(envelope);
+    sections.push(instruction);
+    sections.join("\n\n")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::prepend_skill_index;
+    use super::compose_skip_prompt;
 
     #[test]
-    fn prepend_skill_index_keeps_instruction_when_empty() {
-        assert_eq!(prepend_skill_index("继续", ""), "继续");
+    fn compose_skip_prompt_puts_envelope_after_skill_and_before_instruction() {
+        let prompt = compose_skip_prompt("继续", "可用技能：\n- alpha: A (/x)", "【房间上下文】");
+
+        assert_eq!(
+            prompt,
+            "可用技能：\n- alpha: A (/x)\n\n【房间上下文】\n\n继续"
+        );
     }
 
     #[test]
-    fn prepend_skill_index_adds_blank_line_before_instruction() {
+    fn compose_skip_prompt_starts_with_envelope_when_no_skill_index() {
         assert_eq!(
-            prepend_skill_index("继续", "可用技能：\n- alpha: A (/x)"),
-            "可用技能：\n- alpha: A (/x)\n\n继续"
+            compose_skip_prompt("继续", "", "【房间上下文】"),
+            "【房间上下文】\n\n继续"
         );
     }
 }

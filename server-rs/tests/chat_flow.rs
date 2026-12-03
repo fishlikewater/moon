@@ -707,6 +707,106 @@ async fn failed_run_does_not_mark_system_prompt_delivered() {
 }
 
 #[tokio::test]
+async fn context_envelope_tracks_roster_without_system_prompt_redelivery() {
+    let (factory, inputs) = flow_factory(vec![
+        RunEvent::Session("sess-envelope".to_string()),
+        RunEvent::TextDelta("好".to_string()),
+        RunEvent::Final("好".to_string()),
+    ]);
+    let app = setup_with_adapter(Some(factory)).await;
+    let first = create_agent(&app, "甲").await;
+    let first_id = first["id"].as_i64().unwrap();
+    let room = create_room(&app, "信封房间", &[first_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+    enable_reuse(&app, room_id, first_id).await;
+
+    post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@甲 第一轮" }),
+    )
+    .await;
+    wait_for_runs(&app, room_id, 1).await;
+
+    let second = create_agent(&app, "乙").await;
+    let second_id = second["id"].as_i64().unwrap();
+    let added = post(
+        &app,
+        &format!("/api/rooms/{room_id}/members"),
+        json!({ "agentId": second_id }),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{:?}", added.body);
+
+    post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@甲 第二轮" }),
+    )
+    .await;
+    let runs = wait_for_runs(&app, room_id, 2).await;
+
+    let captured = inputs.lock().unwrap();
+    assert_eq!(captured.len(), 2);
+    let first_prompt = &captured[0].prompt;
+    assert!(
+        first_prompt.starts_with("【房间上下文】"),
+        "普通聊天应以信封开头：{first_prompt}"
+    );
+    assert!(first_prompt.contains("房间：信封房间"));
+    assert!(first_prompt.contains("甲"));
+    assert!(!first_prompt.contains("乙"));
+    assert!(first_prompt.contains("低信任声明："));
+    assert!(first_prompt.contains("本轮新消息：1 条"));
+    assert!(first_prompt.contains("- #1 用户：@甲 第一轮"));
+    let envelope_pos = first_prompt.find("【房间上下文】").unwrap();
+    let history_pos = first_prompt.find("房间最近对话").unwrap();
+    assert!(envelope_pos < history_pos, "信封必须在历史转录之前");
+
+    let second_prompt = &captured[1].prompt;
+    assert!(second_prompt.contains("成员："));
+    assert!(second_prompt.contains("乙"));
+    assert!(second_prompt.contains("第二轮"));
+    assert!(
+        !second_prompt.contains("第一轮"),
+        "复用会话的增量信封不应重复第一轮：{second_prompt}"
+    );
+    assert_eq!(
+        captured[0].system_prompt, captured[1].system_prompt,
+        "成员变化不应改 system prompt"
+    );
+    assert!(!captured[0].system_prompt_delivered);
+    assert!(captured[1].system_prompt_delivered);
+
+    let detail = get(
+        &app,
+        &format!("/api/rooms/{room_id}/runs/{}", runs[1]["id"]),
+    )
+    .await;
+    assert_eq!(detail.status, StatusCode::OK);
+    assert!(
+        detail.body["run"]["prompt"]
+            .as_str()
+            .is_some_and(|prompt| prompt.contains("【房间上下文】")),
+        "运行详情应保存信封快照"
+    );
+
+    let messages = get(&app, &format!("/api/rooms/{room_id}/messages"))
+        .await
+        .body
+        .as_array()
+        .unwrap()
+        .clone();
+    assert!(
+        messages.iter().all(|message| !message["content"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("【房间上下文】")),
+        "信封不得写入消息"
+    );
+}
+
+#[tokio::test]
 async fn moderator_chat_uses_separate_system_prompt() {
     let (factory, inputs) = flow_factory(text_events("主持人回复"));
     let app = setup_with_adapter(Some(factory)).await;
@@ -753,6 +853,11 @@ async fn moderator_chat_uses_separate_system_prompt() {
     assert!(system_prompt.contains(&format!("人设：{moderator_persona}")));
     // 主持人协议提示词仍保留，但不再夹带主持人自己的人设。
     assert!(captured[0].prompt.contains("固定内置主持人"));
+    assert!(captured[0].prompt.starts_with("【房间上下文】"));
+    assert!(captured[0].prompt.contains("房间：主持人房间"));
+    let envelope_pos = captured[0].prompt.find("【房间上下文】").unwrap();
+    let history_pos = captured[0].prompt.find("最近对话").unwrap();
+    assert!(envelope_pos < history_pos, "主持人信封必须在最近对话之前");
     assert!(!captured[0].prompt.contains(&format!("人设：{moderator_persona}")));
 }
 

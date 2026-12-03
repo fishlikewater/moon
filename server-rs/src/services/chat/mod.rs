@@ -13,6 +13,7 @@ mod history;
 mod turn;
 mod runner;
 mod speech;
+mod envelope;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};

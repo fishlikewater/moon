@@ -255,9 +255,16 @@ async fn context_preview_counts_skill_index() {
     let section_chars = section.chars().count() as u64;
     let with_effective = with_preview.body["effectiveChars"].as_u64().unwrap();
     let without_effective = without_preview.body["effectiveChars"].as_u64().unwrap();
-    assert_eq!(without_effective, 0, "无技能无历史时不应占用字符");
-    assert_eq!(with_effective, section_chars);
-    assert_eq!(with_effective - without_effective, section_chars);
+    assert!(
+        without_effective > 0,
+        "空历史仍包含每轮注入的房间信封：{}",
+        without_preview.body
+    );
+    assert_eq!(
+        with_effective - without_effective,
+        section_chars,
+        "技能索引与信封的增量应等于索引段"
+    );
 }
 
 #[tokio::test]
@@ -324,19 +331,36 @@ async fn context_preview_counts_only_bound_skill() {
     let beta_path = write_skill(&workspace, "beta", "Beta desc");
     let room_id = create_workspace_room(&app, &workspace, &[agent_id], "mentioned").await;
 
+    let empty_workspace = app.dir.path().join("binding-preview-empty-workspace");
+    std::fs::create_dir_all(&empty_workspace).unwrap();
+    let empty_room = create_workspace_room(&app, &empty_workspace, &[agent_id], "mentioned").await;
+
     let preview = get(
         &app,
         &format!("/api/rooms/{room_id}/context?agentId={agent_id}&instruction=hi"),
     )
     .await;
     assert_eq!(preview.status, StatusCode::OK, "{:?}", preview.body);
+    let empty_preview = get(
+        &app,
+        &format!("/api/rooms/{empty_room}/context?agentId={agent_id}&instruction=hi"),
+    )
+    .await;
+    assert_eq!(
+        empty_preview.status,
+        StatusCode::OK,
+        "{:?}",
+        empty_preview.body
+    );
 
     let beta_section = format!("{SKILL_INDEX_HEADER}\n- beta: Beta desc ({beta_path})");
     let beta_chars = beta_section.chars().count() as u64;
     let effective = preview.body["effectiveChars"].as_u64().unwrap();
+    let empty_effective = empty_preview.body["effectiveChars"].as_u64().unwrap();
     assert_eq!(
-        effective, beta_chars,
-        "预览 effectiveChars 只计绑定技能段：{}",
+        effective - empty_effective,
+        beta_chars,
+        "预览 effectiveChars 的增量只含绑定技能段：{}",
         preview.body
     );
 }

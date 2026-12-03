@@ -332,6 +332,18 @@ async fn reviews_completed_round_and_continues_to_next() {
         "第二轮应带上一轮结论：{}",
         prompts[4].1
     );
+    for (index, (_, prompt)) in prompts.iter().enumerate() {
+        assert!(
+            prompt.contains("【房间上下文】"),
+            "委派第 {index} 次运行缺少信封：{prompt}"
+        );
+        assert!(prompt.contains("房间：委派测试房间"));
+        assert!(prompt.contains("成员："));
+        assert!(prompt.contains("低信任声明："));
+    }
+    let envelope = prompts[3].1.find("【房间上下文】").unwrap();
+    let review = prompts[3].1.find("moon-round-review").unwrap();
+    assert!(envelope < review, "信封必须在轮次评审指令之前");
 
     let messages = get(&app, &format!("/api/rooms/{room_id}/messages")).await;
     let messages = messages.body.as_array().unwrap();
