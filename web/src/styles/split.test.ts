@@ -14,8 +14,9 @@ const stylesDir = path.dirname(fileURLToPath(import.meta.url));
 // M2-5b 新增技能预览与行内操作样式，基线随之更新。
 // R3-6 新增房间设置抽屉样式，基线随之更新。
 // R3-4 新增话题检查器样式，基线随之更新。
+// R3-5 新增分工步骤卡样式并清理成员 chip 孤儿样式，基线随之更新。
 const baselineSha256 =
-  "cb510b8f893c0929864e68f1803776ab8fe73de9aafe2c41572bcf10e55d4d56";
+  "973428c3539f3f89e57f3e72e1f4ac4e605d1b54bb0ea87d4284f915824a2698";
 
 function normalize(value: string): string {
   return value.replace(/\r\n/g, "\n");

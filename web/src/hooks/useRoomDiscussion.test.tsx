@@ -10,6 +10,9 @@ const mocks = vi.hoisted(() => ({
   discussionsStop: vi.fn(),
   discussionsResume: vi.fn(),
   collaborationsStop: vi.fn(),
+  collaborationsContinue: vi.fn(),
+  collaborationsSkip: vi.fn(),
+  collaborationsRework: vi.fn(),
 }));
 
 vi.mock("../api/client", () => ({
@@ -22,6 +25,9 @@ vi.mock("../api/client", () => ({
     collaborations: {
       latest: mocks.collaborationsLatest,
       stop: mocks.collaborationsStop,
+      continueBatch: mocks.collaborationsContinue,
+      skipStep: mocks.collaborationsSkip,
+      reworkStep: mocks.collaborationsRework,
     },
   },
   errorMessage: (cause: unknown) =>
@@ -59,6 +65,8 @@ function collaboration(
     maxRounds: 3,
     stopReason: null,
     stopRequested: false,
+    awaitingStep: false,
+    pendingAssignmentId: null,
     summary: null,
     reviewRunId: null,
     assignments: [],
@@ -307,6 +315,111 @@ describe("useRoomDiscussion", () => {
     expect(result.current.stoppingCollaboration).toBe(false);
   });
 
+  it("继续、跳过与返工调用对应接口并接受较新快照", async () => {
+    mocks.collaborationsContinue.mockResolvedValue(
+      collaboration({ updatedAt: 11, awaitingStep: false }),
+    );
+    mocks.collaborationsSkip.mockResolvedValue(
+      collaboration({ updatedAt: 12, pendingAssignmentId: 2 }),
+    );
+    mocks.collaborationsRework.mockResolvedValue(
+      collaboration({ updatedAt: 13, awaitingStep: false }),
+    );
+    const { result } = renderDiscussion();
+    act(() => {
+      result.current.applyState({
+        unit: "collaboration",
+        snapshot: collaboration({ updatedAt: 10 }),
+      });
+    });
+
+    await act(async () => {
+      await result.current.continueCollaboration();
+    });
+    expect(mocks.collaborationsContinue).toHaveBeenCalledWith(1, 1);
+    expect(result.current.collaboration?.updatedAt).toBe(11);
+
+    await act(async () => {
+      await result.current.skipCollaborationStep();
+    });
+    expect(mocks.collaborationsSkip).toHaveBeenCalledWith(1, 1);
+    expect(result.current.collaboration?.updatedAt).toBe(12);
+
+    await act(async () => {
+      await result.current.reworkCollaborationStep("补充说明");
+    });
+    expect(mocks.collaborationsRework).toHaveBeenCalledWith(
+      1,
+      1,
+      "补充说明",
+    );
+    expect(result.current.collaboration?.updatedAt).toBe(13);
+    expect(result.current.collaborationError).toBeNull();
+  });
+
+  it("旧的动作响应不覆盖较新的实时快照", async () => {
+    mocks.collaborationsContinue.mockResolvedValue(
+      collaboration({ updatedAt: 5, awaitingStep: false }),
+    );
+    const { result } = renderDiscussion();
+    act(() => {
+      result.current.applyState({
+        unit: "collaboration",
+        snapshot: collaboration({ updatedAt: 20 }),
+      });
+    });
+    await act(async () => {
+      await result.current.continueCollaboration();
+    });
+    expect(result.current.collaboration?.updatedAt).toBe(20);
+  });
+
+  it("动作进行中保持忙碌且并发点击只发一次", async () => {
+    let resolve!: (value: CollaborationBatch) => void;
+    mocks.collaborationsContinue.mockReturnValue(
+      new Promise<CollaborationBatch>((done) => {
+        resolve = done;
+      }),
+    );
+    const { result } = renderDiscussion();
+    act(() => {
+      result.current.applyState({
+        unit: "collaboration",
+        snapshot: collaboration({ updatedAt: 10 }),
+      });
+    });
+    let pending!: Promise<void>;
+    act(() => {
+      pending = result.current.continueCollaboration();
+    });
+    expect(result.current.collaborationActionBusy).toBe(true);
+    await act(async () => {
+      await result.current.continueCollaboration();
+    });
+    expect(mocks.collaborationsContinue).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      resolve(collaboration({ updatedAt: 11, awaitingStep: false }));
+      await pending;
+    });
+    expect(result.current.collaborationActionBusy).toBe(false);
+  });
+
+  it("动作失败写入委派错误并复位忙碌", async () => {
+    mocks.collaborationsSkip.mockRejectedValue(new Error("跳过失败"));
+    const { result } = renderDiscussion();
+    act(() => {
+      result.current.applyState({
+        unit: "collaboration",
+        snapshot: collaboration({ updatedAt: 10 }),
+      });
+    });
+    await act(async () => {
+      await result.current.skipCollaborationStep();
+    });
+    expect(result.current.collaborationError).toBe("跳过失败");
+    expect(result.current.collaborationActionBusy).toBe(false);
+  });
+
   it("参与者名称按 agentNameById 解析，未知成员回退编号", () => {
     const { result } = renderDiscussion();
     act(() => {
@@ -336,6 +449,9 @@ describe("useRoomDiscussion", () => {
               runId: 1,
               messageId: 1,
               error: null,
+              startedAt: 1,
+              attempt: 1,
+              feedback: null,
               createdAt: 1,
               finishedAt: 2,
             },
@@ -349,6 +465,9 @@ describe("useRoomDiscussion", () => {
               runId: 2,
               messageId: null,
               error: null,
+              startedAt: 3,
+              attempt: 1,
+              feedback: null,
               createdAt: 3,
               finishedAt: null,
             },

@@ -11,7 +11,7 @@ use moon_server::adapters::{AdapterFactory, EventStream, HarnessAdapter};
 use moon_server::domain::agent::{Agent, BuiltinAgentRole, HarnessKind};
 use moon_server::domain::run_event::{RunEvent, RunInput};
 use moon_server::services::skills::SKILL_INDEX_HEADER;
-use serde_json::json;
+use serde_json::{json, Value};
 
 struct RecordingAdapter {
     inputs: Arc<Mutex<Vec<RunInput>>>,
@@ -426,6 +426,25 @@ async fn round_review_instruction_prepends_skill_index() {
     let room_id = create_workspace_room(&app, &workspace, &[member_agent_id], "moderator").await;
 
     send_message(&app, room_id, "安排成员检查技能").await;
+    wait_for_runs(&app, room_id, 2).await;
+    let mut awaiting = false;
+    for _ in 0..400 {
+        let latest = get(&app, &format!("/api/rooms/{room_id}/collaborations/latest")).await;
+        if !latest.body.is_null() && latest.body["awaitingStep"] == true {
+            let batch_id = latest.body["id"].as_i64().unwrap();
+            let continued = post(
+                &app,
+                &format!("/api/rooms/{room_id}/collaborations/{batch_id}/continue"),
+                Value::Null,
+            )
+            .await;
+            assert_eq!(continued.status, StatusCode::OK, "{:?}", continued.body);
+            awaiting = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+    }
+    assert!(awaiting, "成员完成后批次应等待用户继续复核");
     wait_for_runs(&app, room_id, 3).await;
 
     let captured = runs.lock().unwrap();

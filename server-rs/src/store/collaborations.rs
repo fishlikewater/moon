@@ -7,17 +7,19 @@ use sqlx::SqlitePool;
 
 use crate::db::Db;
 use crate::domain::collaboration::{
-    CollaborationAssignment, CollaborationAssignmentStatus, CollaborationBatch, CollaborationStatus,
-    CollaborationStopReason,
+    CollaborationAssignment, CollaborationAssignmentStatus, CollaborationBatch,
+    CollaborationStatus, CollaborationStopReason,
 };
 use crate::domain::now_ms;
 use crate::error::{AppError, AppResult};
 
-const BATCH_COLUMNS: &str = "id, room_id, moderator_agent_id, user_message_id, status, current_round, \
-     max_rounds, stop_reason, stop_requested, summary, review_run_id, created_at, updated_at";
+const BATCH_COLUMNS: &str =
+    "id, room_id, moderator_agent_id, user_message_id, status, current_round, \
+     max_rounds, stop_reason, stop_requested, summary, review_run_id, awaiting_step, \
+     pending_assignment_id, round_summary, created_at, updated_at";
 
 const ASSIGNMENT_COLUMNS: &str = "id, batch_id, round, agent_id, instruction, status, run_id, \
-     message_id, error, created_at, finished_at";
+     message_id, error, started_at, attempt, feedback, created_at, finished_at";
 
 #[derive(Debug, Clone)]
 pub struct CreateCollaborationBatchInput {
@@ -25,6 +27,7 @@ pub struct CreateCollaborationBatchInput {
     pub moderator_agent_id: i64,
     pub user_message_id: i64,
     pub max_rounds: i64,
+    pub round_summary: String,
 }
 
 #[derive(Debug, Clone)]
@@ -41,6 +44,7 @@ pub struct UpdateCollaborationAssignmentInput {
     pub run_id: Option<Option<i64>>,
     pub message_id: Option<Option<i64>>,
     pub error: Option<Option<String>>,
+    pub started_at: Option<Option<i64>>,
     pub finished_at: Option<Option<i64>>,
 }
 
@@ -74,13 +78,14 @@ impl CollaborationStore {
             "INSERT INTO collaboration_batches
                (room_id, moderator_agent_id, user_message_id, status, current_round,
                 max_rounds, stop_reason, stop_requested, summary, review_run_id,
-                created_at, updated_at)
-             VALUES (?, ?, ?, 'running', 1, ?, NULL, 0, NULL, NULL, ?, ?)",
+                awaiting_step, pending_assignment_id, round_summary, created_at, updated_at)
+             VALUES (?, ?, ?, 'running', 1, ?, NULL, 0, NULL, NULL, 0, NULL, ?, ?, ?)",
         )
         .bind(input.room_id)
         .bind(input.moderator_agent_id)
         .bind(input.user_message_id)
         .bind(input.max_rounds)
+        .bind(&input.round_summary)
         .bind(created_at)
         .bind(created_at)
         .execute(self.pool())
@@ -121,17 +126,20 @@ impl CollaborationStore {
         let run_id = patch.run_id.unwrap_or(existing.run_id);
         let message_id = patch.message_id.unwrap_or(existing.message_id);
         let error = patch.error.unwrap_or(existing.error);
+        let started_at = patch.started_at.unwrap_or(existing.started_at);
         let finished_at = patch.finished_at.unwrap_or(existing.finished_at);
 
         sqlx::query(
             "UPDATE collaboration_assignments
-                SET status = ?, run_id = ?, message_id = ?, error = ?, finished_at = ?
+                SET status = ?, run_id = ?, message_id = ?, error = ?, started_at = ?,
+                    finished_at = ?
               WHERE id = ?",
         )
         .bind(status.as_str())
         .bind(run_id)
         .bind(message_id)
         .bind(&error)
+        .bind(started_at)
         .bind(finished_at)
         .bind(id)
         .execute(self.pool())
@@ -142,9 +150,161 @@ impl CollaborationStore {
             run_id,
             message_id,
             error,
+            started_at,
             finished_at,
             ..existing
         }))
+    }
+
+    /// 原子认领一个等待中的步骤：批次必须处于等待态且指向该指派。
+    pub async fn claim_step(
+        &self,
+        batch_id: i64,
+        round: i64,
+        assignment_id: i64,
+    ) -> AppResult<bool> {
+        let now = now_ms();
+        let mut tx = self.pool().begin_with("BEGIN IMMEDIATE").await?;
+        let batch = sqlx::query(
+            "UPDATE collaboration_batches
+                SET awaiting_step = 0, pending_assignment_id = NULL, updated_at = ?
+              WHERE id = ?
+                AND status = 'running'
+                AND stop_requested = 0
+                AND awaiting_step = 1
+                AND current_round = ?
+                AND pending_assignment_id = ?",
+        )
+        .bind(now)
+        .bind(batch_id)
+        .bind(round)
+        .bind(assignment_id)
+        .execute(&mut *tx)
+        .await?;
+        if batch.rows_affected() == 0 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        let assignment = sqlx::query(
+            "UPDATE collaboration_assignments
+                SET status = 'running', run_id = NULL, message_id = NULL, error = NULL,
+                    started_at = NULL, finished_at = NULL
+              WHERE id = ? AND batch_id = ? AND round = ? AND status = 'queued'",
+        )
+        .bind(assignment_id)
+        .bind(batch_id)
+        .bind(round)
+        .execute(&mut *tx)
+        .await?;
+        if assignment.rows_affected() == 0 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        tx.commit().await?;
+        Ok(true)
+    }
+
+    /// 标记批次等待用户继续；`pending_assignment_id` 为空表示等待轮次复核。
+    ///
+    /// 有 running 指派时不置等待态：并发返工可能已把步骤重新认领，
+    /// `settle` 不能把运行中的批次重新暴露成可继续/可跳过。
+    pub async fn await_step(
+        &self,
+        id: i64,
+        pending_assignment_id: Option<i64>,
+    ) -> AppResult<Option<CollaborationBatch>> {
+        let result = sqlx::query(
+            "UPDATE collaboration_batches
+                SET awaiting_step = 1, pending_assignment_id = ?, updated_at = ?
+              WHERE id = ? AND status = 'running'
+                AND NOT EXISTS (
+                  SELECT 1 FROM collaboration_assignments
+                   WHERE batch_id = ? AND status = 'running'
+                )",
+        )
+        .bind(pending_assignment_id)
+        .bind(now_ms())
+        .bind(id)
+        .bind(id)
+        .execute(self.pool())
+        .await?;
+        if result.rows_affected() == 0 {
+            return Ok(None);
+        }
+        self.get_by_id(id).await
+    }
+
+    /// 跳过当前待执行步骤；只接受仍为 queued 的指派。
+    pub async fn skip_step(&self, batch_id: i64, assignment_id: i64) -> AppResult<bool> {
+        let result = sqlx::query(
+            "UPDATE collaboration_assignments
+                SET status = 'skipped', error = '用户跳过', finished_at = ?
+              WHERE id = ? AND batch_id = ? AND status = 'queued'",
+        )
+        .bind(now_ms())
+        .bind(assignment_id)
+        .bind(batch_id)
+        .execute(self.pool())
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// 原子把最近终态指派重置并认领为运行中步骤，同时清空等待指针。
+    pub async fn reset_for_rework(
+        &self,
+        batch_id: i64,
+        assignment_id: i64,
+        feedback: Option<String>,
+    ) -> AppResult<bool> {
+        let now = now_ms();
+        let mut tx = self.pool().begin_with("BEGIN IMMEDIATE").await?;
+        let batch = sqlx::query(
+            "UPDATE collaboration_batches
+                SET awaiting_step = 0, pending_assignment_id = NULL, updated_at = ?
+              WHERE id = ? AND status = 'running' AND stop_requested = 0
+                AND awaiting_step = 1",
+        )
+        .bind(now)
+        .bind(batch_id)
+        .execute(&mut *tx)
+        .await?;
+        if batch.rows_affected() == 0 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        let assignment = sqlx::query(
+            "UPDATE collaboration_assignments
+                SET status = 'running', attempt = attempt + 1, feedback = ?,
+                    run_id = NULL, message_id = NULL, error = NULL,
+                    started_at = NULL, finished_at = NULL
+              WHERE id = ? AND batch_id = ? AND status IN ('succeeded', 'failed')",
+        )
+        .bind(feedback)
+        .bind(assignment_id)
+        .bind(batch_id)
+        .execute(&mut *tx)
+        .await?;
+        if assignment.rows_affected() == 0 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        tx.commit().await?;
+        Ok(true)
+    }
+
+    /// 批次收口时把尚未开跑的步骤标记为跳过。
+    pub async fn skip_pending_assignments(&self, batch_id: i64, reason: &str) -> AppResult<u64> {
+        let result = sqlx::query(
+            "UPDATE collaboration_assignments
+                SET status = 'skipped', error = ?, finished_at = ?
+              WHERE batch_id = ? AND status = 'queued'",
+        )
+        .bind(reason)
+        .bind(now_ms())
+        .bind(batch_id)
+        .execute(self.pool())
+        .await?;
+        Ok(result.rows_affected())
     }
 
     pub async fn get_assignment_by_id(
@@ -239,20 +399,28 @@ impl CollaborationStore {
         .is_some())
     }
 
-    /// 认领当前轮的汇总运行；只有 running、未请求停止且本轮回调尚未认领时成功。
+    /// 认领当前轮的汇总运行；只有 running、未请求停止、等待复核且本轮回调
+    /// 尚未认领时成功。
     pub async fn claim_review(&self, batch_id: i64, round: i64) -> AppResult<bool> {
         let result = sqlx::query(
             "UPDATE collaboration_batches
-                SET review_run_id = 0, updated_at = ?
+                SET review_run_id = 0, awaiting_step = 0, updated_at = ?
               WHERE id = ?
                 AND status = 'running'
                 AND current_round = ?
                 AND stop_requested = 0
-                AND review_run_id IS NULL",
+                AND awaiting_step = 1
+                AND pending_assignment_id IS NULL
+                AND review_run_id IS NULL
+                AND NOT EXISTS (
+                  SELECT 1 FROM collaboration_assignments
+                   WHERE batch_id = ? AND status = 'running'
+                )",
         )
         .bind(now_ms())
         .bind(batch_id)
         .bind(round)
+        .bind(batch_id)
         .execute(self.pool())
         .await?;
         Ok(result.rows_affected() > 0)
@@ -276,40 +444,67 @@ impl CollaborationStore {
         self.get_by_id(id).await
     }
 
-    /// 进入下一轮；同时清空本轮的汇总认领标记。
+    /// 进入下一轮并同时认领该轮首个步骤，避免中间等待态被外部观察到。
     pub async fn advance_round(
         &self,
         id: i64,
         round: i64,
-    ) -> AppResult<Option<CollaborationBatch>> {
-        sqlx::query(
+        round_summary: &str,
+        first_assignment_id: i64,
+    ) -> AppResult<bool> {
+        let now = now_ms();
+        let mut tx = self.pool().begin_with("BEGIN IMMEDIATE").await?;
+        let batch = sqlx::query(
             "UPDATE collaboration_batches
-                SET current_round = ?, review_run_id = NULL, updated_at = ?
-              WHERE id = ? AND status = 'running'",
+                SET current_round = ?, review_run_id = NULL, round_summary = ?,
+                    awaiting_step = 0, pending_assignment_id = NULL, updated_at = ?
+              WHERE id = ? AND status = 'running' AND stop_requested = 0",
         )
         .bind(round)
-        .bind(now_ms())
+        .bind(round_summary)
+        .bind(now)
         .bind(id)
-        .execute(self.pool())
+        .execute(&mut *tx)
         .await?;
-        self.get_by_id(id).await
+        if batch.rows_affected() == 0 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        let assignment = sqlx::query(
+            "UPDATE collaboration_assignments
+                SET status = 'running', run_id = NULL, message_id = NULL, error = NULL,
+                    started_at = NULL, finished_at = NULL
+              WHERE id = ? AND batch_id = ? AND round = ? AND status = 'queued'",
+        )
+        .bind(first_assignment_id)
+        .bind(id)
+        .bind(round)
+        .execute(&mut *tx)
+        .await?;
+        if assignment.rows_affected() == 0 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        tx.commit().await?;
+        Ok(true)
     }
 
     /// 标记用户请求停止；当前轮收尾后不再派发下一轮。
-    pub async fn request_stop(
-        &self,
-        id: i64,
-    ) -> AppResult<Option<CollaborationBatch>> {
-        sqlx::query(
+    ///
+    /// 返回 `(本次是否完成 0→1 迁移, 最新快照)`：并发停止时只有迁移成功
+    /// 的请求负责写用户可见消息，其余请求返回快照后直接收口。
+    pub async fn request_stop(&self, id: i64) -> AppResult<Option<(bool, CollaborationBatch)>> {
+        let result = sqlx::query(
             "UPDATE collaboration_batches
                 SET stop_requested = 1, updated_at = ?
-              WHERE id = ? AND status = 'running'",
+              WHERE id = ? AND status = 'running' AND stop_requested = 0",
         )
         .bind(now_ms())
         .bind(id)
         .execute(self.pool())
         .await?;
-        self.get_by_id(id).await
+        let transitioned = result.rows_affected() > 0;
+        Ok(self.get_by_id(id).await?.map(|batch| (transitioned, batch)))
     }
 
     /// 从 running 进入终态；条件更新避免用户停止与自动收尾互相覆盖。
@@ -383,16 +578,15 @@ impl CollaborationStore {
     }
 
     async fn map_batch_row(&self, row: BatchRow) -> AppResult<CollaborationBatch> {
-        let status = CollaborationStatus::parse(&row.status)
-            .ok_or_else(|| AppError::internal(format!("collaboration_batches.status 非法：{}", row.status)))?;
+        let status = CollaborationStatus::parse(&row.status).ok_or_else(|| {
+            AppError::internal(format!("collaboration_batches.status 非法：{}", row.status))
+        })?;
         let stop_reason = row
             .stop_reason
             .as_deref()
             .map(|raw| {
                 CollaborationStopReason::parse(raw).ok_or_else(|| {
-                    AppError::internal(format!(
-                        "collaboration_batches.stop_reason 非法：{raw}"
-                    ))
+                    AppError::internal(format!("collaboration_batches.stop_reason 非法：{raw}"))
                 })
             })
             .transpose()?;
@@ -407,6 +601,9 @@ impl CollaborationStore {
             max_rounds: row.max_rounds,
             stop_reason,
             stop_requested: row.stop_requested != 0,
+            awaiting_step: row.awaiting_step != 0,
+            pending_assignment_id: row.pending_assignment_id,
+            round_summary: row.round_summary,
             summary: row.summary,
             review_run_id: row.review_run_id,
             assignments,
@@ -441,6 +638,9 @@ struct BatchRow {
     stop_requested: i64,
     summary: Option<String>,
     review_run_id: Option<i64>,
+    awaiting_step: i64,
+    pending_assignment_id: Option<i64>,
+    round_summary: String,
     created_at: i64,
     updated_at: i64,
 }
@@ -456,6 +656,9 @@ struct AssignmentRow {
     run_id: Option<i64>,
     message_id: Option<i64>,
     error: Option<String>,
+    started_at: Option<i64>,
+    attempt: i64,
+    feedback: Option<String>,
     created_at: i64,
     finished_at: Option<i64>,
 }
@@ -477,6 +680,9 @@ fn map_assignment_row(row: AssignmentRow) -> AppResult<CollaborationAssignment> 
         run_id: row.run_id,
         message_id: row.message_id,
         error: row.error,
+        started_at: row.started_at,
+        attempt: row.attempt,
+        feedback: row.feedback,
         created_at: row.created_at,
         finished_at: row.finished_at,
     })

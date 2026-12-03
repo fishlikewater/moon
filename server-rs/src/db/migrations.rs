@@ -11,7 +11,7 @@ use sqlx::{Row, SqlitePool, Transaction};
 
 use crate::error::AppResult;
 
-pub const LATEST_VERSION: i64 = 43;
+pub const LATEST_VERSION: i64 = 44;
 
 enum Step {
     /// 一段可包含多条语句的 DDL/DML。
@@ -347,7 +347,8 @@ const MIGRATIONS: &[Migration] = &[
             Step::AddColumn {
                 table: "rooms",
                 column: "room_type",
-                definition: "TEXT NOT NULL DEFAULT 'group' CHECK (room_type IN ('group', 'direct'))",
+                definition:
+                    "TEXT NOT NULL DEFAULT 'group' CHECK (room_type IN ('group', 'direct'))",
             },
             Step::Sql(V25_ROOM_MEMBERS_AGENT_INDEX),
         ],
@@ -551,6 +552,44 @@ const MIGRATIONS: &[Migration] = &[
                 definition: "INTEGER",
             },
             Step::Sql(V43_THREAD_INDEXES),
+        ],
+    },
+    Migration {
+        // v44：委派单步交互。批次记录等待态、待执行指派与本轮概述；指派记录
+        // 实际开始时间、返工次数与本次返工要求。旧批次默认非等待、旧指派
+        // attempt=1，保持可读。
+        version: 44,
+        steps: &[
+            Step::AddColumn {
+                table: "collaboration_batches",
+                column: "awaiting_step",
+                definition: "INTEGER NOT NULL DEFAULT 0",
+            },
+            Step::AddColumn {
+                table: "collaboration_batches",
+                column: "pending_assignment_id",
+                definition: "INTEGER",
+            },
+            Step::AddColumn {
+                table: "collaboration_batches",
+                column: "round_summary",
+                definition: "TEXT NOT NULL DEFAULT ''",
+            },
+            Step::AddColumn {
+                table: "collaboration_assignments",
+                column: "started_at",
+                definition: "INTEGER",
+            },
+            Step::AddColumn {
+                table: "collaboration_assignments",
+                column: "attempt",
+                definition: "INTEGER NOT NULL DEFAULT 1",
+            },
+            Step::AddColumn {
+                table: "collaboration_assignments",
+                column: "feedback",
+                definition: "TEXT",
+            },
         ],
     },
 ];

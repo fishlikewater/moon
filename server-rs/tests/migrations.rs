@@ -955,3 +955,92 @@ async fn v43_adds_thread_columns_and_per_thread_active_session_index() {
     );
     db.close().await;
 }
+
+/// v44：委派单步的等待指针、轮次概述与指派计时/返工列。
+#[tokio::test]
+async fn v44_adds_collaboration_step_columns_and_replays() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("collaboration-steps.db");
+    let db = Db::open(&path).await.unwrap();
+
+    let batch_columns: Vec<(String, Option<String>)> =
+        sqlx::query("PRAGMA table_info(collaboration_batches)")
+            .fetch_all(db.pool())
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| {
+                (
+                    row.get::<String, _>("name"),
+                    row.get::<Option<String>, _>("dflt_value"),
+                )
+            })
+            .collect();
+    for column in ["awaiting_step", "pending_assignment_id", "round_summary"] {
+        assert!(
+            batch_columns.iter().any(|(name, _)| name == column),
+            "missing collaboration_batches.{column}"
+        );
+    }
+    assert_eq!(
+        batch_columns
+            .iter()
+            .find(|(name, _)| name == "awaiting_step")
+            .and_then(|(_, default)| default.as_deref()),
+        Some("0")
+    );
+    assert_eq!(
+        batch_columns
+            .iter()
+            .find(|(name, _)| name == "round_summary")
+            .and_then(|(_, default)| default.as_deref()),
+        Some("''")
+    );
+
+    let assignment_columns: Vec<(String, Option<String>)> =
+        sqlx::query("PRAGMA table_info(collaboration_assignments)")
+            .fetch_all(db.pool())
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| {
+                (
+                    row.get::<String, _>("name"),
+                    row.get::<Option<String>, _>("dflt_value"),
+                )
+            })
+            .collect();
+    for column in ["started_at", "attempt", "feedback"] {
+        assert!(
+            assignment_columns.iter().any(|(name, _)| name == column),
+            "missing collaboration_assignments.{column}"
+        );
+    }
+    assert_eq!(
+        assignment_columns
+            .iter()
+            .find(|(name, _)| name == "attempt")
+            .and_then(|(_, default)| default.as_deref()),
+        Some("1")
+    );
+
+    db.close().await;
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+    sqlx::raw_sql("PRAGMA user_version = 43;")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    db.close().await;
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+    let batch_columns: Vec<String> = sqlx::query("PRAGMA table_info(collaboration_batches)")
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String, _>("name"))
+        .collect();
+    assert!(batch_columns.contains(&"awaiting_step".to_string()));
+    db.close().await;
+}

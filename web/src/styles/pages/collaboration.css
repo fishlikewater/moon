@@ -11,49 +11,160 @@
   border-color: var(--color-primary-border);
 }
 
-.collaboration-member {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  max-width: 100%;
-  padding: 1px 8px;
-  color: var(--color-text-secondary);
-  font-size: 11px;
+.collaboration-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  margin-top: var(--space-2);
+}
+
+.collaboration-step {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-2-5);
   background: var(--color-surface-muted);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-pill);
-  overflow-wrap: anywhere;
+  border-radius: var(--radius-sm);
 }
 
-.collaboration-member-name {
-  min-width: 0;
-}
-
-.collaboration-member-status {
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.collaboration-member.is-running {
-  color: var(--status-progress-fg);
-  background: var(--status-progress-bg);
+.collaboration-step.is-running {
+  background: var(--color-surface);
   border-color: var(--color-primary-border);
 }
 
-.collaboration-member.is-succeeded {
-  color: var(--status-done-fg);
-  background: var(--status-done-bg);
+.collaboration-step.is-pending {
+  border-color: var(--color-primary-border);
+  box-shadow: inset 2px 0 0 var(--color-primary);
 }
 
-.collaboration-member.is-failed {
-  color: var(--status-blocked-fg);
-  background: var(--status-blocked-bg);
+.collaboration-step.is-succeeded {
+  border-color: var(--color-border);
+}
+
+.collaboration-step.is-failed {
   border-color: var(--color-danger-border);
 }
 
-.collaboration-member.is-skipped {
+.collaboration-step-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.collaboration-step-index {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.collaboration-step-owner {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-text);
+  font-size: var(--text-xs);
+}
+
+.collaboration-step-status {
+  margin-left: auto;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.collaboration-step.is-running .collaboration-step-status {
+  color: var(--status-progress-fg);
+}
+
+.collaboration-step.is-succeeded .collaboration-step-status {
+  color: var(--status-done-fg);
+}
+
+.collaboration-step.is-failed .collaboration-step-status {
+  color: var(--status-blocked-fg);
+}
+
+.collaboration-step.is-skipped .collaboration-step-status {
   color: var(--status-review-fg);
-  background: var(--status-review-bg);
+}
+
+.collaboration-step-timing,
+.collaboration-step-attempt,
+.collaboration-step-feedback {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.collaboration-step-attempt {
+  color: var(--color-primary-deep);
+}
+
+.collaboration-step-feedback {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.collaboration-step-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin-top: 0;
+}
+
+.collaboration-step-note {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.collaboration-rework {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  padding: var(--space-2) var(--space-2-5);
+  background: var(--color-surface);
+  border: 1px dashed var(--color-primary-border);
+  border-radius: var(--radius-sm);
+}
+
+.collaboration-rework-label {
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.collaboration-rework-input {
+  width: 100%;
+  min-height: 58px;
+  padding: var(--space-1-5) var(--space-2);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  background: var(--color-surface-muted);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  resize: vertical;
+}
+
+.collaboration-rework-input:focus {
+  border-color: var(--color-primary-border);
+  outline: none;
+}
+
+.collaboration-rework-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
 }
 
 .collaboration-status.running {

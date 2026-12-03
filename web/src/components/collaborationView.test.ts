@@ -1,14 +1,21 @@
 import { describe, expect, it } from "vitest";
-import type { CollaborationAssignment } from "@moon/shared";
+import type { CollaborationAssignment, CollaborationBatch } from "@moon/shared";
 import {
   assignmentStatusLabel,
   assignmentsForRound,
+  canContinueCollaborationStep,
+  canReworkCollaborationStep,
+  canSkipCollaborationStep,
   collaborationRoleLabel,
   collaborationStatusLabel,
+  collaborationStepDurationMs,
+  collaborationStepPosition,
   collaborationStopReasonLabel,
   countAssignments,
   formatAssignmentCounts,
   formatCollaborationRound,
+  latestReworkableAssignment,
+  pendingCollaborationAssignment,
   shouldShowRoundDivider,
 } from "./collaborationView";
 
@@ -25,6 +32,9 @@ function assignment(
     runId: null,
     messageId: null,
     error: null,
+    startedAt: null,
+    attempt: 1,
+    feedback: null,
     createdAt: 1,
     finishedAt: null,
     ...overrides,
@@ -135,5 +145,140 @@ describe("shouldShowRoundDivider", () => {
         { collaboration: { batchId: 1, round: 1, role: "assignment" } },
       ),
     ).toBe(false);
+  });
+});
+
+function batch(
+  overrides: Partial<CollaborationBatch> = {},
+): CollaborationBatch {
+  return {
+    id: 1,
+    roomId: 1,
+    moderatorAgentId: 9,
+    userMessageId: 1,
+    status: "running",
+    currentRound: 1,
+    maxRounds: 3,
+    stopReason: null,
+    stopRequested: false,
+    awaitingStep: true,
+    pendingAssignmentId: null,
+    summary: null,
+    reviewRunId: null,
+    assignments: [],
+    createdAt: 1,
+    updatedAt: 1,
+    ...overrides,
+  };
+}
+
+describe("分工单步判定", () => {
+  it("只把当前轮且仍在排队的待执行指针识别为 pending", () => {
+    const waiting = batch({
+      pendingAssignmentId: 2,
+      assignments: [
+        assignment({ id: 1, status: "succeeded", startedAt: 1, finishedAt: 2 }),
+        assignment({ id: 2, status: "queued" }),
+        assignment({ id: 3, round: 2, status: "queued" }),
+      ],
+    });
+    expect(pendingCollaborationAssignment(waiting)?.id).toBe(2);
+    expect(
+      pendingCollaborationAssignment({ ...waiting, pendingAssignmentId: null }),
+    ).toBeNull();
+    expect(
+      pendingCollaborationAssignment({ ...waiting, pendingAssignmentId: 3 }),
+    ).toBeNull();
+  });
+
+  it("返工目标是当前轮 id 最大的成功或失败步骤", () => {
+    const subject = batch({
+      assignments: [
+        assignment({ id: 1, status: "failed" }),
+        assignment({ id: 2, status: "succeeded" }),
+        assignment({ id: 3, status: "running" }),
+        assignment({ id: 4, round: 2, status: "succeeded" }),
+      ],
+    });
+    expect(latestReworkableAssignment(subject)?.id).toBe(2);
+    expect(
+      latestReworkableAssignment(
+        batch({ assignments: [assignment({ id: 1, status: "skipped" })] }),
+      ),
+    ).toBeNull();
+  });
+
+  it("步骤位置按当前轮 id 顺序给出 k/n", () => {
+    const subject = batch({
+      assignments: [
+        assignment({ id: 10 }),
+        assignment({ id: 11 }),
+        assignment({ id: 12, round: 2 }),
+      ],
+    });
+    expect(collaborationStepPosition(subject, 11)).toEqual({
+      index: 2,
+      total: 2,
+    });
+    expect(collaborationStepPosition(subject, 12)).toBeNull();
+  });
+
+  it("执行用时不包含等待用户与排队时间", () => {
+    expect(
+      collaborationStepDurationMs(
+        assignment({ status: "queued", startedAt: null }),
+        10_000,
+      ),
+    ).toBeNull();
+    expect(
+      collaborationStepDurationMs(
+        assignment({ status: "running", startedAt: 1_000 }),
+        4_500,
+      ),
+    ).toBe(3_500);
+    expect(
+      collaborationStepDurationMs(
+        assignment({
+          status: "succeeded",
+          startedAt: 1_000,
+          finishedAt: 3_000,
+        }),
+        9_000,
+      ),
+    ).toBe(2_000);
+    expect(
+      collaborationStepDurationMs(
+        assignment({ status: "skipped", startedAt: 1_000 }),
+        9_000,
+      ),
+    ).toBeNull();
+  });
+
+  it("动作可用性要求批次运行且处于等待态", () => {
+    const ready = batch({
+      pendingAssignmentId: 1,
+      assignments: [assignment({ id: 1, status: "queued" })],
+    });
+    expect(canContinueCollaborationStep(ready)).toBe(true);
+    expect(canSkipCollaborationStep(ready)).toBe(true);
+    expect(canReworkCollaborationStep(ready)).toBe(false);
+    expect(
+      canContinueCollaborationStep({ ...ready, awaitingStep: false }),
+    ).toBe(false);
+    expect(
+      canContinueCollaborationStep({ ...ready, stopRequested: true }),
+    ).toBe(false);
+    expect(
+      canSkipCollaborationStep({ ...ready, pendingAssignmentId: null }),
+    ).toBe(false);
+    expect(
+      canReworkCollaborationStep(
+        batch({
+          assignments: [
+            assignment({ id: 1, status: "succeeded", startedAt: 1, finishedAt: 2 }),
+          ],
+        }),
+      ),
+    ).toBe(true);
   });
 });

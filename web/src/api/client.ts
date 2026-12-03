@@ -853,6 +853,34 @@ export const api = {
         `/api/rooms/${roomId}/collaborations/${batchId}/stop`,
         { method: "POST" },
       ),
+    /** 继续待执行步骤；本轮无待执行步骤时启动主持人复核。 */
+    continueBatch: (
+      roomId: number,
+      batchId: number,
+    ): Promise<CollaborationBatch> =>
+      requestJson<CollaborationBatch>(
+        `/api/rooms/${roomId}/collaborations/${batchId}/continue`,
+        { method: "POST" },
+      ),
+    /** 跳过当前待执行步骤。 */
+    skipStep: (roomId: number, batchId: number): Promise<CollaborationBatch> =>
+      requestJson<CollaborationBatch>(
+        `/api/rooms/${roomId}/collaborations/${batchId}/skip`,
+        { method: "POST" },
+      ),
+    /** 返工当前轮最近一个终态步骤。 */
+    reworkStep: (
+      roomId: number,
+      batchId: number,
+      note?: string,
+    ): Promise<CollaborationBatch> =>
+      requestJson<CollaborationBatch>(
+        `/api/rooms/${roomId}/collaborations/${batchId}/rework`,
+        {
+          method: "POST",
+          body: JSON.stringify({ note: note ?? null }),
+        },
+      ),
   },
   workflows: {
     definitions: (): Promise<WorkflowDefinition[]> =>

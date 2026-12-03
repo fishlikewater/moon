@@ -7,6 +7,7 @@
 import type {
   CollaborationAssignment,
   CollaborationAssignmentStatus,
+  CollaborationBatch,
   CollaborationMessageRole,
   CollaborationStatus,
   CollaborationStopReason,
@@ -132,6 +133,106 @@ export function formatAssignmentCounts(
     parts.push(`${counts.skipped} 已跳过`);
   }
   return parts.join(" · ");
+}
+
+/** 当前等待用户继续的步骤；等待复核时返回 null。 */
+export function pendingCollaborationAssignment(
+  batch: CollaborationBatch,
+): CollaborationAssignment | null {
+  if (batch.pendingAssignmentId === null) {
+    return null;
+  }
+  return (
+    batch.assignments.find(
+      (assignment) =>
+        assignment.id === batch.pendingAssignmentId &&
+        assignment.round === batch.currentRound &&
+        assignment.status === "queued",
+    ) ?? null
+  );
+}
+
+/** 当前轮最近一个可返工的终态步骤。 */
+export function latestReworkableAssignment(
+  batch: CollaborationBatch,
+): CollaborationAssignment | null {
+  return (
+    batch.assignments
+      .filter(
+        (assignment) =>
+          assignment.round === batch.currentRound &&
+          (assignment.status === "succeeded" ||
+            assignment.status === "failed"),
+      )
+      .reduce<CollaborationAssignment | null>(
+        (latest, assignment) =>
+          latest === null || assignment.id > latest.id ? assignment : latest,
+        null,
+      )
+  );
+}
+
+/** 步骤在当前轮的位置；指派不属于当前轮时返回 null。 */
+export function collaborationStepPosition(
+  batch: CollaborationBatch,
+  assignmentId: number,
+): { index: number; total: number } | null {
+  const assignments = assignmentsForRound(
+    batch.assignments,
+    batch.currentRound,
+  );
+  const index = assignments.findIndex(
+    (assignment) => assignment.id === assignmentId,
+  );
+  if (index < 0) {
+    return null;
+  }
+  return { index: index + 1, total: assignments.length };
+}
+
+/**
+ * 步骤执行用时；等待用户与排队时间不计入。
+ *
+ * 没有 startedAt 时不臆造时长；运行中可用 now 实时刷新，结束后用 finishedAt。
+ */
+export function collaborationStepDurationMs(
+  assignment: CollaborationAssignment,
+  now: number,
+): number | null {
+  if (assignment.startedAt === null) {
+    return null;
+  }
+  const end =
+    assignment.finishedAt ??
+    (assignment.status === "running" ? now : null);
+  if (end === null) {
+    return null;
+  }
+  return Math.max(0, end - assignment.startedAt);
+}
+
+export function canContinueCollaborationStep(
+  batch: CollaborationBatch,
+): boolean {
+  return (
+    batch.status === "running" &&
+    batch.awaitingStep &&
+    !batch.stopRequested
+  );
+}
+
+export function canSkipCollaborationStep(batch: CollaborationBatch): boolean {
+  return (
+    canContinueCollaborationStep(batch) &&
+    pendingCollaborationAssignment(batch) !== null
+  );
+}
+
+export function canReworkCollaborationStep(batch: CollaborationBatch): boolean {
+  return (
+    canContinueCollaborationStep(batch) &&
+    latestReworkableAssignment(batch) !== null
+  );
 }
 
 /**

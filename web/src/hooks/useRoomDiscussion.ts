@@ -22,6 +22,8 @@ export interface UseRoomDiscussionOptions {
   onError: (message: string) => void;
 }
 
+type CollaborationAction = "continue" | "skip" | "rework";
+
 /** 讨论与委派快照：REST 与实时事件共用 updatedAt 单调合并。 */
 export function useRoomDiscussion({
   roomId,
@@ -35,9 +37,19 @@ export function useRoomDiscussion({
   const [collaboration, setCollaboration] =
     useState<CollaborationBatch | null>(null);
   const [stoppingCollaboration, setStoppingCollaboration] = useState(false);
+  const [collaborationAction, setCollaborationAction] =
+    useState<CollaborationAction | null>(null);
   const [collaborationError, setCollaborationError] = useState<string | null>(
     null,
   );
+
+  const acceptCollaboration = useCallback((next: CollaborationBatch) => {
+    setCollaboration((previous) =>
+      previous === null || next.updatedAt >= previous.updatedAt
+        ? next
+        : previous,
+    );
+  }, []);
 
   /** 房间重载：清空快照与错误，协作停止态复位。 */
   const reset = useCallback(() => {
@@ -46,6 +58,7 @@ export function useRoomDiscussion({
     setCollaboration(null);
     setCollaborationError(null);
     setStoppingCollaboration(false);
+    setCollaborationAction(null);
   }, []);
 
   /** 房间加载完成：讨论无条件覆盖，委派按 updatedAt 单调接受。 */
@@ -177,13 +190,70 @@ export function useRoomDiscussion({
     setCollaborationError(null);
     try {
       const updated = await api.collaborations.stop(roomId, collaboration.id);
-      setCollaboration(updated);
+      acceptCollaboration(updated);
     } catch (cause) {
       setCollaborationError(errorMessage(cause));
     } finally {
       setStoppingCollaboration(false);
     }
   };
+
+  const runCollaborationAction = useCallback(
+    async (
+      action: CollaborationAction,
+      request: (
+        roomId: number,
+        batchId: number,
+        note?: string,
+      ) => Promise<CollaborationBatch>,
+      note?: string,
+    ): Promise<void> => {
+      if (
+        roomId === null ||
+        collaboration === null ||
+        collaboration.status !== "running" ||
+        collaborationAction !== null
+      ) {
+        return;
+      }
+      setCollaborationAction(action);
+      setCollaborationError(null);
+      try {
+        const updated =
+          note === undefined
+            ? await request(roomId, collaboration.id)
+            : await request(roomId, collaboration.id, note);
+        acceptCollaboration(updated);
+      } catch (cause) {
+        setCollaborationError(errorMessage(cause));
+      } finally {
+        setCollaborationAction(null);
+      }
+    },
+    [roomId, collaboration, collaborationAction, acceptCollaboration],
+  );
+
+  const continueCollaboration = useCallback(
+    (): Promise<void> =>
+      runCollaborationAction("continue", api.collaborations.continueBatch),
+    [runCollaborationAction],
+  );
+
+  const skipCollaborationStep = useCallback(
+    (): Promise<void> =>
+      runCollaborationAction("skip", api.collaborations.skipStep),
+    [runCollaborationAction],
+  );
+
+  const reworkCollaborationStep = useCallback(
+    (note?: string): Promise<void> =>
+      runCollaborationAction(
+        "rework",
+        api.collaborations.reworkStep,
+        note,
+      ),
+    [runCollaborationAction],
+  );
 
   const discussionRunning = discussion?.status === "running";
   const discussionParticipantNames =
@@ -205,6 +275,7 @@ export function useRoomDiscussion({
       ? null
       : collaborationStopReasonLabel(collaboration.stopReason);
   const collaborationSummary = collaboration?.summary?.trim() ?? "";
+  const collaborationActionBusy = collaborationAction !== null;
 
   return {
     discussion,
@@ -214,6 +285,8 @@ export function useRoomDiscussion({
     stoppingDiscussion,
     resumingDiscussion,
     stoppingCollaboration,
+    collaborationAction,
+    collaborationActionBusy,
     discussionRunning,
     discussionParticipantNames,
     discussionStopReason,
@@ -229,5 +302,8 @@ export function useRoomDiscussion({
     stopDiscussion,
     resumeDiscussion,
     stopCollaboration,
+    continueCollaboration,
+    skipCollaborationStep,
+    reworkCollaborationStep,
   };
 }

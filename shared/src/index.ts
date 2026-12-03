@@ -785,6 +785,12 @@ export interface CollaborationAssignment {
   runId: number | null;
   messageId: number | null;
   error: string | null;
+  /** 实际运行开始时间；排队等待与等待用户时为空。 */
+  startedAt: number | null;
+  /** 第几次尝试；首次为 1，每次返工递增。 */
+  attempt: number;
+  /** 最近一次返工要求；无返工或已清空时为 null。 */
+  feedback: string | null;
   /** epoch 毫秒 */
   createdAt: number;
   /** epoch 毫秒；未结束时为 null */
@@ -804,6 +810,10 @@ export interface CollaborationBatch {
   stopReason: CollaborationStopReason | null;
   /** 用户请求停止；当前轮结束后不再派发下一轮。 */
   stopRequested: boolean;
+  /** 批次正在等待用户启动下一步或轮次复核。 */
+  awaitingStep: boolean;
+  /** 等待用户继续执行的指派；等待复核时为 null。 */
+  pendingAssignmentId: number | null;
   /** 主持人最终汇总；未结束时为 null。 */
   summary: string | null;
   /** 正在生成或已生成当前轮汇总的主持人运行 id。 */

@@ -9,6 +9,7 @@
 //! `@名称` 后需是空白、标点或文本结尾，避免 `@a` 误匹配 `@ab`。
 //! 多个提及按在文本中出现的先后顺序依次排队运行。
 
+mod collaboration;
 mod history;
 mod turn;
 mod runner;

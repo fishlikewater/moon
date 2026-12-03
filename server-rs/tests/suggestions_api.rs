@@ -842,6 +842,16 @@ async fn collaboration_member_runs_skip_suggestion() {
             completed = true;
             break;
         }
+        if !latest.body.is_null() && latest.body["awaitingStep"] == true {
+            let batch_id = latest.body["id"].as_i64().unwrap();
+            let continued = post_json(
+                &app,
+                &format!("/api/rooms/{room_id}/collaborations/{batch_id}/continue"),
+                Value::Null,
+            )
+            .await;
+            assert_eq!(continued.status, 200, "{:?}", continued.body);
+        }
         tokio::time::sleep(Duration::from_millis(15)).await;
     }
     assert!(completed, "委派批次应完成");

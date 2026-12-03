@@ -121,6 +121,12 @@ pub struct CollaborationAssignment {
     pub run_id: Option<i64>,
     pub message_id: Option<i64>,
     pub error: Option<String>,
+    /// 实际运行开始时间；排队等待与等待用户时为空。
+    pub started_at: Option<i64>,
+    /// 第几次尝试；首次为 1，每次返工递增。
+    pub attempt: i64,
+    /// 最近一次返工要求；无返工或已清空时为空。
+    pub feedback: Option<String>,
     pub created_at: i64,
     pub finished_at: Option<i64>,
 }
@@ -139,6 +145,13 @@ pub struct CollaborationBatch {
     pub stop_reason: Option<CollaborationStopReason>,
     /// 用户请求停止；当前轮结束后不再派发下一轮。
     pub stop_requested: bool,
+    /// 批次正在等待用户启动下一步或轮次复核。
+    pub awaiting_step: bool,
+    /// 等待用户继续执行的指派；等待复核时为空。
+    pub pending_assignment_id: Option<i64>,
+    /// 本轮派发指令使用的主持人概述；不返回前端。
+    #[serde(skip)]
+    pub round_summary: String,
     /// 主持人最终汇总；未结束时为 null。
     pub summary: Option<String>,
     /// 正在生成或已生成当前轮汇总的主持人运行 id。

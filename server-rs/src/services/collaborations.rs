@@ -131,20 +131,20 @@ impl CollaborationService {
             return Ok(batch);
         }
 
-        let requested = self
-            .store
-            .request_stop(batch_id)
-            .await?
-            .unwrap_or(batch.clone());
-        let has_active = requested.assignments.iter().any(|assignment| {
-            matches!(
-                assignment.status,
-                CollaborationAssignmentStatus::Queued | CollaborationAssignmentStatus::Running
-            )
-        });
+        let Some((stop_transitioned, requested)) = self.store.request_stop(batch_id).await? else {
+            return Err(AppError::not_found(format!("委派批次不存在：{batch_id}")));
+        };
+        // 另一条停止或自动收口已先完成：返回它的结果，不再写消息。
+        if requested.status.as_str() != "running" {
+            return Ok(requested);
+        }
+        let has_running = requested
+            .assignments
+            .iter()
+            .any(|assignment| assignment.status == CollaborationAssignmentStatus::Running);
 
-        if has_active {
-            if !batch.stop_requested {
+        if has_running {
+            if stop_transitioned {
                 self.append_system_message(
                     &requested,
                     "已请求停止委派：当前成员运行结束后不再派发下一轮。",
@@ -155,7 +155,10 @@ impl CollaborationService {
             return Ok(requested);
         }
 
-        let finished = self
+        self.store
+            .skip_pending_assignments(batch_id, "批次已停止")
+            .await?;
+        let Some(finished) = self
             .store
             .finish(
                 batch_id,
@@ -166,7 +169,16 @@ impl CollaborationService {
                 },
             )
             .await?
-            .unwrap_or(requested);
+        else {
+            // 另一个停止请求已完成 running→stopped；停止消息由它写入。
+            let latest = self
+                .store
+                .get_by_id(batch_id)
+                .await?
+                .ok_or_else(|| AppError::not_found(format!("委派批次不存在：{batch_id}")))?;
+            self.broadcast_batch(&latest);
+            return Ok(latest);
+        };
         self.append_system_message(&finished, "主持人委派已停止。")
             .await?;
         self.broadcast_batch(&finished);
@@ -661,6 +673,9 @@ mod tests {
             max_rounds: 3,
             stop_reason: None,
             stop_requested: false,
+            awaiting_step: false,
+            pending_assignment_id: None,
+            round_summary: String::new(),
             summary: None,
             review_run_id: None,
             assignments: Vec::new(),

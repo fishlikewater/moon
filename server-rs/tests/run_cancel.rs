@@ -141,12 +141,26 @@ async fn cancel_running_run_marks_interrupted_and_keeps_output() {
         interrupted["error"]
     );
 
-    let messages = get(&app, &format!("/api/rooms/{room_id}/messages"))
-        .await
-        .body
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
+    // 终态迁移先于停止系统消息落库，轮询等待两者都可见。
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let messages = loop {
+        let messages = get(&app, &format!("/api/rooms/{room_id}/messages"))
+            .await
+            .body
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        if messages.iter().any(|message| {
+            message["senderType"] == "system"
+                && message["content"]
+                    .as_str()
+                    .is_some_and(|content| content.contains("已停止"))
+        }) {
+            break messages;
+        }
+        assert!(Instant::now() < deadline, "应写入停止系统消息");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
     let agent_message = messages
         .iter()
         .find(|message| message["runId"].as_i64() == Some(run_id) && message["senderType"] == "agent")
@@ -158,15 +172,6 @@ async fn cancel_running_run_marks_interrupted_and_keeps_output() {
             .is_some_and(|content| content.contains("部分输出")),
         "已生成内容应保留：{:?}",
         agent_message["content"]
-    );
-    assert!(
-        messages.iter().any(|message| {
-            message["senderType"] == "system"
-                && message["content"]
-                    .as_str()
-                    .is_some_and(|content| content.contains("已停止"))
-        }),
-        "应写入停止系统消息"
     );
 
     let again = post_empty(

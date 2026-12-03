@@ -2,7 +2,6 @@ import type { KeyboardEvent, RefObject } from "react";
 import { Link } from "react-router-dom";
 import type {
   Agent,
-  CollaborationAssignment,
   CollaborationBatch,
   ContextPreview,
   Discussion,
@@ -16,7 +15,6 @@ import { errorMessage } from "../../api/client";
 import { AgentAvatar } from "../../components/AgentAvatar";
 import { formatFileSize } from "../../components/attachmentView";
 import {
-  assignmentStatusLabel,
   collaborationStatusLabel,
   formatCollaborationRound,
   type CollaborationAssignmentCounts,
@@ -41,6 +39,7 @@ import {
 import { downloadAuthorized } from "../../hooks/useAuthorizedResource";
 import type { ActiveRun } from "../../hooks/roomChatReducer";
 import { noMentionModeLabel } from "./noMentionMode";
+import { CollaborationStepCards } from "./CollaborationStepCards";
 import { RoomQueueList } from "./RoomQueueList";
 
 export interface RoomSidebarMember {
@@ -82,12 +81,15 @@ export interface RoomSidebarProps {
   collaboration: CollaborationBatch | null;
   collaborationCounts: CollaborationAssignmentCounts;
   collaborationRunning: boolean;
-  collaborationRoundAssignments: ReadonlyArray<CollaborationAssignment>;
   collaborationSummary: string;
   agentNameById: ReadonlyMap<number, string>;
   stoppingCollaboration: boolean;
+  collaborationActionBusy: boolean;
   collaborationStopReason: string | null;
   onStopCollaboration: () => void;
+  onContinueCollaboration: () => void;
+  onSkipCollaborationStep: () => void;
+  onReworkCollaborationStep: (note?: string) => void;
   queue: QueueSnapshot | null;
   queueNotice: string | null;
   queueError: boolean;
@@ -157,12 +159,15 @@ export function RoomSidebar({
   collaboration,
   collaborationCounts,
   collaborationRunning,
-  collaborationRoundAssignments,
   collaborationSummary,
   agentNameById,
   stoppingCollaboration,
+  collaborationActionBusy,
   collaborationStopReason,
   onStopCollaboration,
+  onContinueCollaboration,
+  onSkipCollaborationStep,
+  onReworkCollaborationStep,
   queue,
   queueNotice,
   queueError,
@@ -536,23 +541,16 @@ export function RoomSidebar({
                   </button>
                 )}
               </header>
-              {collaborationRoundAssignments.length > 0 && (
-                <div className="live-members" aria-label="本轮成员状态">
-                  {collaborationRoundAssignments.map((assignment) => (
-                    <span
-                      key={assignment.id}
-                      className={`collaboration-member is-${assignment.status}`}
-                    >
-                      <span className="collaboration-member-name">
-                        {agentNameById.get(assignment.agentId) ??
-                          `智能体#${assignment.agentId}`}
-                      </span>
-                      <span className="collaboration-member-status">
-                        {assignmentStatusLabel(assignment.status)}
-                      </span>
-                    </span>
-                  ))}
-                </div>
+              {collaboration !== null && (
+                <CollaborationStepCards
+                  batch={collaboration}
+                  agentNameById={agentNameById}
+                  now={now}
+                  actionBusy={collaborationActionBusy}
+                  onContinue={onContinueCollaboration}
+                  onSkip={onSkipCollaborationStep}
+                  onRework={onReworkCollaborationStep}
+                />
               )}
               {collaborationSummary !== "" && (
                 <p className="live-summary">{collaborationSummary}</p>

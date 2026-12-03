@@ -96,11 +96,11 @@ export default function RoomPage() {
     stoppingDiscussion,
     resumingDiscussion,
     stoppingCollaboration,
+    collaborationActionBusy,
     discussionRunning,
     discussionParticipantNames,
     discussionStopReason,
     collaborationRunning,
-    collaborationRoundAssignments,
     collaborationCounts,
     collaborationStopReason,
     collaborationSummary,
@@ -111,6 +111,9 @@ export default function RoomPage() {
     stopDiscussion,
     resumeDiscussion,
     stopCollaboration,
+    continueCollaboration,
+    skipCollaborationStep,
+    reworkCollaborationStep,
   } = useRoomDiscussion({ roomId, agentNameById, onError: setError });
 
   useEffect(() => {
@@ -593,12 +596,17 @@ export default function RoomPage() {
           collaboration={collaboration}
           collaborationCounts={collaborationCounts}
           collaborationRunning={collaborationRunning}
-          collaborationRoundAssignments={collaborationRoundAssignments}
           collaborationSummary={collaborationSummary}
           agentNameById={agentNameById}
           stoppingCollaboration={stoppingCollaboration}
+          collaborationActionBusy={collaborationActionBusy}
           collaborationStopReason={collaborationStopReason}
           onStopCollaboration={stopCollaboration}
+          onContinueCollaboration={() => void continueCollaboration()}
+          onSkipCollaborationStep={() => void skipCollaborationStep()}
+          onReworkCollaborationStep={(note) =>
+            void reworkCollaborationStep(note)
+          }
           queue={queue}
           queueNotice={queueNotice}
           queueError={queueError}

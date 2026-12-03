@@ -52,6 +52,8 @@ const collaboration: CollaborationBatch = {
   maxRounds: 2,
   stopReason: null,
   stopRequested: false,
+  awaitingStep: false,
+  pendingAssignmentId: null,
   summary: "汇总草稿",
   reviewRunId: null,
   assignments: [
@@ -65,6 +67,9 @@ const collaboration: CollaborationBatch = {
       runId: 11,
       messageId: 12,
       error: null,
+      startedAt: 1,
+      attempt: 1,
+      feedback: null,
       createdAt: 1,
       finishedAt: null,
     },
@@ -183,12 +188,15 @@ function renderSidebar(overrides: Partial<RoomSidebarProps> = {}) {
       skipped: 0,
     },
     collaborationRunning: false,
-    collaborationRoundAssignments: [],
     collaborationSummary: "",
     agentNameById: new Map([[2, "成员2"]]),
     stoppingCollaboration: false,
+    collaborationActionBusy: false,
     collaborationStopReason: null,
     onStopCollaboration: vi.fn(),
+    onContinueCollaboration: vi.fn(),
+    onSkipCollaborationStep: vi.fn(),
+    onReworkCollaborationStep: vi.fn(),
     queue: null,
     queueNotice: null,
     queueError: false,
@@ -280,14 +288,14 @@ describe("RoomSidebar", () => {
         failed: 0,
         skipped: 0,
       },
-      collaborationRoundAssignments: collaboration.assignments,
       collaborationSummary: collaboration.summary ?? "",
     });
     expect(screen.getByText("委派进行中")).toBeTruthy();
     expect(screen.getByText("汇总草稿")).toBeTruthy();
-    const roundMembers = screen.getByLabelText("本轮成员状态");
+    const roundMembers = screen.getByLabelText("当前轮分工步骤");
     expect(within(roundMembers).getByText("成员2")).toBeTruthy();
     expect(within(roundMembers).getByText("进行中")).toBeTruthy();
+    expect(within(roundMembers).getByText("第 1/1 步")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "停止委派" }));
     expect(props.onStopCollaboration).toHaveBeenCalledTimes(1);
   });

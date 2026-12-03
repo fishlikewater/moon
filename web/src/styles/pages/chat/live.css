@@ -146,12 +146,6 @@
   margin-left: auto;
 }
 
-.live-members {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 6px;
-}
-
 .live-collab.is-failed {
   border-color: var(--color-danger-border);
 }

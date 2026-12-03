@@ -10,6 +10,8 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   Agent,
+  CollaborationAssignment,
+  CollaborationBatch,
   Message,
   QueueJob,
   QueueSnapshot,
@@ -22,6 +24,10 @@ import RoomPage, { MessageCard, RoomQueueList } from "./RoomPage";
 const pageEnv = vi.hoisted(() => {
   const navigate = vi.fn();
   const setChrome = vi.fn();
+  let collaborationLatest: CollaborationBatch | null = null;
+  const collaborationsContinue = vi.fn();
+  const collaborationsSkip = vi.fn();
+  const collaborationsRework = vi.fn();
   const messages: Message[] = [
     {
       id: 10,
@@ -219,6 +225,15 @@ const pageEnv = vi.hoisted(() => {
   return {
     navigate,
     setChrome,
+    get collaborationLatest() {
+      return collaborationLatest;
+    },
+    set collaborationLatest(value: CollaborationBatch | null) {
+      collaborationLatest = value;
+    },
+    collaborationsContinue,
+    collaborationsSkip,
+    collaborationsRework,
     messages,
     initialQueue,
     chat,
@@ -323,7 +338,10 @@ vi.mock("../api/client", async (importOriginal) => {
       },
       collaborations: {
         ...actual.api.collaborations,
-        latest: async () => null,
+        latest: async () => pageEnv.collaborationLatest,
+        continueBatch: pageEnv.collaborationsContinue,
+        skipStep: pageEnv.collaborationsSkip,
+        reworkStep: pageEnv.collaborationsRework,
       },
       settings: {
         ...actual.api.settings,
@@ -341,6 +359,7 @@ vi.mock("../api/client", async (importOriginal) => {
 // 整页渲染需要队列面板里两条任务都能被识别为可编辑/可插队。
 describe("RoomPage 队列编辑与插队接线", () => {
   afterEach(() => {
+    pageEnv.collaborationLatest = null;
     cleanup();
     vi.clearAllMocks();
     vi.unstubAllGlobals();
@@ -363,6 +382,154 @@ describe("RoomPage 队列编辑与插队接线", () => {
     const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
     return { panel, textarea };
   }
+
+  function collaborationBatch(
+    overrides: Partial<CollaborationBatch> = {},
+  ): CollaborationBatch {
+    const assignment: CollaborationAssignment = {
+      id: 21,
+      batchId: 9,
+      round: 1,
+      agentId: 2,
+      instruction: "继续工作",
+      status: "queued",
+      runId: null,
+      messageId: null,
+      error: null,
+      startedAt: null,
+      attempt: 1,
+      feedback: null,
+      createdAt: 1,
+      finishedAt: null,
+    };
+    return {
+      id: 9,
+      roomId: 1,
+      moderatorAgentId: 3,
+      userMessageId: 10,
+      status: "running",
+      currentRound: 1,
+      maxRounds: 2,
+      stopReason: null,
+      stopRequested: false,
+      awaitingStep: true,
+      pendingAssignmentId: 21,
+      summary: null,
+      reviewRunId: null,
+      assignments: [assignment],
+      createdAt: 1,
+      updatedAt: 1,
+      ...overrides,
+    };
+  }
+
+  it("分工步骤继续调用协作接口并接受新快照", async () => {
+    const collaboration = collaborationBatch();
+    pageEnv.collaborationLatest = collaboration;
+    pageEnv.collaborationsContinue.mockResolvedValue({
+      ...collaboration,
+      awaitingStep: false,
+      pendingAssignmentId: null,
+      updatedAt: 2,
+      assignments: [
+        { ...collaboration.assignments[0]!, status: "running", startedAt: 2 },
+      ],
+    });
+
+    await renderRoomPage();
+    fireEvent.click(screen.getByRole("tab", { name: /概览/ }));
+    const overview = await screen.findByRole("tabpanel", { name: /概览/ });
+    fireEvent.click(
+      await within(overview).findByRole("button", { name: "继续第 1 步" }),
+    );
+    await waitFor(() =>
+      expect(pageEnv.collaborationsContinue).toHaveBeenCalledWith(1, 9),
+    );
+    expect(within(overview).getByText("进行中")).toBeTruthy();
+  });
+
+  it("分工步骤跳过调用跳过接口并接受新快照", async () => {
+    const collaboration = collaborationBatch();
+    pageEnv.collaborationLatest = collaboration;
+    pageEnv.collaborationsSkip.mockResolvedValue({
+      ...collaboration,
+      pendingAssignmentId: null,
+      updatedAt: 2,
+      assignments: [
+        { ...collaboration.assignments[0]!, status: "skipped", finishedAt: 2 },
+      ],
+    });
+
+    await renderRoomPage();
+    fireEvent.click(screen.getByRole("tab", { name: /概览/ }));
+    const overview = await screen.findByRole("tabpanel", { name: /概览/ });
+    fireEvent.click(
+      await within(overview).findByRole("button", { name: "跳过第 1 步" }),
+    );
+    await waitFor(() =>
+      expect(pageEnv.collaborationsSkip).toHaveBeenCalledWith(1, 9),
+    );
+    expect(within(overview).getByText("已跳过")).toBeTruthy();
+  });
+
+  it("分工步骤返工提交内联要求", async () => {
+    const base = collaborationBatch();
+    const collaboration = collaborationBatch({
+      pendingAssignmentId: null,
+      assignments: [
+        {
+          ...base.assignments[0]!,
+          status: "succeeded",
+          startedAt: 1,
+          finishedAt: 2,
+        },
+      ],
+    });
+    pageEnv.collaborationLatest = collaboration;
+    pageEnv.collaborationsRework.mockResolvedValue({
+      ...collaboration,
+      updatedAt: 2,
+      assignments: [
+        { ...collaboration.assignments[0]!, status: "running", attempt: 2 },
+      ],
+    });
+
+    await renderRoomPage();
+    fireEvent.click(screen.getByRole("tab", { name: /概览/ }));
+    const overview = await screen.findByRole("tabpanel", { name: /概览/ });
+    fireEvent.click(
+      await within(overview).findByRole("button", { name: "返工上一步" }),
+    );
+    fireEvent.change(screen.getByLabelText("返工要求（可选）"), {
+      target: { value: "  修正边界  " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "确认返工" }));
+    await waitFor(() =>
+      expect(pageEnv.collaborationsRework).toHaveBeenCalledWith(
+        1,
+        9,
+        "修正边界",
+      ),
+    );
+  });
+
+  it("分工操作失败显示现有错误条并保留快照", async () => {
+    const collaboration = collaborationBatch();
+    pageEnv.collaborationLatest = collaboration;
+    pageEnv.collaborationsContinue.mockRejectedValueOnce(
+      new Error("分工操作失败"),
+    );
+
+    await renderRoomPage();
+    fireEvent.click(screen.getByRole("tab", { name: /概览/ }));
+    const overview = await screen.findByRole("tabpanel", { name: /概览/ });
+    fireEvent.click(
+      await within(overview).findByRole("button", { name: "继续第 1 步" }),
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("分工操作失败");
+    expect(within(overview).getByText("排队中")).toBeTruthy();
+  });
 
   it("编辑回填消息内容，保存调用 PATCH 后退出编辑并刷新", async () => {
     const { panel, textarea } = await renderRoomPage();
