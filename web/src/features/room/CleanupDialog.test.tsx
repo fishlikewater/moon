@@ -9,6 +9,7 @@ function renderDialog(overrides: Partial<ComponentProps<typeof CleanupDialog>> =
     keepRecentInput: "10",
     cleaning: false,
     preview: { deleting: 4, keeping: 6, eligible: 10, hidden: 0 },
+    previewLoading: false,
     error: null,
     inputRef: createRef<HTMLInputElement>(),
     onKeepRecentChange: vi.fn(),

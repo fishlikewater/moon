@@ -2,8 +2,9 @@
 
 use super::*;
 use super::speech::{
-    plan_mention_speech, plan_no_mention_speech, NoMentionPlan, SpeechBatchRef, SpeechPlan,
-    SpeechTurn, AUTO_TURNS, MAX_TURNS_PER_AGENT, MAX_TURNS_PER_PLAN,
+    plan_mention_speech, plan_no_mention_speech, plan_thread_speech, NoMentionPlan,
+    SpeechBatchRef, SpeechPlan, SpeechTurn, AUTO_TURNS, MAX_TURNS_PER_AGENT,
+    MAX_TURNS_PER_PLAN,
 };
 
 use crate::domain::agent::AgentStatus;
@@ -29,6 +30,7 @@ impl ChatService {
             ));
         }
         let reply_to_id = parse_reply_to_id(body.get("replyToId"))?;
+        let thread_root_id = parse_thread_root_id(body.get("threadRootId"))?;
         let idempotency_key = parse_idempotency_key(body.get("idempotencyKey"))?;
         // 命中已有键时直接重放：不再校验回复目标与附件，避免重试因中间
         // 状态变化（目标消息被清理等）被误判为新请求。
@@ -38,9 +40,35 @@ impl ChatService {
                 .find_by_idempotency_key(room_id, key)
                 .await?
             {
-                return replayed_message_result(existing, &content, reply_to_id);
+                return replayed_message_result(
+                    existing,
+                    &content,
+                    reply_to_id,
+                    thread_root_id,
+                );
             }
         }
+        let thread_root = match thread_root_id {
+            Some(root_id) => match self.messages.get_by_id(root_id).await? {
+                Some(message)
+                    if message.room_id == room_id
+                        && message.thread_root_id.is_none()
+                        && message.deleted_at.is_none() =>
+                {
+                    Some(message)
+                }
+                Some(message) if message.room_id != room_id => {
+                    return Err(AppError::validation("话题根消息不存在"));
+                }
+                Some(_) => {
+                    return Err(AppError::validation(
+                        "话题根消息已删除或本身是话题回复",
+                    ));
+                }
+                None => return Err(AppError::validation("话题根消息不存在")),
+            },
+            None => None,
+        };
         let reply_target = if let Some(id) = reply_to_id {
             match self.messages.get_by_id(id).await? {
                 Some(message) if message.room_id == room_id => Some(message),
@@ -49,6 +77,27 @@ impl ChatService {
         } else {
             None
         };
+        if let Some(target) = reply_target.as_ref() {
+            if target.deleted_at.is_some() {
+                return Err(AppError::validation("被回复的消息已删除"));
+            }
+            match thread_root_id {
+                Some(root_id) => {
+                    if target.id != root_id && target.thread_root_id != Some(root_id) {
+                        return Err(AppError::validation(
+                            "话题内只能回复根消息或同一话题的消息",
+                        ));
+                    }
+                }
+                None => {
+                    if target.thread_root_id.is_some() {
+                        return Err(AppError::validation(
+                            "主线消息不能回复话题内的消息",
+                        ));
+                    }
+                }
+            }
+        }
         self.attachments
             .validate_for_message(room_id, &attachment_ids)
             .await?;
@@ -73,14 +122,20 @@ impl ChatService {
                     None,
                     content.clone(),
                 )
-                .with_reply_to(reply_to_id),
+                .with_reply_to(reply_to_id)
+                .with_thread_root(thread_root_id),
                 &attachment_ids,
                 idempotency_key.as_deref(),
             )
             .await?;
         if !created {
             // 并发同键时由事务内查重兜底；payload 变化属于客户端误用。
-            return replayed_message_result(user_message, &content, reply_to_id);
+            return replayed_message_result(
+                user_message,
+                &content,
+                reply_to_id,
+                thread_root_id,
+            );
         }
         self.broadcast(room_id, RoomEvent::MessageFinal {
             room_id,
@@ -109,6 +164,30 @@ impl ChatService {
         };
         let instruction =
             instruction_with_attachments(&instruction_content, &user_message.attachments);
+
+        // 话题内只按显式 @ 路由；无 @ 只落消息，不触发无 @ 广播或主持人编排，
+        // 也不把暂停/额度提示写进主线。
+        if let Some(root) = thread_root.as_ref() {
+            let mentions = parse_mention_targets(&content, &members);
+            if mentions.is_empty() {
+                return Ok(HandleUserMessageResult {
+                    user_message,
+                    idempotent_replay: false,
+                });
+            }
+            let plan = plan_thread_speech(
+                mentions,
+                instruction,
+                user_message.id,
+                root.id,
+            );
+            self.execute_speech_plan(&room, plan, user_message.id, Some(root.id))
+                .await?;
+            return Ok(HandleUserMessageResult {
+                user_message,
+                idempotent_replay: false,
+            });
+        }
 
         let plan = if !mentions.is_empty() {
             // 暂停成员不接新运行；逐个记录并提示，其余成员照常入队。
@@ -141,7 +220,8 @@ impl ChatService {
                             idempotent_replay: false,
                         });
                     };
-                    self.execute_speech_plan(&room, plan, user_message.id).await?;
+                    self.execute_speech_plan(&room, plan, user_message.id, None)
+                        .await?;
                     return Ok(HandleUserMessageResult {
                         user_message,
                         idempotent_replay: false,
@@ -221,7 +301,8 @@ impl ChatService {
             }
         };
 
-        self.execute_speech_plan(&room, plan, user_message.id).await?;
+        self.execute_speech_plan(&room, plan, user_message.id, None)
+            .await?;
         Ok(HandleUserMessageResult {
             user_message,
             idempotent_replay: false,
@@ -280,9 +361,10 @@ impl ChatService {
         room: &Room,
         mut plan: SpeechPlan,
         trigger_message_id: i64,
+        thread_root_id: Option<i64>,
     ) -> AppResult<()> {
         let dropped = plan.apply_quota();
-        if dropped > 0 {
+        if dropped > 0 && thread_root_id.is_none() {
             self.post_system_message(
                 room.id,
                 &format!(
@@ -303,9 +385,20 @@ impl ChatService {
             notices = plan.notices.len(),
             "executing speech plan"
         );
-        for notice in &plan.notices {
-            self.post_system_message(room.id, notice, None, None, None)
-                .await?;
+        if thread_root_id.is_none() {
+            for notice in &plan.notices {
+                self.post_system_message(room.id, notice, None, None, None)
+                    .await?;
+            }
+        } else {
+            for notice in &plan.notices {
+                tracing::debug!(
+                    event = "thread_speech_notice",
+                    room_id = room.id,
+                    notice = notice.as_str(),
+                    "thread speech notice kept out of mainline"
+                );
+            }
         }
         let total = plan.turns.len();
         if total == 0 {
@@ -327,7 +420,14 @@ impl ChatService {
                 total,
             });
         }
-        self.begin_speech_batch(trigger_message_id, room.id, total, auto_turns, pending);
+        self.begin_speech_batch(
+            trigger_message_id,
+            room.id,
+            thread_root_id,
+            total,
+            auto_turns,
+            pending,
+        );
         for turn in plan.turns {
             self.enqueue_run(room.id, turn.agent, turn.instruction, turn.options);
         }
@@ -339,6 +439,7 @@ impl ChatService {
         &self,
         batch_id: i64,
         room_id: i64,
+        thread_root_id: Option<i64>,
         total: usize,
         auto_turns: usize,
         pending: Vec<SpeechTurn>,
@@ -350,6 +451,7 @@ impl ChatService {
                 batch_id,
                 SpeechBatchState {
                     room_id,
+                    thread_root_id,
                     total,
                     auto_turns,
                     finished: 0,
@@ -370,7 +472,7 @@ impl ChatService {
         let Some(batch) = batch else {
             return;
         };
-        let (room_id, pending, completed) = {
+        let (room_id, thread_root_id, pending, completed) = {
             let mut batches = self
                 .speech_batches
                 .lock()
@@ -386,6 +488,7 @@ impl ChatService {
                 SpeechTurnOutcome::Spoke => {}
             }
             let room_id = state.room_id;
+            let thread_root_id = state.thread_root_id;
             let pending = if state.finished >= state.auto_turns {
                 std::mem::take(&mut state.pending)
             } else {
@@ -398,7 +501,7 @@ impl ChatService {
             } else {
                 None
             };
-            (room_id, pending, completed)
+            (room_id, thread_root_id, pending, completed)
         };
         if !pending.is_empty() {
             // 前 5 条已全部结束：先暂停队列，再放行余下任务；它们会停在闸门前。
@@ -422,7 +525,14 @@ impl ChatService {
             return;
         }
         if let Err(error) = self
-            .post_system_message(room_id, "本轮无人接话", None, None, None)
+            .post_run_system_message(
+                room_id,
+                thread_root_id,
+                "本轮无人接话",
+                None,
+                None,
+                None,
+            )
             .await
         {
             tracing::warn!(

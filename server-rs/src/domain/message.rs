@@ -200,7 +200,36 @@ pub struct Message {
     pub attachments: Vec<MessageAttachment>,
     /// 表情反应；旧数据与无反应消息为空数组。
     pub reactions: Vec<MessageReaction>,
+    /// 所属话题根消息；主线消息为 None。线程 v1 不允许嵌套。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_root_id: Option<i64>,
+    /// 单条软删时间；已软删消息的正文为空，线程回复与根关系保留。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deleted_at: Option<i64>,
+    /// 作为话题根时的回复数；非根消息为 0。
+    pub thread_reply_count: i64,
     pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageCleanupPreview {
+    /// 按当前 keepRecent 预计物理删除的纯聊天消息条数。
+    pub deleting: u64,
+    /// 预计保留的纯聊天消息条数。
+    pub keeping: u64,
+    /// 可参与清理的纯聊天消息总数。
+    pub eligible: u64,
+    /// 预计只从聊天窗口隐藏的消息条数（讨论/任务/委派/话题）。
+    pub hidden: u64,
+}
+
+/// 话题面板响应：根消息 + 线程回复，均按 seq 升序。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadMessages {
+    pub root: Message,
+    pub replies: Vec<Message>,
 }
 
 #[derive(Debug, Clone, Serialize)]

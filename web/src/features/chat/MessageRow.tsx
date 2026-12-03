@@ -82,6 +82,14 @@ export interface MessageRowProps {
   /** 复制失败反馈；直聊沿用旧文案，房间不传。 */
   copyFailed?: boolean;
   copyLinkFailed?: boolean;
+  /** 作为话题根时的回复数；0 或缺省不显示计数入口。 */
+  threadReplyCount?: number;
+  /** 打开话题检查器；不传时不显示话题入口。 */
+  onOpenThread?: (message: Message) => void;
+  /** 单条软删；不传或结构化消息不显示删除入口。 */
+  onDelete?: (message: Message) => void;
+  /** 软删占位文案；话题根使用「根消息已删除」。 */
+  deletedLabel?: string;
 }
 
 export const MessageRow = memo(function MessageRow({
@@ -116,6 +124,10 @@ export const MessageRow = memo(function MessageRow({
   direct = false,
   copyFailed = false,
   copyLinkFailed = false,
+  threadReplyCount = 0,
+  onOpenThread,
+  onDelete,
+  deletedLabel = "消息已删除",
 }: MessageRowProps) {
   const collapsible = shouldCollapse(message);
   // 长消息在流式阶段还不满足折叠条件；终态后由 collapsible 接管默认折叠。
@@ -191,11 +203,27 @@ export const MessageRow = memo(function MessageRow({
     collaborationRole === null ? null : collaborationRoleLabel(collaborationRole);
   const interactive = isInteractiveMessage(message);
   const actionsVisible = interactive || alwaysShowActions;
+  const deleted = message.deletedAt != null;
+  const canThread =
+    onOpenThread !== undefined &&
+    !direct &&
+    message.threadRootId == null &&
+    message.id >= 0 &&
+    (!deleted || threadReplyCount > 0);
+  const canDelete =
+    onDelete !== undefined &&
+    message.taskId == null &&
+    message.discussion == null &&
+    message.collaboration == null &&
+    message.status === "final" &&
+    !deleted;
   const messageMenuItems = actionsVisible
     ? buildMessageMenuItems(
         {
           canReply: canReply && interactive,
           canReact: canReact && interactive,
+          canThread,
+          canDelete,
           sideChatLabel:
             canSideChat && interactive && message.senderType === "agent"
               ? name
@@ -208,6 +236,12 @@ export const MessageRow = memo(function MessageRow({
           onCopy: () => onCopy(message),
           onCopyLink: () => onCopyLink(message),
           onToggleReaction: (emoji) => onToggleReaction(message.id, emoji),
+          onOpenThread: () => {
+            onOpenThread?.(message);
+          },
+          onDelete: () => {
+            onDelete?.(message);
+          },
           onInspectRun: () => {
             if (runId !== null) {
               onInspectRun(runId);
@@ -367,6 +401,15 @@ export const MessageRow = memo(function MessageRow({
                   回复
                 </button>
               )}
+              {canThread && (
+                <button
+                  type="button"
+                  className="msg-action"
+                  onClick={() => onOpenThread?.(message)}
+                >
+                  话题
+                </button>
+              )}
               {canSideChat && message.senderType === "agent" && (
                 <button
                   type="button"
@@ -441,6 +484,15 @@ export const MessageRow = memo(function MessageRow({
             </div>
           )}
         </header>
+        {canThread && threadReplyCount > 0 && (
+          <button
+            type="button"
+            className="msg-thread-link"
+            onClick={() => onOpenThread?.(message)}
+          >
+            话题 · {threadReplyCount}
+          </button>
+        )}
         {replyToId !== null &&
           (quoted !== undefined ? (
             <button
@@ -455,9 +507,11 @@ export const MessageRow = memo(function MessageRow({
           ) : (
             <p className="msg-quote">原消息已清理</p>
           ))}
-        {message.kind === "reply" &&
-        message.senderType === "agent" &&
-        message.status === "final" ? (
+        {deleted ? (
+          <p className="msg-deleted">{deletedLabel}</p>
+        ) : message.kind === "reply" &&
+          message.senderType === "agent" &&
+          message.status === "final" ? (
           <div className="msg-markdown-shell" ref={markdownShellRef}>
             <div
               className={

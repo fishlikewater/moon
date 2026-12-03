@@ -22,7 +22,7 @@ import RoomPage, { MessageCard, RoomQueueList } from "./RoomPage";
 const pageEnv = vi.hoisted(() => {
   const navigate = vi.fn();
   const setChrome = vi.fn();
-  const messages = [
+  const messages: Message[] = [
     {
       id: 10,
       roomId: 1,
@@ -35,6 +35,7 @@ const pageEnv = vi.hoisted(() => {
       content: "第一条待编辑",
       taskId: null,
       createdAt: 1,
+      threadReplyCount: 1,
     },
     {
       id: 11,
@@ -48,6 +49,20 @@ const pageEnv = vi.hoisted(() => {
       content: "第二条待插队",
       taskId: null,
       createdAt: 2,
+    },
+    {
+      id: 12,
+      roomId: 1,
+      seq: 3,
+      senderType: "user",
+      senderAgentId: null,
+      status: "final",
+      kind: "reply",
+      runId: null,
+      content: "话题内的回复",
+      taskId: null,
+      createdAt: 3,
+      threadRootId: 10,
     },
   ];
   const initialQueue = {
@@ -165,6 +180,7 @@ const pageEnv = vi.hoisted(() => {
       _attachmentIds?: number[],
       _replyToId?: number | null,
       _idempotencyKey?: string | null,
+      threadRootId: number | null = null,
     ) => ({
       userMessage: {
         id: 90,
@@ -178,10 +194,26 @@ const pageEnv = vi.hoisted(() => {
         content,
         taskId: null,
         createdAt: 3,
+        threadRootId,
       },
       idempotentReplay: false,
     }),
   );
+  const loadThread = vi.fn(async () => ({
+    root: messages[0]!,
+    replies: [messages[2]!],
+  }));
+  const removeMessage = vi.fn(async () => ({
+    ...messages[0]!,
+    content: "",
+    deletedAt: 10,
+  }));
+  const cleanupPreview = vi.fn(async () => ({
+    deleting: 0,
+    keeping: 2,
+    eligible: 2,
+    hidden: 0,
+  }));
   const uploadAttachment = vi.fn(async () => ({ id: 501 }));
   const removeAttachment = vi.fn(async () => {});
   return {
@@ -204,6 +236,9 @@ const pageEnv = vi.hoisted(() => {
     sendMessage,
     uploadAttachment,
     removeAttachment,
+    loadThread,
+    removeMessage,
+    cleanupPreview,
   };
 });
 
@@ -273,6 +308,9 @@ vi.mock("../api/client", async (importOriginal) => {
       messages: {
         ...actual.api.messages,
         send: pageEnv.sendMessage,
+        thread: pageEnv.loadThread,
+        remove: pageEnv.removeMessage,
+        cleanupPreview: pageEnv.cleanupPreview,
       },
       attachments: {
         ...actual.api.attachments,
@@ -933,6 +971,119 @@ describe("MessageCard 右键菜单", () => {
       within(userMenu).queryByRole("menuitem", { name: /边聊/ }),
     ).toBeNull();
   });
+});
+
+describe("RoomPage 话题检查器接线", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("从消息行打开话题并在面板内发送线程回复", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    render(<RoomPage />);
+    await waitFor(() =>
+      expect(document.getElementById("message-10")).not.toBeNull(),
+    );
+    const article = document.getElementById("message-10");
+    expect(article).not.toBeNull();
+
+    fireEvent.click(
+      within(article!).getByRole("button", { name: "话题" }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "话题" });
+    await waitFor(() => expect(pageEnv.loadThread).toHaveBeenCalledWith(1, 10));
+    expect(within(dialog).getByText("话题内的回复")).toBeTruthy();
+    expect(within(dialog).getByText("共 1 条回复")).toBeTruthy();
+
+    fireEvent.change(within(dialog).getByLabelText("话题回复"), {
+      target: { value: "@成员2 继续" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "发送" }));
+
+    await waitFor(() =>
+      expect(pageEnv.sendMessage).toHaveBeenLastCalledWith(
+        1,
+        "@成员2 继续",
+        [],
+        null,
+        null,
+        10,
+      ),
+    );
+  }, 10_000);
+
+  it("删除话题根时确认保留回复并软删消息", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirm);
+    render(<RoomPage />);
+    await waitFor(() =>
+      expect(document.getElementById("message-10")).not.toBeNull(),
+    );
+    const article = document.getElementById("message-10");
+
+    fireEvent.contextMenu(article!, { clientX: 20, clientY: 30 });
+    const menu = await screen.findByRole("menu", { name: "消息操作" });
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: "删除消息" }),
+    );
+
+    await waitFor(() => expect(pageEnv.removeMessage).toHaveBeenCalledWith(1, 10));
+    expect(confirm).toHaveBeenCalledWith(
+      "删除根消息？话题内的 1 条回复会保留。",
+    );
+    expect(pageEnv.chat.mergeMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 10, deletedAt: 10 }),
+    );
+  }, 10_000);
+
+  it("主线已软删的话题根显示「根消息已删除」并保留回复数入口", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const original = pageEnv.chat.messages;
+    pageEnv.chat.messages = [
+      {
+        ...original[0]!,
+        content: "",
+        deletedAt: 10,
+        threadReplyCount: 1,
+      },
+    ];
+    try {
+      render(<RoomPage />);
+      await waitFor(() =>
+        expect(screen.getByText("根消息已删除")).toBeTruthy(),
+      );
+      expect(screen.queryByText("第一条待编辑")).toBeNull();
+      expect(
+        screen.getByRole("button", { name: "话题 · 1" }),
+      ).toBeTruthy();
+    } finally {
+      pageEnv.chat.messages = original;
+    }
+  }, 10_000);
 });
 
 describe("RoomPage 房间设置抽屉", () => {

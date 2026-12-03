@@ -917,3 +917,41 @@ async fn v42_adds_no_mention_mode_and_backfills_legacy_reply_mode() {
     assert_eq!(broadcast, "all", "重放不得覆盖显式 all");
     db.close().await;
 }
+
+/// v43：消息线程标记、软删时间与按线程区分的活跃会话唯一索引。
+#[tokio::test]
+async fn v43_adds_thread_columns_and_per_thread_active_session_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::open(dir.path().join("threads.db")).await.unwrap();
+
+    let message_columns: Vec<String> = sqlx::query("PRAGMA table_info(messages)")
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String, _>("name"))
+        .collect();
+    assert!(message_columns.contains(&"thread_root_id".to_string()));
+    assert!(message_columns.contains(&"deleted_at".to_string()));
+
+    let session_columns: Vec<String> = sqlx::query("PRAGMA table_info(agent_sessions)")
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String, _>("name"))
+        .collect();
+    assert!(session_columns.contains(&"thread_root_id".to_string()));
+
+    let index_sql: String = sqlx::query_scalar(
+        "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_agent_sessions_active'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert!(
+        index_sql.contains("COALESCE(thread_root_id, 0)"),
+        "活跃会话唯一索引必须按线程区分：{index_sql}"
+    );
+    db.close().await;
+}

@@ -175,6 +175,9 @@ pub async fn recover_interrupted(
                 collaboration: None,
                 attachments: Vec::new(),
                 reactions: Vec::new(),
+                thread_root_id: None,
+                deleted_at: None,
+                thread_reply_count: 0,
                 created_at: now,
             },
         });
@@ -253,6 +256,9 @@ pub async fn recover_interrupted(
                     }),
                     attachments: Vec::new(),
                     reactions: Vec::new(),
+                    thread_root_id: None,
+                    deleted_at: None,
+                    thread_reply_count: 0,
                     created_at: now,
                 },
             });
@@ -324,6 +330,9 @@ pub async fn recover_interrupted(
                     collaboration: None,
                     attachments: Vec::new(),
                     reactions: Vec::new(),
+                    thread_root_id: None,
+                    deleted_at: None,
+                    thread_reply_count: 0,
                     created_at: now,
                 },
             });

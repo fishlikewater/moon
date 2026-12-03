@@ -4,6 +4,10 @@ import { REACTION_EMOJIS } from "./messageInteractions";
 export type MessageMenuOptions = {
   canReply: boolean;
   canReact: boolean;
+  /** 可打开/开始话题；直聊与线程回复为 false。 */
+  canThread?: boolean;
+  /** 可单条软删；结构化与已删除消息为 false。 */
+  canDelete?: boolean;
   runId: number | null;
   /** 智能体消息的成员名；提供时菜单增加「与 <成员> 边聊」。 */
   sideChatLabel?: string | null;
@@ -14,6 +18,8 @@ export type MessageMenuHandlers = {
   onCopy: () => void;
   onCopyLink: () => void;
   onToggleReaction: (emoji: string) => void;
+  onOpenThread?: () => void;
+  onDelete?: () => void;
   onInspectRun: () => void;
   onSideChat?: () => void;
 };
@@ -45,6 +51,14 @@ export function buildMessageMenuItems(
       onSelect: handlers.onReply,
     });
   }
+  if (options.canThread && handlers.onOpenThread !== undefined) {
+    items.push({
+      kind: "item",
+      id: "thread",
+      label: "在话题中回复",
+      onSelect: handlers.onOpenThread,
+    });
+  }
   if (
     options.sideChatLabel != null &&
     options.sideChatLabel.trim() !== "" &&
@@ -69,6 +83,15 @@ export function buildMessageMenuItems(
     label: "复制消息链接",
     onSelect: handlers.onCopyLink,
   });
+  if (options.canDelete && handlers.onDelete !== undefined) {
+    items.push({
+      kind: "item",
+      id: "delete",
+      label: "删除消息",
+      danger: true,
+      onSelect: handlers.onDelete,
+    });
+  }
   if (options.canReact) {
     items.push({ kind: "separator", id: "sep-actions" });
     for (const emoji of REACTION_EMOJIS) {

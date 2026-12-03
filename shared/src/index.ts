@@ -703,8 +703,28 @@ export interface Message {
   attachments?: MessageAttachment[];
   /** 表情反应；旧数据可能缺省。 */
   reactions?: MessageReaction[];
+  /** 所属话题根消息；主线消息缺省。 */
+  threadRootId?: number | null;
+  /** 作为话题根时的回复数；非根消息缺省或为 0。 */
+  threadReplyCount?: number;
+  /** 单条软删时间；已软删消息正文为空。 */
+  deletedAt?: number | null;
   /** epoch 毫秒 */
   createdAt: number;
+}
+
+/** 话题面板响应：根消息与按时间排序的线程回复。 */
+export interface ThreadMessages {
+  root: Message;
+  replies: Message[];
+}
+
+/** 清理预览：与执行共用服务端口径。 */
+export interface MessageCleanupPreview {
+  deleting: number;
+  keeping: number;
+  eligible: number;
+  hidden: number;
 }
 
 /** 固定调色板内的消息表情反应。 */
@@ -1388,6 +1408,8 @@ export interface AgentSession {
   lastUsedAt: number | null;
   /** 最近一次使用该会话的运行 id；从未使用时为 null。 */
   lastRunId: number | null;
+  /** 话题根消息；主线会话缺省或为 null。 */
+  threadRootId?: number | null;
 }
 
 /** 房间成员的会话复用设置。 */

@@ -11,6 +11,7 @@ export interface CleanupDialogProps {
   keepRecentInput: string;
   cleaning: boolean;
   preview: CleanupPreview;
+  previewLoading: boolean;
   error: string | null;
   inputRef: RefObject<HTMLInputElement | null>;
   onKeepRecentChange: (value: string) => void;
@@ -23,6 +24,7 @@ export function CleanupDialog({
   keepRecentInput,
   cleaning,
   preview,
+  previewLoading,
   error,
   inputRef,
   onKeepRecentChange,
@@ -63,15 +65,21 @@ export function CleanupDialog({
             />
           </label>
           <p className="clean-hint">
-            0 表示清理全部聊天窗口历史。纯聊天消息会被删除；讨论、任务、委派记录本身保留，它们的旧消息会从聊天窗口隐藏。房间有运行中的任务、讨论或委派时无法清理。
+            0 表示清理全部聊天窗口历史。纯聊天消息会被删除；讨论、任务、委派与话题消息保留，旧消息只从聊天窗口隐藏。房间有运行中的任务、讨论或委派时无法清理。
           </p>
           <p className="clean-preview" aria-live="polite">
-            预计清理 <strong>{preview.deleting}</strong> 条，保留{" "}
-            <strong>{preview.keeping}</strong> 条（共 {preview.eligible}{" "}
-            条纯聊天消息）
-            {preview.hidden > 0
-              ? `；另将隐藏 ${preview.hidden} 条讨论/任务/委派记录`
-              : ""}
+            {previewLoading ? (
+              "正在计算清理预览…"
+            ) : (
+              <>
+                预计清理 <strong>{preview.deleting}</strong> 条，保留{" "}
+                <strong>{preview.keeping}</strong> 条（共 {preview.eligible}{" "}
+                条纯聊天消息）
+                {preview.hidden > 0
+                  ? `；另将隐藏 ${preview.hidden} 条讨论/任务/委派/话题记录`
+                  : ""}
+              </>
+            )}
           </p>
           {error !== null && (
             <p className="banner error" role="alert">
@@ -92,7 +100,11 @@ export function CleanupDialog({
             type="button"
             className="btn btn-danger"
             onClick={onSubmit}
-            disabled={cleaning || (preview.deleting === 0 && preview.hidden === 0)}
+            disabled={
+              cleaning ||
+              previewLoading ||
+              (preview.deleting === 0 && preview.hidden === 0)
+            }
           >
             {cleaning ? "清理中…" : "确认清理"}
           </button>

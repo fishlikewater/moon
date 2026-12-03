@@ -29,6 +29,8 @@ pub struct CreateAgentSessionInput {
     pub room_id: i64,
     pub agent_id: i64,
     pub harness: HarnessKind,
+    /// 话题根消息；主线会话为 None。
+    pub thread_root_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -54,15 +56,27 @@ impl SessionStore {
         room_id: i64,
         agent_id: i64,
     ) -> AppResult<Option<StoredAgentSession>> {
+        self.get_active_for_thread(room_id, agent_id, None).await
+    }
+
+    /// 取指定话题（None = 主线）的当前活动会话。
+    pub async fn get_active_for_thread(
+        &self,
+        room_id: i64,
+        agent_id: i64,
+        thread_root_id: Option<i64>,
+    ) -> AppResult<Option<StoredAgentSession>> {
         let row = sqlx::query_as::<_, SessionRow>(
             "SELECT id, room_id, agent_id, harness, harness_session_id, status,
                     storage_dir, created_at, last_used_at, last_run_id,
-                    last_context_message_id, system_prompt_hash
+                    last_context_message_id, system_prompt_hash, thread_root_id
                FROM agent_sessions
-              WHERE room_id = ? AND agent_id = ? AND status = 'active'",
+              WHERE room_id = ? AND agent_id = ? AND status = 'active'
+                AND thread_root_id IS ?",
         )
         .bind(room_id)
         .bind(agent_id)
+        .bind(thread_root_id)
         .fetch_optional(self.pool())
         .await?;
 
@@ -78,26 +92,34 @@ impl SessionStore {
         &self,
         input: CreateAgentSessionInput,
     ) -> AppResult<StoredAgentSession> {
-        if let Some(existing) = self.get_active(input.room_id, input.agent_id).await? {
+        if let Some(existing) = self
+            .get_active_for_thread(input.room_id, input.agent_id, input.thread_root_id)
+            .await?
+        {
             return Ok(existing);
         }
 
         let created_at = now_ms();
-        let storage_dir =
-            build_storage_dir(input.room_id, input.agent_id, created_at);
+        let storage_dir = build_storage_dir(
+            input.room_id,
+            input.agent_id,
+            input.thread_root_id,
+            created_at,
+        );
 
         let result = sqlx::query(
             "INSERT INTO agent_sessions
                (room_id, agent_id, harness, harness_session_id, status,
                 storage_dir, created_at, last_used_at, last_run_id,
-                last_context_message_id)
-             VALUES (?, ?, ?, NULL, 'active', ?, ?, NULL, NULL, 0)",
+                last_context_message_id, thread_root_id)
+             VALUES (?, ?, ?, NULL, 'active', ?, ?, NULL, NULL, 0, ?)",
         )
         .bind(input.room_id)
         .bind(input.agent_id)
         .bind(input.harness.as_str())
         .bind(&storage_dir)
         .bind(created_at)
+        .bind(input.thread_root_id)
         .execute(self.pool())
         .await;
 
@@ -113,6 +135,7 @@ impl SessionStore {
                 created_at,
                 last_used_at: None,
                 last_run_id: None,
+                thread_root_id: input.thread_root_id,
                 last_context_message_id: 0,
                 system_prompt_hash: None,
             }),
@@ -120,7 +143,11 @@ impl SessionStore {
                 if let sqlx::Error::Database(db_error) = &error {
                     if db_error.is_unique_violation() {
                         if let Some(raced) = self
-                            .get_active(input.room_id, input.agent_id)
+                            .get_active_for_thread(
+                                input.room_id,
+                                input.agent_id,
+                                input.thread_root_id,
+                            )
                             .await?
                         {
                             return Ok(raced);
@@ -212,7 +239,7 @@ impl SessionStore {
         let row = sqlx::query_as::<_, SessionRow>(
             "SELECT id, room_id, agent_id, harness, harness_session_id, status,
                     storage_dir, created_at, last_used_at, last_run_id,
-                    last_context_message_id, system_prompt_hash
+                    last_context_message_id, system_prompt_hash, thread_root_id
                FROM agent_sessions WHERE id = ?",
         )
         .bind(id)
@@ -228,6 +255,7 @@ impl SessionStore {
         let rows = sqlx::query_as::<_, SessionOverviewRow>(
             "SELECT s.id, s.room_id, s.agent_id, s.harness, s.harness_session_id,
                     s.status, s.created_at, s.last_used_at, s.last_run_id,
+                    s.thread_root_id,
                     r.name AS room_name, a.name AS agent_name
                FROM agent_sessions AS s
                JOIN rooms AS r ON r.id = s.room_id
@@ -245,7 +273,7 @@ impl SessionStore {
         let rows = sqlx::query_as::<_, SessionRow>(
             "SELECT id, room_id, agent_id, harness, harness_session_id, status,
                     storage_dir, created_at, last_used_at, last_run_id,
-                    last_context_message_id, system_prompt_hash
+                    last_context_message_id, system_prompt_hash, thread_root_id
                FROM agent_sessions
               WHERE room_id = ?
               ORDER BY id DESC",
@@ -285,6 +313,7 @@ struct SessionRow {
     last_run_id: Option<i64>,
     last_context_message_id: i64,
     system_prompt_hash: Option<String>,
+    thread_root_id: Option<i64>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -300,6 +329,7 @@ struct SessionOverviewRow {
     last_run_id: Option<i64>,
     room_name: String,
     agent_name: String,
+    thread_root_id: Option<i64>,
 }
 
 fn map_overview_row(row: SessionOverviewRow) -> AppResult<SessionOverview> {
@@ -322,6 +352,7 @@ fn map_overview_row(row: SessionOverviewRow) -> AppResult<SessionOverview> {
         created_at: row.created_at,
         last_used_at: row.last_used_at,
         last_run_id: row.last_run_id,
+        thread_root_id: row.thread_root_id,
     })
 }
 
@@ -344,6 +375,7 @@ fn map_session_row(row: SessionRow) -> AppResult<StoredAgentSession> {
         created_at: row.created_at,
         last_used_at: row.last_used_at,
         last_run_id: row.last_run_id,
+        thread_root_id: row.thread_root_id,
         last_context_message_id: row.last_context_message_id,
         system_prompt_hash: row.system_prompt_hash,
     })
@@ -353,11 +385,22 @@ fn map_session_row(row: SessionRow) -> AppResult<StoredAgentSession> {
 ///
 /// 目录名携带创建时间与随机后缀，创建前即可确定，不需要插入后二次更新；
 /// 归档会话保留原目录，新会话天然使用新目录，互不覆盖。
-fn build_storage_dir(room_id: i64, agent_id: i64, created_at: i64) -> String {
-    format!(
-        "room-{room_id}/agent-{agent_id}/s-{created_at}-{}",
-        random_suffix()
-    )
+fn build_storage_dir(
+    room_id: i64,
+    agent_id: i64,
+    thread_root_id: Option<i64>,
+    created_at: i64,
+) -> String {
+    match thread_root_id {
+        Some(root_id) => format!(
+            "room-{room_id}/agent-{agent_id}/thread-{root_id}/s-{created_at}-{}",
+            random_suffix()
+        ),
+        None => format!(
+            "room-{room_id}/agent-{agent_id}/s-{created_at}-{}",
+            random_suffix()
+        ),
+    }
 }
 
 /// 4 位 base36 后缀；只需避免同毫秒内的目录碰撞，不做密码学随机。

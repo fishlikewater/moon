@@ -4,6 +4,7 @@ import type { Message, QueueJob } from "@moon/shared";
 import ApprovalCard from "../components/ApprovalCard";
 import { canEditQueueJob } from "../components/queueView";
 import SessionPanel from "../components/SessionPanel";
+import { api, errorMessage } from "../api/client";
 import { buildRoomChrome, useRoomChrome } from "../components/layout/roomChrome";
 import { useRoomChat } from "../hooks/useRoomChat";
 import { useRoomCleanup } from "../hooks/useRoomCleanup";
@@ -18,6 +19,7 @@ import { useRoomMessageView } from "../hooks/useRoomMessageView";
 import { useRoomPermission } from "../hooks/useRoomPermission";
 import { useRoomQueue } from "../hooks/useRoomQueue";
 import { useRoomSidebar } from "../hooks/useRoomSidebar";
+import { useRoomThread } from "../hooks/useRoomThread";
 import {
   HistoryIcon,
   PanelIcon,
@@ -30,6 +32,8 @@ import { RoomSettingsDrawer } from "../features/room/RoomSettingsDrawer";
 import { RoomSidebar } from "../features/room/RoomSidebar";
 import { RoomTimeline } from "../features/room/RoomTimeline";
 import { RoomComposer } from "../features/room/RoomComposer";
+import { ThreadPanel } from "../features/room/ThreadPanel";
+import { buildThreadReplyCounts } from "../features/room/threadView";
 import { MessageRow } from "../features/chat";
 import { RoomQueueList } from "../features/room/RoomQueueList";
 export { MessageRow as MessageCard };
@@ -206,6 +210,8 @@ export default function RoomPage() {
     keepRecentInput,
     cleaning,
     cleanupError,
+    previewError,
+    previewLoading,
     cleanupResult,
     cleanupInputRef,
     preview,
@@ -214,7 +220,7 @@ export default function RoomPage() {
     changeKeepRecent,
     submitCleanup,
     reset: resetCleanupState,
-  } = useRoomCleanup({ roomId, messages, reloadMessages });
+  } = useRoomCleanup({ roomId, reloadMessages });
 
 
 
@@ -245,6 +251,7 @@ export default function RoomPage() {
     resetFilters,
     senderName,
     messageById,
+    mainlineMessages,
     groupedMessages,
     runningRuns,
   } = useRoomMessageView({
@@ -287,7 +294,7 @@ export default function RoomPage() {
     setQueueEditSaving,
     attachmentLimits,
     dismissSuggestion,
-    messages,
+    messages: mainlineMessages,
     mergeMessage,
     reloadMessages,
     refreshQueue,
@@ -300,6 +307,47 @@ export default function RoomPage() {
     agentId: contextAgentId,
     refreshKey: contextRefreshKey,
   });
+
+  const thread = useRoomThread({
+    roomId,
+    messages,
+    mergeMessage,
+    refreshKey: contextRefreshKey,
+    onError: setMessageNotice,
+  });
+  const threadReplyCounts = useMemo(
+    () => buildThreadReplyCounts(messages),
+    [messages],
+  );
+
+  useEffect(() => {
+    thread.close();
+  }, [roomId, thread.close]);
+
+  const openThread = (message: Message) => {
+    setSettingsOpen(false);
+    thread.open(message.id);
+  };
+
+  const deleteMessage = async (message: Message) => {
+    if (roomId === null) {
+      return;
+    }
+    const replyCount = threadReplyCounts.get(message.id) ?? 0;
+    const prompt =
+      replyCount > 0
+        ? `删除根消息？话题内的 ${replyCount} 条回复会保留。`
+        : "删除这条消息？";
+    if (!window.confirm(prompt)) {
+      return;
+    }
+    try {
+      const updated = await api.messages.remove(roomId, message.id);
+      mergeMessage(updated);
+    } catch (cause) {
+      setMessageNotice(errorMessage(cause));
+    }
+  };
 
   const messageForQueueJob = (job: QueueJob): Message | undefined => {
     if (job.messageId === null) {
@@ -424,7 +472,7 @@ export default function RoomPage() {
         <div className="chat-panel">
           <RoomTimeline
             room={room}
-            messages={messages}
+            messages={mainlineMessages}
             groupedMessages={groupedMessages}
             messageById={messageById}
             agentNameById={agentNameById}
@@ -450,6 +498,9 @@ export default function RoomPage() {
             flashMessageId={flashMessageId}
             onInspectRun={openRunPage}
             onReply={composer.startReply}
+            onOpenThread={openThread}
+            onDeleteMessage={deleteMessage}
+            threadReplyCounts={threadReplyCounts}
             onSideChat={startSideChat}
             onCopy={copyMessage}
             onCopyLink={copyMessageLink}
@@ -615,12 +666,40 @@ export default function RoomPage() {
         />
       )}
 
+      {thread.rootId !== null && (
+        <ThreadPanel
+          open
+          rootId={thread.rootId}
+          root={thread.root}
+          replies={thread.replies}
+          messageById={messageById}
+          agentNameById={agentNameById}
+          builtinModeratorId={builtinModerator?.id ?? null}
+          senderName={senderName}
+          runIdByMessageId={runIdByMessageId}
+          runDurations={runDurations}
+          loading={thread.loading}
+          sending={thread.sending}
+          error={thread.error}
+          draft={thread.draft}
+          onDraftChange={thread.setDraft}
+          onSend={() => void thread.send()}
+          onClose={thread.close}
+          onInspectRun={openRunPage}
+          onCopy={copyMessage}
+          onCopyLink={copyMessageLink}
+          onToggleReaction={toggleReaction}
+          onDeleteMessage={deleteMessage}
+        />
+      )}
+
       {cleanupOpen && (
         <CleanupDialog
           keepRecentInput={keepRecentInput}
           cleaning={cleaning}
           preview={preview}
-          error={cleanupError}
+          previewLoading={previewLoading}
+          error={cleanupError ?? previewError}
           inputRef={cleanupInputRef}
           onKeepRecentChange={changeKeepRecent}
           onClose={closeCleanup}

@@ -149,4 +149,52 @@ describe("buildMessageMenuItems", () => {
     expect(spies.onToggleReaction).toHaveBeenCalledWith("👍");
     expect(spies.onInspectRun).toHaveBeenCalledTimes(1);
   });
+
+  it("话题与删除排在复制之后、表情之前，并绑定各自回调", () => {
+    const spies = {
+      ...handlers(),
+      onOpenThread: vi.fn(),
+      onDelete: vi.fn(),
+    };
+    const items = buildMessageMenuItems(
+      {
+        canReply: true,
+        canReact: false,
+        canThread: true,
+        canDelete: true,
+        runId: 1,
+      },
+      spies,
+    );
+
+    expect(ids(items)).toEqual([
+      "reply",
+      "thread",
+      "copy",
+      "copy-link",
+      "delete",
+      "sep-inspect",
+      "inspect-run",
+    ]);
+    expect(selectItem(items, "thread").label).toBe("在话题中回复");
+    expect(selectItem(items, "delete").danger).toBe(true);
+    selectItem(items, "thread").onSelect();
+    selectItem(items, "delete").onSelect();
+    expect(spies.onOpenThread).toHaveBeenCalledTimes(1);
+    expect(spies.onDelete).toHaveBeenCalledTimes(1);
+  });
+
+  it("不可开话题/删除时不插入对应菜单项", () => {
+    const items = buildMessageMenuItems(
+      {
+        canReply: false,
+        canReact: false,
+        canThread: false,
+        canDelete: false,
+        runId: null,
+      },
+      handlers(),
+    );
+    expect(ids(items)).toEqual(["copy", "copy-link"]);
+  });
 });

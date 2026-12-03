@@ -229,8 +229,69 @@ describe("roomChatReducer / 运行生命周期", () => {
     expect(result.effects).toEqual([{ kind: "refresh", target: "queue" }]);
   });
 
-  it("message_deleted 移除占位消息与对应运行态", () => {
-    let state = apply(
+  it("话题运行不清理主线播报与建议", () => {
+    const state: RoomChatState = {
+      ...initialRoomChatState,
+      announcement: "主线播报",
+      suggestion: { roomId: ROOM, runId: 9, text: "主线建议", createdAt: 1 },
+    };
+    const result = roomChatReducer(
+      state,
+      eventAction({
+        type: "run_started",
+        roomId: ROOM,
+        runId: 42,
+        agentId: 7,
+        messageId: 4,
+        message: message({ id: 4, seq: 4, runId: 42, threadRootId: 1 }),
+      }),
+    );
+
+    expect(result.state.activeRuns[42]).toBeDefined();
+    expect(result.state.announcement).toBe("主线播报");
+    expect(result.state.suggestion).toEqual(state.suggestion);
+    expect(result.state.messages.map((item) => item.id)).toEqual([4]);
+  });
+
+  it("话题回复落定不增加主线未读或播报", () => {
+    const started = apply(
+      initialRoomChatState,
+      eventAction({
+        type: "run_started",
+        roomId: ROOM,
+        runId: 42,
+        agentId: 7,
+        messageId: 4,
+        message: message({ id: 4, seq: 4, runId: 42, threadRootId: 1 }),
+      }),
+    );
+    const result = roomChatReducer(
+      started,
+      eventAction(
+        {
+          type: "message_final",
+          roomId: ROOM,
+          message: message({
+            id: 5,
+            seq: 5,
+            runId: 42,
+            threadRootId: 1,
+            status: "final",
+            content: "线程回复",
+          }),
+        },
+        false,
+        2_000,
+      ),
+    );
+
+    expect(result.state.activeRuns[42]).toBeUndefined();
+    expect(result.state.unseenCount).toBe(0);
+    expect(result.state.announcement).toBe("");
+    expect(result.state.messages.map((item) => item.id)).toEqual([4, 5]);
+  });
+
+  it("message_deleted 移除占位消息与对应运行态", () => {    let state = apply(
       initialRoomChatState,
       eventAction(
         {
@@ -768,6 +829,30 @@ describe("mergeMessages", () => {
     );
 
     expect(merged.map((item) => item.id)).toEqual([1, 2]);
+  });
+
+  it("软删清空的正文覆盖本地未删除副本，且不被更长正文复活", () => {
+    const alive = message({
+      id: 9,
+      seq: 9,
+      status: "final",
+      content: "仍在本地的原文",
+    });
+    const deleted = message({
+      id: 9,
+      seq: 9,
+      status: "final",
+      content: "",
+      deletedAt: 1_700_000_000_000,
+    });
+
+    const merged = mergeMessages([alive], [deleted]);
+    expect(merged[0]?.deletedAt).toBe(1_700_000_000_000);
+    expect(merged[0]?.content).toBe("");
+
+    const replayed = mergeMessages([deleted], [alive]);
+    expect(replayed[0]?.deletedAt).toBe(1_700_000_000_000);
+    expect(replayed[0]?.content).toBe("");
   });
 });
 

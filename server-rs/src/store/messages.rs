@@ -20,7 +20,10 @@ const DELETE_CHUNK_SIZE: usize = 500;
 const MESSAGE_COLUMNS: &str = "id, room_id, seq, sender_type, sender_agent_id, status, kind, run_id, \
      content, task_id, reply_to_message_id, discussion_id, discussion_round, discussion_stance, \
      discussion_reply_to_message_id, discussion_stop_vote, discussion_stop_reason, \
-     collaboration_batch_id, collaboration_round, collaboration_role, created_at";
+     collaboration_batch_id, collaboration_round, collaboration_role, created_at, \
+     thread_root_id, deleted_at, \
+     (SELECT COUNT(*) FROM messages AS thread_replies \
+       WHERE thread_replies.thread_root_id = messages.id) AS thread_reply_count";
 
 #[derive(Debug, Clone)]
 pub struct AppendMessageInput {
@@ -34,6 +37,8 @@ pub struct AppendMessageInput {
     pub task_id: Option<i64>,
     /// 普通消息的回复目标；讨论回复仍写入 `discussion`。
     pub reply_to_message_id: Option<i64>,
+    /// 所属话题根；None 表示主线消息。
+    pub thread_root_id: Option<i64>,
     pub discussion: Option<MessageDiscussion>,
     pub collaboration: Option<MessageCollaboration>,
 }
@@ -56,6 +61,7 @@ impl AppendMessageInput {
             run_id: None,
             task_id: None,
             reply_to_message_id: None,
+            thread_root_id: None,
             discussion: None,
             collaboration: None,
         }
@@ -68,6 +74,11 @@ impl AppendMessageInput {
 
     pub fn with_reply_to(mut self, message_id: Option<i64>) -> Self {
         self.reply_to_message_id = message_id;
+        self
+    }
+
+    pub fn with_thread_root(mut self, message_id: Option<i64>) -> Self {
+        self.thread_root_id = message_id;
         self
     }
 
@@ -222,17 +233,57 @@ impl MessageStore {
         Ok(self.hydrate(vec![message]).await?.pop())
     }
 
-    /// 房间消息按 seq 升序，即讨论的原始顺序；只返回聊天窗口水位之后的消息。
+    /// 房间主线消息按 seq 升序；线程回复不进入主时间线。
     pub async fn list_by_room(&self, room_id: i64) -> AppResult<Vec<Message>> {
         let rows = sqlx::query_as::<_, MessageRow>(&format!(
             "SELECT {MESSAGE_COLUMNS} FROM messages
               WHERE room_id = ?
+                AND thread_root_id IS NULL
                 AND id > COALESCE(
                       (SELECT history_start_message_id FROM rooms WHERE id = ?), 0)
               ORDER BY seq"
         ))
         .bind(room_id)
         .bind(room_id)
+        .fetch_all(self.pool())
+        .await?;
+        self.hydrate_rows(rows).await
+    }
+
+    /// 话题根与线程回复；按 seq 升序，不受聊天窗口水位影响。
+    pub async fn list_thread(&self, root_id: i64) -> AppResult<Vec<Message>> {
+        let rows = sqlx::query_as::<_, MessageRow>(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM messages
+              WHERE id = ? OR thread_root_id = ?
+              ORDER BY seq"
+        ))
+        .bind(root_id)
+        .bind(root_id)
+        .fetch_all(self.pool())
+        .await?;
+        self.hydrate_rows(rows).await
+    }
+
+    /// 线程运行增量：根消息 + 水位之后、快照上界之前的线程回复。
+    pub async fn list_thread_after_id(
+        &self,
+        root_id: i64,
+        after_id: i64,
+        up_to_id: i64,
+    ) -> AppResult<Vec<Message>> {
+        if up_to_id <= after_id {
+            return Ok(Vec::new());
+        }
+        let rows = sqlx::query_as::<_, MessageRow>(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM messages
+              WHERE (id = ? OR thread_root_id = ?)
+                AND id > ? AND id <= ?
+              ORDER BY id"
+        ))
+        .bind(root_id)
+        .bind(root_id)
+        .bind(after_id)
+        .bind(up_to_id)
         .fetch_all(self.pool())
         .await?;
         self.hydrate_rows(rows).await
@@ -260,10 +311,10 @@ impl MessageStore {
         Ok(id)
     }
 
-    /// 取水位之后、快照上界之前的消息，按全局 id 升序。
+    /// 取水位之后、快照上界之前的主线消息，按全局 id 升序。
     ///
     /// 清理历史后 `seq` 可能回退或复用，因此增量只认 `id`；
-    /// 聊天窗口水位之后的消息才进入会话上下文。
+    /// 聊天窗口水位之后的消息才进入会话上下文。线程回复不进入主线增量。
     pub async fn list_after_id(
         &self,
         room_id: i64,
@@ -276,6 +327,7 @@ impl MessageStore {
         let rows = sqlx::query_as::<_, MessageRow>(&format!(
             "SELECT {MESSAGE_COLUMNS} FROM messages
               WHERE room_id = ? AND id > ? AND id <= ?
+                AND thread_root_id IS NULL
                 AND id > COALESCE(
                       (SELECT history_start_message_id FROM rooms WHERE id = ?), 0)
               ORDER BY id"
@@ -444,6 +496,24 @@ impl MessageStore {
             kind,
             ..existing
         }))
+    }
+
+    /// 单条软删：保留行与线程关系，只清空正文并记录删除时间。
+    ///
+    /// 已删除的消息幂等返回当前行；调用方负责校验消息类型与房间归属。
+    pub async fn soft_delete(&self, id: i64) -> AppResult<Option<Message>> {
+        let result = sqlx::query(
+            "UPDATE messages SET deleted_at = ?, content = ''
+              WHERE id = ? AND deleted_at IS NULL",
+        )
+        .bind(now_ms())
+        .bind(id)
+        .execute(self.pool())
+        .await?;
+        if result.rows_affected() == 0 {
+            return self.get_by_id(id).await;
+        }
+        self.get_by_id(id).await
     }
 
     /// 只更新正文；用于编辑排队中的用户消息，不触碰状态与用途字段。
@@ -652,14 +722,14 @@ async fn insert_message(
     let result = sqlx::query(
         "INSERT INTO messages (
            room_id, seq, sender_type, sender_agent_id, status, kind, run_id,
-           content, task_id, reply_to_message_id,
+           content, task_id, reply_to_message_id, thread_root_id,
            discussion_id, discussion_round, discussion_stance,
            discussion_reply_to_message_id, discussion_stop_vote,
            discussion_stop_reason, collaboration_batch_id,
            collaboration_round, collaboration_role, created_at,
            idempotency_key
          )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(input.room_id)
     .bind(seq)
@@ -671,6 +741,7 @@ async fn insert_message(
     .bind(&input.content)
     .bind(input.task_id)
     .bind(input.reply_to_message_id)
+    .bind(input.thread_root_id)
     .bind(discussion_id)
     .bind(discussion_round)
     .bind(discussion_stance)
@@ -704,6 +775,9 @@ fn message_from(input: AppendMessageInput, id: i64, seq: i64, created_at: i64) -
         collaboration: input.collaboration,
         attachments: Vec::new(),
         reactions: Vec::new(),
+        thread_root_id: input.thread_root_id,
+        deleted_at: None,
+        thread_reply_count: 0,
         created_at,
     }
 }
@@ -738,6 +812,9 @@ struct MessageRow {
     collaboration_batch_id: Option<i64>,
     collaboration_round: Option<i64>,
     collaboration_role: Option<String>,
+    thread_root_id: Option<i64>,
+    deleted_at: Option<i64>,
+    thread_reply_count: i64,
     created_at: i64,
 }
 
@@ -811,6 +888,9 @@ fn map_message_row(row: MessageRow) -> AppResult<Message> {
         collaboration,
         attachments: Vec::new(),
         reactions: Vec::new(),
+        thread_root_id: row.thread_root_id,
+        deleted_at: row.deleted_at,
+        thread_reply_count: row.thread_reply_count,
         created_at: row.created_at,
     })
 }

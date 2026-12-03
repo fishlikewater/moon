@@ -63,19 +63,31 @@ interface RenderOptions {
   overrides?: Partial<Message>;
   runId?: number | null;
   capabilities?: boolean;
+  direct?: boolean;
+  threadReplyCount?: number;
+  withThreadActions?: boolean;
+  deletedLabel?: string;
 }
 
 function renderRow({
   overrides = {},
   runId = null,
   capabilities = false,
+  direct = true,
+  threadReplyCount = 0,
+  withThreadActions = false,
+  deletedLabel,
 }: RenderOptions = {}): {
   onInspectRun: ReturnType<typeof vi.fn>;
   onCopy: ReturnType<typeof vi.fn>;
+  onOpenThread: ReturnType<typeof vi.fn>;
+  onDelete: ReturnType<typeof vi.fn>;
   container: HTMLElement;
 } {
   const onInspectRun = vi.fn();
   const onCopy = vi.fn();
+  const onOpenThread = vi.fn();
+  const onDelete = vi.fn();
   const current = message(overrides);
   const { container } = render(
     <MessageRow
@@ -107,10 +119,14 @@ function renderRow({
       canReact={capabilities}
       canSideChat={capabilities}
       alwaysShowActions
-      direct
+      direct={direct}
+      threadReplyCount={threadReplyCount}
+      onOpenThread={withThreadActions ? onOpenThread : undefined}
+      onDelete={withThreadActions ? onDelete : undefined}
+      deletedLabel={deletedLabel}
     />,
   );
-  return { onInspectRun, onCopy, container };
+  return { onInspectRun, onCopy, onOpenThread, onDelete, container };
 }
 
 afterEach(() => {
@@ -216,5 +232,80 @@ describe("MessageRow（共享消息行）", () => {
     });
     expect(screen.getByText("失败")).toBeTruthy();
     expect(container.querySelector(".msg-failed")).not.toBeNull();
+  });
+
+  it("话题入口显示回复数并可打开检查器", () => {
+    const { onOpenThread } = renderRow({
+      direct: false,
+      withThreadActions: true,
+      threadReplyCount: 2,
+    });
+    expect(screen.getByRole("button", { name: "话题" })).toBeTruthy();
+    const link = screen.getByRole("button", { name: "话题 · 2" });
+    fireEvent.click(link);
+    expect(onOpenThread).toHaveBeenCalledTimes(1);
+    expect(onOpenThread).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 1 }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "话题" }));
+    expect(onOpenThread).toHaveBeenCalledTimes(2);
+  });
+
+  it("线程回复不能再开话题，也不显示回复数入口", () => {
+    renderRow({
+      direct: false,
+      withThreadActions: true,
+      threadReplyCount: 2,
+      overrides: { id: 9, threadRootId: 1 },
+    });
+    expect(screen.queryByRole("button", { name: "话题" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "话题 · 2" })).toBeNull();
+  });
+
+  it("已软删的话题根保留入口并显示占位", () => {
+    const { container } = renderRow({
+      direct: false,
+      withThreadActions: true,
+      threadReplyCount: 3,
+      deletedLabel: "根消息已删除",
+      overrides: { deletedAt: 1_700_000_000_001, content: "" },
+    });
+    expect(screen.getByText("根消息已删除")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "话题 · 3" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "话题" })).toBeTruthy();
+    expect(container.querySelector(".msg-content")).toBeNull();
+
+    fireEvent.contextMenu(container.querySelector(".msg") as HTMLElement);
+    expect(screen.queryByRole("menuitem", { name: "删除消息" })).toBeNull();
+  });
+
+  it("只有纯最终消息在菜单中提供软删除", () => {
+    const pure = renderRow({ direct: false, withThreadActions: true });
+    fireEvent.contextMenu(pure.container.querySelector(".msg") as HTMLElement);
+    fireEvent.click(screen.getByRole("menuitem", { name: "删除消息" }));
+    expect(pure.onDelete).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 1 }),
+    );
+    cleanup();
+
+    const structured = renderRow({
+      direct: false,
+      withThreadActions: true,
+      overrides: {
+        discussion: {
+          discussionId: 1,
+          round: 1,
+          stance: null,
+          replyToMessageId: null,
+          stopVote: null,
+          stopReason: null,
+        },
+      },
+    });
+    fireEvent.contextMenu(
+      structured.container.querySelector(".msg") as HTMLElement,
+    );
+    expect(screen.queryByRole("menuitem", { name: "删除消息" })).toBeNull();
   });
 });

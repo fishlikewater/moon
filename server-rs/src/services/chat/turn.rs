@@ -31,8 +31,16 @@ impl ChatService {
 
         // 复用会话时 harness 侧已持有对话上下文，只补它尚未看过的房间增量；
         // 首次复用（尚无 harness 会话 ID）先注入一次最近历史作为 bootstrap。
+        // 话题运行使用独立会话键与独立历史窗口。
         let run_session = match &self.session_service {
-            Some(service) => service.resolve_run_session(room_id, agent).await?,
+            Some(service) => match options.thread_root_id {
+                Some(root_id) => {
+                    service
+                        .resolve_thread_run_session(room_id, agent, root_id)
+                        .await?
+                }
+                None => service.resolve_run_session(room_id, agent).await?,
+            },
             None => None,
         };
         let session_state = run_session.as_ref().map(|session| SessionHistoryState {
@@ -42,7 +50,13 @@ impl ChatService {
             system_prompt_hash: session.context.system_prompt_hash.clone(),
         });
         let loaded = self
-            .load_history(room_id, agent, session_state.as_ref(), options.skip_room_context)
+            .load_history(
+                room_id,
+                agent,
+                session_state.as_ref(),
+                options.skip_room_context,
+                options.thread_root_id,
+            )
             .await?;
         let system_prompt = if options.skip_room_context {
             None
@@ -112,6 +126,7 @@ impl ChatService {
                 run_id: Some(run.id),
                 task_id,
                 reply_to_message_id: None,
+                thread_root_id: options.thread_root_id,
                 discussion: discussion.clone(),
                 collaboration: collaboration.clone(),
             })
@@ -371,6 +386,7 @@ impl ChatService {
                                             run_id: Some(run.id),
                                             task_id,
                                             reply_to_message_id: None,
+                                            thread_root_id: options.thread_root_id,
                                             discussion: discussion.clone(),
                                             collaboration: collaboration.clone(),
                                         })
@@ -670,8 +686,9 @@ impl ChatService {
                     role: CollaborationMessageRole::System,
                 }
             });
-            self.post_system_message(
+            self.post_run_system_message(
                 room_id,
+                options.thread_root_id,
                 &format!("已停止智能体「{}」的运行", agent.name),
                 task_id,
                 discussion.clone(),
@@ -789,8 +806,9 @@ impl ChatService {
                     role: CollaborationMessageRole::System,
                 }
             });
-            self.post_system_message(
+            self.post_run_system_message(
                 room_id,
+                options.thread_root_id,
                 &format!("智能体「{}」运行失败：{message}", agent.name),
                 task_id,
                 discussion.clone(),
@@ -946,11 +964,12 @@ impl ChatService {
 
         // 「建议下一提示」只对常规聊天触发：讨论/主持人/协作/派生批次、
         // 工作流与任务编排等自动化运行（skip_room_context 或 task_id）都不生成；
-        // 生成失败只记日志，不阻塞终态。
+        // 线程运行只写话题，不更新主线建议。生成失败只记日志，不阻塞终态。
         if !options.moderator_chat
             && options.finalize.is_none()
             && options.collaboration.is_none()
             && !options.skip_room_context
+            && options.thread_root_id.is_none()
             && run.task_id.is_none()
         {
             if let Some(service) = &self.suggestions {
@@ -1009,8 +1028,9 @@ impl ChatService {
                     round: value.round,
                     role: CollaborationMessageRole::System,
                 });
-                self.post_system_message(
+                self.post_run_system_message(
                     room_id,
+                    options.thread_root_id,
                     &format!("智能体「{}」的后续动作失败：{}", agent.name, error.message),
                     task_id,
                     None,

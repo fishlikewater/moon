@@ -158,6 +158,26 @@ impl SessionService {
         room_id: i64,
         agent: &Agent,
     ) -> AppResult<Option<ResolvedRunSession>> {
+        self.resolve_session(room_id, agent, None).await
+    }
+
+    /// 话题运行的会话解析：会话键为 `(room, agent, threadRoot)`。
+    pub async fn resolve_thread_run_session(
+        &self,
+        room_id: i64,
+        agent: &Agent,
+        thread_root_id: i64,
+    ) -> AppResult<Option<ResolvedRunSession>> {
+        self.resolve_session(room_id, agent, Some(thread_root_id))
+            .await
+    }
+
+    async fn resolve_session(
+        &self,
+        room_id: i64,
+        agent: &Agent,
+        thread_root_id: Option<i64>,
+    ) -> AppResult<Option<ResolvedRunSession>> {
         let setting = self
             .rooms
             .list_member_session_settings(room_id)
@@ -177,6 +197,7 @@ impl SessionService {
                 room_id,
                 agent_id: agent.id,
                 harness: agent.harness,
+                thread_root_id,
             })
             .await?;
         // 智能体切换 harness 后旧会话 ID 无法被新适配器续接：归档旧记录，
@@ -210,7 +231,7 @@ impl SessionService {
         }))
     }
 
-    /// 只读读取当前 active 会话；供上下文预览使用，不创建会话。
+    /// 只读读取当前 active 主线会话；供上下文预览使用，不创建会话。
     pub async fn active_session(
         &self,
         room_id: i64,
@@ -344,6 +365,7 @@ impl SessionService {
                 room_id: stale.room_id,
                 agent_id: agent.id,
                 harness: agent.harness,
+                thread_root_id: stale.thread_root_id,
             })
             .await
     }

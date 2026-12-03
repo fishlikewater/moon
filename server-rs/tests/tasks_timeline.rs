@@ -180,6 +180,7 @@ async fn timeline_merges_and_orders_entries() {
                 run_id: Some(run.id),
                 task_id: Some(task_id),
                 reply_to_message_id: None,
+                thread_root_id: None,
                 discussion: None,
                 collaboration: None,
             },
@@ -198,6 +199,7 @@ async fn timeline_merges_and_orders_entries() {
             run_id: Some(run.id),
             task_id: Some(task_id),
             reply_to_message_id: None,
+            thread_root_id: None,
             discussion: None,
             collaboration: None,
         })

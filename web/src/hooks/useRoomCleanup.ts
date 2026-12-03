@@ -1,31 +1,41 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Message } from "@moon/shared";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { MessageCleanupPreview } from "@moon/shared";
 import { api, errorMessage } from "../api/client";
-import { cleanupPreview, parseKeepRecent } from "../pages/roomCleanup";
+import { parseKeepRecent } from "../pages/roomCleanup";
 import { formatCleanupResult } from "../pages/roomCleanupResult";
 
 export interface UseRoomCleanupOptions {
   roomId: number | null;
-  messages: Message[];
   reloadMessages: () => Promise<void>;
 }
 
-/** 清理历史对话框：打开/预览/焦点/Esc/提交/结果。 */
+const EMPTY_PREVIEW: MessageCleanupPreview = {
+  deleting: 0,
+  keeping: 0,
+  eligible: 0,
+  hidden: 0,
+};
+
+/** 清理历史对话框：服务端预览、焦点/Esc/提交/结果。 */
 export function useRoomCleanup({
   roomId,
-  messages,
   reloadMessages,
 }: UseRoomCleanupOptions) {
   const [cleanupOpen, setCleanupOpen] = useState(false);
   const [keepRecentInput, setKeepRecentInput] = useState("0");
   const [cleaning, setCleaning] = useState(false);
   const [cleanupError, setCleanupError] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [preview, setPreview] = useState<MessageCleanupPreview>(EMPTY_PREVIEW);
   const [cleanupResult, setCleanupResult] = useState<string | null>(null);
   const cleanupInputRef = useRef<HTMLInputElement | null>(null);
 
   const openCleanup = useCallback(() => {
     setKeepRecentInput("0");
     setCleanupError(null);
+    setPreviewError(null);
+    setPreview(EMPTY_PREVIEW);
     setCleanupResult(null);
     setCleanupOpen(true);
   }, []);
@@ -36,17 +46,49 @@ export function useRoomCleanup({
     }
     setCleanupOpen(false);
     setCleanupError(null);
+    setPreviewError(null);
   }, [cleaning]);
 
   const changeKeepRecent = useCallback((value: string) => {
     setKeepRecentInput(value);
     setCleanupError(null);
+    setPreviewError(null);
   }, []);
 
-  const preview = useMemo(
-    () => cleanupPreview(messages, parseKeepRecent(keepRecentInput) ?? 0),
-    [messages, keepRecentInput],
-  );
+  // 预览与提交共用服务端口径；输入非法时不发请求。
+  useEffect(() => {
+    if (!cleanupOpen || roomId === null) {
+      return;
+    }
+    const keepRecent = parseKeepRecent(keepRecentInput);
+    if (keepRecent === null) {
+      setPreviewLoading(false);
+      setPreviewError("请输入 0 到 5000 之间的整数");
+      return;
+    }
+    let cancelled = false;
+    setPreviewLoading(true);
+    setPreviewError(null);
+    void (async () => {
+      try {
+        const next = await api.messages.cleanupPreview(roomId, keepRecent);
+        if (!cancelled) {
+          setPreview(next);
+        }
+      } catch (cause) {
+        if (!cancelled) {
+          setPreviewError(errorMessage(cause));
+        }
+      } finally {
+        if (!cancelled) {
+          setPreviewLoading(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [cleanupOpen, roomId, keepRecentInput]);
 
   // 模态框打开时聚焦输入并支持 Escape 关闭。
   useEffect(() => {
@@ -86,12 +128,15 @@ export function useRoomCleanup({
     }
   }, [keepRecentInput, reloadMessages, roomId]);
 
-  /** 房间重载：关闭对话框并清空输入与结果。 */
+  /** 房间重载：关闭对话框并清空输入、预览与结果。 */
   const reset = useCallback(() => {
     setCleanupOpen(false);
     setKeepRecentInput("0");
     setCleaning(false);
     setCleanupError(null);
+    setPreviewError(null);
+    setPreviewLoading(false);
+    setPreview(EMPTY_PREVIEW);
     setCleanupResult(null);
   }, []);
 
@@ -100,6 +145,8 @@ export function useRoomCleanup({
     keepRecentInput,
     cleaning,
     cleanupError,
+    previewError,
+    previewLoading,
     cleanupResult,
     cleanupInputRef,
     preview,

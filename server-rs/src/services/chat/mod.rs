@@ -38,7 +38,7 @@ use crate::domain::event::RoomEvent;
 use crate::domain::interaction::{InteractionDecision, InteractionRequest};
 use crate::domain::message::{
     CollaborationMessageRole, DiscussionStance, DiscussionStopVote, Message, MessageCollaboration,
-    MessageDiscussion, MessageKind, MessageSenderType, MessageStatus,
+    MessageDiscussion, MessageKind, MessageSenderType, MessageStatus, ThreadMessages,
 };
 use crate::domain::room::{Room, RoomNoMentionMode};
 use crate::domain::run::{
@@ -159,6 +159,8 @@ pub struct RunAgentOptions {
     pub moderator_trigger_message_id: Option<i64>,
     /// 触发本次运行的任意用户消息 id（聊天与主持人任务写入队列快照）。
     pub source_message_id: Option<i64>,
+    /// 话题根消息；None 表示主线运行。
+    pub thread_root_id: Option<i64>,
     /// instruction 已自带完整上下文，避免外层再包房间历史。
     pub skip_room_context: bool,
     /// 是否把工具阶段之间的可见文本拆成 progress 消息；默认 true。
@@ -176,6 +178,8 @@ pub struct RunAgentOptions {
 /// 发言计划批次的完成统计；用于「全部静默」提示与第 6 条起的放行。
 struct SpeechBatchState {
     room_id: i64,
+    /// 该批次所属话题；None 表示主线，批次提示按此落库。
+    thread_root_id: Option<i64>,
     total: usize,
     /// 前多少条自动执行；全部结束后暂停队列并放行 `pending`。
     auto_turns: usize,
@@ -357,6 +361,74 @@ impl ChatService {
         let room_id = parse_id_label(raw_room_id, "房间")?;
         self.require_room(room_id).await?;
         self.messages.list_by_room(room_id).await
+    }
+
+    /// 话题面板：返回根与线程回复；请求本身是回复时解析到其根。
+    pub async fn get_thread(
+        &self,
+        raw_room_id: &str,
+        raw_message_id: &str,
+    ) -> AppResult<ThreadMessages> {
+        let room_id = parse_id_label(raw_room_id, "房间")?;
+        self.require_room(room_id).await?;
+        let message_id = parse_id_label(raw_message_id, "消息")?;
+        let Some(message) = self.messages.get_by_id(message_id).await? else {
+            return Err(AppError::not_found(format!("消息不存在：{message_id}")));
+        };
+        if message.room_id != room_id {
+            return Err(AppError::not_found(format!("消息不存在：{message_id}")));
+        }
+        let root_id = message.thread_root_id.unwrap_or(message.id);
+        let mut messages = self.messages.list_thread(root_id).await?;
+        let Some(root_index) = messages.iter().position(|item| item.id == root_id) else {
+            return Err(AppError::not_found(format!("话题不存在：{root_id}")));
+        };
+        let root = messages.remove(root_index);
+        Ok(ThreadMessages {
+            root,
+            replies: messages,
+        })
+    }
+
+    /// 单条软删：只允许无任务/讨论/委派的最终消息；回复与根关系保留。
+    pub async fn soft_delete_message(
+        &self,
+        raw_room_id: &str,
+        raw_message_id: &str,
+    ) -> AppResult<Message> {
+        let room_id = parse_id_label(raw_room_id, "房间")?;
+        self.require_room(room_id).await?;
+        let message_id = parse_id_label(raw_message_id, "消息")?;
+        let Some(message) = self.messages.get_by_id(message_id).await? else {
+            return Err(AppError::not_found(format!("消息不存在：{message_id}")));
+        };
+        if message.room_id != room_id {
+            return Err(AppError::not_found(format!("消息不存在：{message_id}")));
+        }
+        if message.status != MessageStatus::Final {
+            return Err(AppError::constraint("只能删除已完成的消息"));
+        }
+        if message.task_id.is_some()
+            || message.discussion.is_some()
+            || message.collaboration.is_some()
+        {
+            return Err(AppError::constraint(
+                "任务、讨论或委派消息不能单条删除",
+            ));
+        }
+        if message.deleted_at.is_some() {
+            return Ok(message);
+        }
+        let updated = self
+            .messages
+            .soft_delete(message.id)
+            .await?
+            .ok_or_else(|| AppError::not_found(format!("消息不存在：{message_id}")))?;
+        self.broadcast(room_id, RoomEvent::MessageFinal {
+            room_id,
+            message: updated.clone(),
+        });
+        Ok(updated)
     }
 
     /// 房间是否有排队或运行中的运行；供会话归档/历史清理做拦截。
@@ -710,6 +782,47 @@ impl ChatService {
         discussion: Option<MessageDiscussion>,
         collaboration: Option<MessageCollaboration>,
     ) -> AppResult<Message> {
+        self.post_system_message_at(
+            room_id,
+            None,
+            content,
+            task_id,
+            discussion,
+            collaboration,
+        )
+        .await
+    }
+
+    /// 运行相关的系统提示：线程运行写入话题，主线运行保持原路径。
+    pub async fn post_run_system_message(
+        &self,
+        room_id: i64,
+        thread_root_id: Option<i64>,
+        content: &str,
+        task_id: Option<i64>,
+        discussion: Option<MessageDiscussion>,
+        collaboration: Option<MessageCollaboration>,
+    ) -> AppResult<Message> {
+        self.post_system_message_at(
+            room_id,
+            thread_root_id,
+            content,
+            task_id,
+            discussion,
+            collaboration,
+        )
+        .await
+    }
+
+    async fn post_system_message_at(
+        &self,
+        room_id: i64,
+        thread_root_id: Option<i64>,
+        content: &str,
+        task_id: Option<i64>,
+        discussion: Option<MessageDiscussion>,
+        collaboration: Option<MessageCollaboration>,
+    ) -> AppResult<Message> {
         self.require_room(room_id).await?;
         let message = self
             .messages
@@ -720,6 +833,7 @@ impl ChatService {
                     None,
                     content,
                 )
+                .with_thread_root(thread_root_id)
                 .with_task(task_id)
                 .with_discussion(discussion)
                 .with_collaboration(collaboration),
@@ -850,6 +964,16 @@ fn parse_reply_to_id(value: Option<&Value>) -> AppResult<Option<i64>> {
     }
 }
 
+/// 解析话题根；缺省与 null 表示主线消息。
+fn parse_thread_root_id(value: Option<&Value>) -> AppResult<Option<i64>> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(item) => crate::services::as_positive_id(item)
+            .map(Some)
+            .ok_or_else(|| AppError::validation("threadRootId 必须是正整数")),
+    }
+}
+
 /// 解析发送幂等键：缺省与 null 表示不启用；显式传入时必须是
 /// 去首尾空白后 1–128 字符的字符串。
 fn parse_idempotency_key(value: Option<&Value>) -> AppResult<Option<String>> {
@@ -878,8 +1002,12 @@ fn replayed_message_result(
     existing: Message,
     content: &str,
     reply_to_id: Option<i64>,
+    thread_root_id: Option<i64>,
 ) -> AppResult<HandleUserMessageResult> {
-    if existing.content != content || existing.reply_to_message_id != reply_to_id {
+    if existing.content != content
+        || existing.reply_to_message_id != reply_to_id
+        || existing.thread_root_id != thread_root_id
+    {
         return Err(AppError::constraint(
             "idempotencyKey 已用于另一条不同的消息",
         ));
@@ -1208,6 +1336,9 @@ mod tests {
             collaboration: None,
             attachments: Vec::new(),
             reactions: Vec::new(),
+            thread_root_id: None,
+            deleted_at: None,
+            thread_reply_count: 0,
             created_at: 0,
         }
     }

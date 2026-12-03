@@ -10,7 +10,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use crate::domain::event::RoomEvent;
-use crate::domain::message::{Message, MessageCleanupResult};
+use crate::domain::message::{Message, MessageCleanupPreview, MessageCleanupResult};
 use crate::domain::run::RunStatus;
 use crate::error::{AppError, AppResult};
 use crate::services::attachments::AttachmentService;
@@ -43,6 +43,16 @@ pub struct RoomHistoryService {
     attachments: Arc<AttachmentService>,
 }
 
+/// 预览与执行共用的清理计划。
+struct CleanupPlan {
+    current_floor: i64,
+    floor: i64,
+    keep: usize,
+    eligible: usize,
+    deletable: Vec<Message>,
+    hidden: u64,
+}
+
 impl RoomHistoryService {
     pub fn new(options: RoomHistoryOptions) -> Self {
         Self {
@@ -55,10 +65,36 @@ impl RoomHistoryService {
         }
     }
 
+    /// 清理预览：与执行共用同一份计划，线程根/回复按隐藏计数。
+    pub async fn preview(
+        &self,
+        raw_room_id: &str,
+        keep_recent: i64,
+    ) -> AppResult<MessageCleanupPreview> {
+        let room_id = parse_room_id(raw_room_id)?;
+        if self.rooms.get_by_id(room_id).await?.is_none() {
+            return Err(AppError::not_found(format!("房间不存在：{room_id}")));
+        }
+        if !(0..=MAX_KEEP_RECENT).contains(&keep_recent) {
+            return Err(AppError::validation(format!(
+                "keepRecent 必须在 0 到 {MAX_KEEP_RECENT} 之间"
+            )));
+        }
+        // 预览与执行口径一致：房间忙时同样返回 409，而不是给出一份无法执行的估算。
+        self.assert_idle(room_id).await?;
+        let plan = self.build_plan(room_id, keep_recent).await?;
+        Ok(MessageCleanupPreview {
+            deleting: plan.deletable.len() as u64,
+            keeping: plan.keep as u64,
+            eligible: plan.eligible as u64,
+            hidden: plan.hidden,
+        })
+    }
+
     /// 清理房间聊天窗口历史。
     ///
     /// `keepRecent = 0` 表示隐藏当前全部可见历史；否则保留最近 N 条纯聊天可见。
-    /// 纯聊天消息物理删除；任务、讨论与委派消息保留在库中，但旧消息不再出现在聊天窗口。
+    /// 纯聊天消息物理删除；任务、讨论、委派与话题消息保留在库中，但旧消息不再出现在聊天窗口。
     pub async fn cleanup(
         &self,
         raw_room_id: &str,
@@ -72,6 +108,44 @@ impl RoomHistoryService {
 
         self.assert_idle(room_id).await?;
 
+        let plan = self.build_plan(room_id, keep_recent).await?;
+        if plan.floor <= plan.current_floor {
+            return Ok(MessageCleanupResult {
+                deleted: 0,
+                hidden: 0,
+                artifacts_deleted: 0,
+                attachments_deleted: 0,
+            });
+        }
+
+        let mut deleted = 0;
+        let mut artifacts_deleted = 0;
+        let mut attachments_deleted = 0;
+        if !plan.deletable.is_empty() {
+            let ids: Vec<i64> = plan.deletable.iter().map(|message| message.id).collect();
+            let attachments = self.attachments.list_for_messages(&ids).await?;
+            deleted = self.messages.delete_by_ids(&ids).await?;
+            self.attachments.delete_rows_for_messages(&ids).await?;
+            attachments_deleted = self.attachments.remove_files(&attachments);
+            artifacts_deleted =
+                self.remove_artifacts(&room.workspace_dir, room_id, &plan.deletable);
+        }
+
+        // 即使没有可物理删除的消息，也要推进水位隐藏受保护的旧消息。
+        self.rooms
+            .advance_history_start_message_id(room_id, plan.floor)
+            .await?;
+        (self.broadcast)(room_id, &RoomEvent::HistoryCleared { room_id });
+        Ok(MessageCleanupResult {
+            deleted,
+            hidden: plan.hidden,
+            artifacts_deleted,
+            attachments_deleted,
+        })
+    }
+
+    /// 计算清理计划；预览与执行必须共用这一份口径。
+    async fn build_plan(&self, room_id: i64, keep_recent: i64) -> AppResult<CleanupPlan> {
         let current_floor = self.rooms.history_start_message_id(room_id).await?;
         let history = self.messages.list_all_by_room(room_id).await?;
         // 被委派/讨论外键引用的消息即使没有元数据也不能删。
@@ -98,16 +172,19 @@ impl RoomHistoryService {
             eligible[eligible.len() - keep].id - 1
         }
         .max(current_floor);
+
         if floor <= current_floor {
-            return Ok(MessageCleanupResult {
-                deleted: 0,
+            return Ok(CleanupPlan {
+                current_floor,
+                floor,
+                keep,
+                eligible: eligible.len(),
+                deletable: Vec::new(),
                 hidden: 0,
-                artifacts_deleted: 0,
-                attachments_deleted: 0,
             });
         }
 
-        let deletable: Vec<&Message> = history
+        let deletable: Vec<Message> = history
             .iter()
             .filter(|message| {
                 message.id > current_floor
@@ -115,35 +192,20 @@ impl RoomHistoryService {
                     && is_pure_chat_message(message)
                     && !protected_ids.contains(&message.id)
             })
+            .cloned()
             .collect();
         let hidden = history
             .iter()
             .filter(|message| message.id > current_floor && message.id <= floor)
             .count()
             .saturating_sub(deletable.len()) as u64;
-
-        let mut deleted = 0;
-        let mut artifacts_deleted = 0;
-        let mut attachments_deleted = 0;
-        if !deletable.is_empty() {
-            let ids: Vec<i64> = deletable.iter().map(|message| message.id).collect();
-            let attachments = self.attachments.list_for_messages(&ids).await?;
-            deleted = self.messages.delete_by_ids(&ids).await?;
-            self.attachments.delete_rows_for_messages(&ids).await?;
-            attachments_deleted = self.attachments.remove_files(&attachments);
-            artifacts_deleted = self.remove_artifacts(&room.workspace_dir, room_id, &deletable);
-        }
-
-        // 即使没有可物理删除的消息，也要推进水位隐藏受保护的旧消息。
-        self.rooms
-            .advance_history_start_message_id(room_id, floor)
-            .await?;
-        (self.broadcast)(room_id, &RoomEvent::HistoryCleared { room_id });
-        Ok(MessageCleanupResult {
-            deleted,
+        Ok(CleanupPlan {
+            current_floor,
+            floor,
+            keep,
+            eligible: eligible.len(),
+            deletable,
             hidden,
-            artifacts_deleted,
-            attachments_deleted,
         })
     }
 
@@ -167,7 +229,7 @@ impl RoomHistoryService {
         Ok(())
     }
 
-    fn remove_artifacts(&self, workspace_dir: &str, room_id: i64, messages: &[&Message]) -> u64 {
+    fn remove_artifacts(&self, workspace_dir: &str, room_id: i64, messages: &[Message]) -> u64 {
         let mut removed = 0;
         for message in messages {
             let file_path = archive_path(workspace_dir, room_id, message.id);
@@ -182,9 +244,16 @@ impl RoomHistoryService {
     }
 }
 
-/// 纯聊天消息：没有任务、讨论或委派关联。
+/// 纯聊天消息：没有任务、讨论或委派关联，也不是话题根/回复。
+///
+/// 有回复的根消息通过 `thread_reply_count` 识别；线程回复通过 `thread_root_id`
+/// 识别。两类都只允许隐藏，不允许物理删除。
 pub fn is_pure_chat_message(message: &Message) -> bool {
-    message.task_id.is_none() && message.discussion.is_none() && message.collaboration.is_none()
+    message.task_id.is_none()
+        && message.discussion.is_none()
+        && message.collaboration.is_none()
+        && message.thread_root_id.is_none()
+        && message.thread_reply_count == 0
 }
 
 /// 路径参数里的房间 id：接受数字字符串，拒绝空值与非正安全整数。

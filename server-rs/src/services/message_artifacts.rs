@@ -76,6 +76,9 @@ pub fn context_messages(messages: &[Message]) -> Vec<Message> {
 /// 生成一条转录行；长消息替换为摘要 + 路径，归档失败时退回原文。
 pub fn compact_message_line(room: &Room, message: &Message, label: &str) -> String {
     let prefix = format!("#{} {}：", message.seq, label);
+    if message.deleted_at.is_some() {
+        return format!("{prefix}[消息已删除]");
+    }
     let attachments = attachment_prompt_lines(&message.attachments);
     if message.content.chars().count() < ARCHIVE_MIN_CHARS {
         return format!("{prefix}{}{attachments}", message.content);
@@ -298,6 +301,9 @@ mod tests {
             collaboration: None,
             attachments: vec![attachment.clone()],
             reactions: Vec::new(),
+            thread_root_id: None,
+            deleted_at: None,
+            thread_reply_count: 0,
             created_at: 1,
         };
 

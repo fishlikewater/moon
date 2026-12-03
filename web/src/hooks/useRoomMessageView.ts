@@ -5,6 +5,7 @@ import {
   groupMessages,
   type MessageFilter,
 } from "../components/messageView";
+import { mainlineMessages as toMainline } from "../features/room/threadView";
 import type { ActiveRun } from "./roomChatReducer";
 
 export interface UseRoomMessageViewOptions {
@@ -88,13 +89,14 @@ export function useRoomMessageView({
     return map;
   }, [messages]);
 
+  const mainlineMessages = useMemo(() => toMainline(messages), [messages]);
   const visibleMessages = useMemo(
     () =>
-      filterMessages(messages, messageFilter, {
+      filterMessages(mainlineMessages, messageFilter, {
         moderatorId,
         agentId: agentFilter,
       }),
-    [messages, messageFilter, agentFilter, moderatorId],
+    [mainlineMessages, messageFilter, agentFilter, moderatorId],
   );
   const groupedMessages = useMemo(
     () => groupMessages(visibleMessages),
@@ -120,6 +122,7 @@ export function useRoomMessageView({
     resetFilters,
     senderName,
     messageById,
+    mainlineMessages,
     groupedMessages,
     runningRuns,
   };

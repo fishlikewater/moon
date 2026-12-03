@@ -147,4 +147,20 @@ describe("useRoomMessageView", () => {
       result.current.groupedMessages.map((group) => group.message.id),
     ).toEqual([1]);
   });
+
+  it("话题回复不进入主线投影", () => {
+    const { result } = renderView({
+      messages: [
+        message({ id: 1, senderType: "user", senderAgentId: null }),
+        message({ id: 2, seq: 2, threadRootId: 1, content: "话题回复" }),
+        message({ id: 3, seq: 3, senderType: "user", senderAgentId: null }),
+      ],
+    });
+    expect(result.current.mainlineMessages.map((item) => item.id)).toEqual([
+      1, 3,
+    ]);
+    expect(
+      result.current.groupedMessages.map((group) => group.message.id),
+    ).toEqual([1, 3]);
+  });
 });

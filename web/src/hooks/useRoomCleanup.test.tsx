@@ -1,46 +1,29 @@
 // @vitest-environment jsdom
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Message } from "@moon/shared";
 import { useRoomCleanup } from "./useRoomCleanup";
 
 const mocks = vi.hoisted(() => ({
   cleanup: vi.fn(),
+  cleanupPreview: vi.fn(),
 }));
 
 vi.mock("../api/client", () => ({
   api: {
     messages: {
       cleanup: mocks.cleanup,
+      cleanupPreview: mocks.cleanupPreview,
     },
   },
   errorMessage: (cause: unknown) =>
     cause instanceof Error ? cause.message : String(cause),
 }));
 
-function message(overrides: Partial<Message> = {}): Message {
-  return {
-    id: 1,
-    roomId: 1,
-    seq: 1,
-    senderType: "user",
-    senderAgentId: null,
-    status: "final",
-    kind: "reply",
-    runId: null,
-    content: "历史消息",
-    taskId: null,
-    createdAt: 1,
-    ...overrides,
-  };
-}
-
 function renderCleanup() {
   const reloadMessages = vi.fn(async () => {});
   const view = renderHook(() =>
     useRoomCleanup({
       roomId: 1,
-      messages: [message()],
       reloadMessages,
     }),
   );
@@ -49,6 +32,12 @@ function renderCleanup() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.cleanupPreview.mockResolvedValue({
+    deleting: 2,
+    keeping: 1,
+    eligible: 3,
+    hidden: 4,
+  });
   mocks.cleanup.mockResolvedValue({
     deleted: 2,
     hidden: 0,
@@ -62,6 +51,23 @@ afterEach(() => {
 });
 
 describe("useRoomCleanup", () => {
+  it("打开与修改保留数时请求服务端预览", async () => {
+    const { result } = renderCleanup();
+    act(() => {
+      result.current.openCleanup();
+    });
+    await waitFor(() => {
+      expect(mocks.cleanupPreview).toHaveBeenCalledWith(1, 0);
+      expect(result.current.preview.deleting).toBe(2);
+    });
+    act(() => {
+      result.current.changeKeepRecent("3");
+    });
+    await waitFor(() => {
+      expect(mocks.cleanupPreview).toHaveBeenCalledWith(1, 3);
+    });
+  });
+
   it("非法保留数写入错误且不调用 API", async () => {
     const { result } = renderCleanup();
     act(() => {

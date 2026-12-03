@@ -3,14 +3,18 @@
 //! `POST /api/rooms/{id}/messages/cleanup` 同步清理聊天窗口历史，
 //! 返回物理删除数与窗口隐藏数；任务/讨论/委派消息行保留在库中。
 
+use std::collections::HashMap;
+
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::Serialize;
 
-use crate::domain::message::{Message, MessageCleanupResult, MessageReaction};
+use crate::domain::message::{
+    Message, MessageCleanupPreview, MessageCleanupResult, MessageReaction, ThreadMessages,
+};
 use crate::domain::suggestion::RoomSuggestion;
 use crate::error::{AppError, AppResult};
 use crate::routes::parse_json_body;
@@ -24,7 +28,19 @@ pub fn router() -> Router<AppState> {
             get(list_messages).post(post_message),
         )
         .route("/api/rooms/{id}/messages/cleanup", post(cleanup_history))
+        .route(
+            "/api/rooms/{id}/messages/cleanup/preview",
+            get(preview_cleanup),
+        )
         .route("/api/rooms/{id}/suggestion", get(get_suggestion))
+        .route(
+            "/api/rooms/{id}/messages/{message_id}/thread",
+            get(get_thread),
+        )
+        .route(
+            "/api/rooms/{id}/messages/{message_id}",
+            delete(delete_message),
+        )
         .route(
             "/api/rooms/{id}/messages/{message_id}/reactions",
             post(toggle_reaction),
@@ -94,6 +110,38 @@ async fn cleanup_history(
             .history_service
             .cleanup(&id, &parse_json_body(&body)?)
             .await?,
+    ))
+}
+
+async fn preview_cleanup(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+) -> AppResult<Json<MessageCleanupPreview>> {
+    let keep_recent = match query.get("keepRecent") {
+        Some(raw) => raw
+            .parse::<i64>()
+            .map_err(|_| AppError::validation("keepRecent 必须是整数"))?,
+        None => 0,
+    };
+    Ok(Json(
+        state.history_service.preview(&id, keep_recent).await?,
+    ))
+}
+
+async fn get_thread(
+    State(state): State<AppState>,
+    Path((id, message_id)): Path<(String, String)>,
+) -> AppResult<Json<ThreadMessages>> {
+    Ok(Json(state.chat.get_thread(&id, &message_id).await?))
+}
+
+async fn delete_message(
+    State(state): State<AppState>,
+    Path((id, message_id)): Path<(String, String)>,
+) -> AppResult<Json<Message>> {
+    Ok(Json(
+        state.chat.soft_delete_message(&id, &message_id).await?,
     ))
 }
 

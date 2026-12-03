@@ -27,6 +27,7 @@ import type {
   InteractionRequest,
   Message,
   MessageAttachment,
+  MessageCleanupPreview,
   MessageCleanupResult,
   MessageReaction,
   ModelConfig,
@@ -55,6 +56,7 @@ import type {
   TaskPriority,
   TaskStatus,
   TaskTimelineResponse,
+  ThreadMessages,
   UsageSummary,
   WorkflowDefinition,
   WorkflowRun,
@@ -698,6 +700,7 @@ export const api = {
       attachmentIds: number[] = [],
       replyToId: number | null = null,
       idempotencyKey: string | null = null,
+      threadRootId: number | null = null,
     ): Promise<{ userMessage: Message; idempotentReplay?: boolean }> =>
       requestJson<{ userMessage: Message; idempotentReplay?: boolean }>(
         `/api/rooms/${roomId}/messages`,
@@ -708,8 +711,20 @@ export const api = {
             ...(attachmentIds.length === 0 ? {} : { attachmentIds }),
             ...(replyToId === null ? {} : { replyToId }),
             ...(idempotencyKey === null ? {} : { idempotencyKey }),
+            ...(threadRootId === null ? {} : { threadRootId }),
           }),
         },
+      ),
+    /** 话题根与线程回复；不受主线清理水位影响。 */
+    thread: (roomId: number, messageId: number): Promise<ThreadMessages> =>
+      requestJson<ThreadMessages>(
+        `/api/rooms/${roomId}/messages/${messageId}/thread`,
+      ),
+    /** 单条软删；仅纯聊天最终消息，回复与根关系保留。 */
+    remove: (roomId: number, messageId: number): Promise<Message> =>
+      requestJson<Message>(
+        `/api/rooms/${roomId}/messages/${messageId}`,
+        { method: "DELETE" },
       ),
     /** 切换固定调色板内的表情反应，返回该消息的最新反应。 */
     toggleReaction: (
@@ -723,6 +738,14 @@ export const api = {
           method: "POST",
           body: JSON.stringify({ emoji }),
         },
+      ),
+    /** 清理预览：与服务端执行共用 keepRecent 口径。 */
+    cleanupPreview: (
+      roomId: number,
+      keepRecent: number,
+    ): Promise<MessageCleanupPreview> =>
+      requestJson<MessageCleanupPreview>(
+        `/api/rooms/${roomId}/messages/cleanup/preview?keepRecent=${keepRecent}`,
       ),
     /** 清理纯聊天历史；keepRecent=0 表示全部清理。 */
     cleanup: (

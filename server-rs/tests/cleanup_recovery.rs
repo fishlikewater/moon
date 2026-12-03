@@ -44,6 +44,7 @@ async fn append_message(
             run_id: None,
             task_id,
             reply_to_message_id: None,
+            thread_root_id: None,
             discussion: None,
             collaboration: None,
         })
@@ -203,6 +204,7 @@ async fn append_discussion_message(
             run_id: None,
             task_id: None,
             reply_to_message_id: None,
+            thread_root_id: None,
             discussion: Some(MessageDiscussion {
                 discussion_id,
                 round: 1,
@@ -448,6 +450,35 @@ async fn cleanup_rejects_room_with_running_run() {
     assert_eq!(response.body["error"]["code"], "CONSTRAINT_VIOLATION");
 }
 
+#[tokio::test]
+async fn cleanup_preview_rejects_room_with_running_run() {
+    let app = setup().await;
+    let agent = create_agent(&app, "预览保护").await;
+    let agent_id = agent["id"].as_i64().unwrap();
+    let room = create_room(&app, "预览运行房间", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+
+    RunStore::new(app.state.db.clone())
+        .create(CreateRunInput {
+            room_id,
+            agent_id,
+            task_id: None,
+            prompt: "长任务".to_string(),
+            model_id: None,
+            model_price_micros: None,
+        })
+        .await
+        .unwrap();
+
+    let response = get(
+        &app,
+        &format!("/api/rooms/{room_id}/messages/cleanup/preview?keepRecent=0"),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::CONFLICT);
+    assert_eq!(response.body["error"]["code"], "CONSTRAINT_VIOLATION");
+}
+
 async fn create_in_progress_task(app: &common::TestApp, room_id: i64, title: &str) -> i64 {
     let task = post(
         app,
@@ -503,6 +534,7 @@ async fn recovery_marks_residual_state_and_is_idempotent() {
             run_id: Some(run.id),
             task_id: Some(task_id),
             reply_to_message_id: None,
+            thread_root_id: None,
             discussion: None,
             collaboration: None,
         })

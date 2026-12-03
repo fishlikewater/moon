@@ -45,6 +45,10 @@ export interface RoomTimelineProps {
   flashMessageId: number | null;
   onInspectRun: (runId: number) => void;
   onReply: (message: Message) => void;
+  onOpenThread?: (message: Message) => void;
+  onDeleteMessage?: (message: Message) => void;
+  /** 根消息 id → 回复数；缺省时使用消息自带的 threadReplyCount。 */
+  threadReplyCounts?: ReadonlyMap<number, number>;
   onSideChat: (message: Message) => void;
   onCopy: (message: Message) => void;
   onCopyLink: (message: Message) => void;
@@ -81,6 +85,9 @@ export function RoomTimeline({
   flashMessageId,
   onInspectRun,
   onReply,
+  onOpenThread,
+  onDeleteMessage,
+  threadReplyCounts,
   onSideChat,
   onCopy,
   onCopyLink,
@@ -174,6 +181,10 @@ export function RoomTimeline({
           previous,
         );
         const round = message.collaboration?.round ?? null;
+        const threadReplyCount =
+          threadReplyCounts?.get(message.id) ??
+          message.threadReplyCount ??
+          0;
         return (
           <Fragment key={message.id}>
             {showRoundDivider && round !== null && (
@@ -201,6 +212,13 @@ export function RoomTimeline({
               runId={runIdByMessageId[message.id] ?? null}
               onInspectRun={onInspectRun}
               onReply={onReply}
+              onOpenThread={onOpenThread}
+              onDelete={onDeleteMessage}
+              threadReplyCount={threadReplyCount}
+              // 已软删的话题根在主时间线标记为「根消息已删除」，回复仍在面板可读。
+              deletedLabel={
+                threadReplyCount > 0 ? "根消息已删除" : undefined
+              }
               onSideChat={onSideChat}
               onCopy={onCopy}
               onCopyLink={onCopyLink}

@@ -11,7 +11,7 @@ use sqlx::{Row, SqlitePool, Transaction};
 
 use crate::error::AppResult;
 
-pub const LATEST_VERSION: i64 = 42;
+pub const LATEST_VERSION: i64 = 43;
 
 enum Step {
     /// 一段可包含多条语句的 DDL/DML。
@@ -528,7 +528,46 @@ const MIGRATIONS: &[Migration] = &[
             Step::Sql(V42_BACKFILL_NO_MENTION_MODE),
         ],
     },
+    Migration {
+        // v43：话题。messages.thread_root_id 指向根消息；deleted_at 是单条
+        // 软删时间。agent_sessions 增加线程键，active 唯一索引按
+        // COALESCE(thread_root_id, 0) 重建，主线会话仍保持 (room, agent) 唯一。
+        // 两列都不加自引用外键：房间删除会批量删除消息，避免外键顺序阻塞。
+        version: 43,
+        steps: &[
+            Step::AddColumn {
+                table: "messages",
+                column: "thread_root_id",
+                definition: "INTEGER",
+            },
+            Step::AddColumn {
+                table: "messages",
+                column: "deleted_at",
+                definition: "INTEGER",
+            },
+            Step::AddColumn {
+                table: "agent_sessions",
+                column: "thread_root_id",
+                definition: "INTEGER",
+            },
+            Step::Sql(V43_THREAD_INDEXES),
+        ],
+    },
 ];
+
+/// v43：线程查询索引与会话唯一键。
+///
+/// `COALESCE(thread_root_id, 0)` 让主线会话（NULL）与线程会话（正数）在
+/// 同一条部分唯一索引下各自唯一；`DROP INDEX IF EXISTS` 保证迁移可重放。
+const V43_THREAD_INDEXES: &str = r#"
+CREATE INDEX IF NOT EXISTS idx_messages_thread_root
+    ON messages(room_id, thread_root_id, seq);
+
+DROP INDEX IF EXISTS idx_agent_sessions_active;
+CREATE UNIQUE INDEX idx_agent_sessions_active
+    ON agent_sessions(room_id, agent_id, COALESCE(thread_root_id, 0))
+    WHERE status = 'active';
+"#;
 
 /// v42：把旧 reply_mode 映射到 no_mention_mode，可重复执行。
 /// 只提升仍为默认值且旧模式为 moderator 的行，重放不会覆盖新的 all。

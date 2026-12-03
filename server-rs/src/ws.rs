@@ -378,6 +378,9 @@ mod tests {
                 collaboration: None,
                 attachments: Vec::new(),
                 reactions: Vec::new(),
+                thread_root_id: None,
+                deleted_at: None,
+                thread_reply_count: 0,
                 created_at: 1,
             },
         }

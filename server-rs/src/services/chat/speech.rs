@@ -114,6 +114,43 @@ pub(crate) fn plan_mention_speech(
     )
 }
 
+/// 话题 @ 提及：只按提及路由，所有成员（含主持人）走普通聊天选项。
+///
+/// 话题不触发无 @ 广播、讨论/任务/委派协议；运行选项统一带线程根。
+pub(crate) fn plan_thread_speech(
+    agents: Vec<Agent>,
+    instruction: String,
+    trigger_message_id: i64,
+    thread_root_id: i64,
+) -> SpeechPlan {
+    let (paused, active): (Vec<_>, Vec<_>) = agents
+        .into_iter()
+        .partition(|agent| agent.status == AgentStatus::Paused);
+    let mut plan = SpeechPlan::empty(SpeechTrigger::Mention);
+    if !paused.is_empty() {
+        let names = paused
+            .iter()
+            .map(|agent| agent.name.as_str())
+            .collect::<Vec<_>>()
+            .join("、");
+        // 话题内不把暂停提示写进主线；提示留在计划里供调用方记录日志。
+        plan.notices.push(format!("以下成员已暂停，本次 @ 已跳过：{names}"));
+    }
+    plan.turns = active
+        .into_iter()
+        .map(|agent| SpeechTurn {
+            agent,
+            instruction: instruction.clone(),
+            options: RunAgentOptions {
+                source_message_id: Some(trigger_message_id),
+                thread_root_id: Some(thread_root_id),
+                ..RunAgentOptions::default()
+            },
+        })
+        .collect();
+    plan
+}
+
 /// 无 @ 路径：直聊单发、`all` 广播、`mentioned` 空计划或主持人单发。
 pub(crate) fn plan_no_mention_speech(
     room: &Room,

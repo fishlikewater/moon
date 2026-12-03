@@ -194,12 +194,21 @@ const MESSAGE_STATUS_PRIORITY: Record<MessageStatus, number> = {
 /**
  * 同一 id 的两份快照取“更新”的一份：终态优先于 streaming，
  * 同状态取内容更长的一份（流式增量只会增长）。
+ *
+ * 软删以清空正文表达，长度比较会丢弃删除状态：删除副本优先覆盖
+ * 未删除副本，且删除状态不被更长的未删除副本“复活”。
  */
 function pickNewerMessage(left: Message, right: Message): Message {
   const leftPriority = MESSAGE_STATUS_PRIORITY[left.status];
   const rightPriority = MESSAGE_STATUS_PRIORITY[right.status];
   if (leftPriority !== rightPriority) {
     return rightPriority > leftPriority ? right : left;
+  }
+  if (right.deletedAt != null && left.deletedAt == null) {
+    return right;
+  }
+  if (left.deletedAt != null && right.deletedAt == null) {
+    return left;
   }
   return right.content.length >= left.content.length ? right : left;
 }
@@ -499,6 +508,7 @@ function applyEvent(
   }
 
   if (event.type === "run_started") {
+    const threadRun = event.message.threadRootId != null;
     return {
       state: {
         ...state,
@@ -520,10 +530,14 @@ function applyEvent(
           ...state.activitiesByRun,
           [event.runId]: [],
         },
-        announcement: "成员开始回复",
-        // 用户发出了新消息：旧建议与暂存的补拉建议都已过期。
-        suggestion: null,
-        pendingSuggestion: null,
+        // 话题运行不进入主线播报，也不清掉主线的建议。
+        ...(threadRun
+          ? {}
+          : {
+              announcement: "成员开始回复",
+              suggestion: null,
+              pendingSuggestion: null,
+            }),
       },
       effects: [{ kind: "refresh", target: "queue" }],
     };
@@ -602,12 +616,15 @@ function applyEvent(
 
   if (event.message.kind === "reply") {
     // 用户/系统/成员的任何 final reply 都会进入历史，统一刷新估算。
+    // 话题回复只进入本地消息表供检查器派生，不增加主线未读/播报。
     if (event.message.senderType === "agent") {
-      next = {
-        ...next,
-        announcement: "成员回复已完成",
-        unseenCount: atBottom ? next.unseenCount : next.unseenCount + 1,
-      };
+      if (event.message.threadRootId == null) {
+        next = {
+          ...next,
+          announcement: "成员回复已完成",
+          unseenCount: atBottom ? next.unseenCount : next.unseenCount + 1,
+        };
+      }
     }
     return {
       state: {

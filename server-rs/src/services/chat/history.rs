@@ -11,27 +11,52 @@ impl ChatService {
         agent: &Agent,
         session: Option<&SessionHistoryState>,
         skip_room_context: bool,
+        thread_root_id: Option<i64>,
     ) -> AppResult<LoadedHistory> {
         if skip_room_context {
             return Ok(LoadedHistory::default());
         }
 
         let Some(session) = session else {
-            // 未开启复用：保持原有「每次独立会话、带最近房间历史」行为。
+            // 未开启复用：保持原有「每次独立会话、带最近历史」行为。
+            let recent = match thread_root_id {
+                Some(root_id) => self.messages.list_thread(root_id).await?,
+                None => self.messages.list_by_room(room_id).await?,
+            };
             return Ok(LoadedHistory {
-                recent: context_messages(&self.messages.list_by_room(room_id).await?),
+                recent: context_messages(&recent),
                 ..LoadedHistory::default()
             });
         };
 
         let snapshot_max = self.messages.max_id(room_id).await?;
         let mut messages = if session.has_harness_session {
-            self.messages
-                .list_after_id(room_id, session.last_context_message_id, snapshot_max)
-                .await?
+            match thread_root_id {
+                Some(root_id) => {
+                    self.messages
+                        .list_thread_after_id(
+                            root_id,
+                            session.last_context_message_id,
+                            snapshot_max,
+                        )
+                        .await?
+                }
+                None => {
+                    self.messages
+                        .list_after_id(
+                            room_id,
+                            session.last_context_message_id,
+                            snapshot_max,
+                        )
+                        .await?
+                }
+            }
         } else {
             // 新建会话（或切换 harness 后的新会话）：注入最近历史作为 bootstrap。
-            self.messages.list_by_room(room_id).await?
+            match thread_root_id {
+                Some(root_id) => self.messages.list_thread(root_id).await?,
+                None => self.messages.list_by_room(room_id).await?,
+            }
         };
         messages = context_messages(&messages);
         if session.has_harness_session {
@@ -265,7 +290,12 @@ impl ChatService {
             lines.push(String::new());
         }
         lines.push(format!(
-            "房间最近对话（按时间顺序，最多 {CONTEXT_MAX_MESSAGES} 条）："
+            "{}（按时间顺序，最多 {CONTEXT_MAX_MESSAGES} 条）：",
+            if options.thread_root_id.is_some() {
+                "话题最近对话（根消息与话题内消息）"
+            } else {
+                "房间最近对话"
+            }
         ));
         if context.compressed > 0 || context.omitted > 0 {
             lines.push(format!(
@@ -392,7 +422,7 @@ impl ChatService {
             None
         };
         let loaded = self
-            .load_history(room_id, &agent, session_state.as_ref(), false)
+            .load_history(room_id, &agent, session_state.as_ref(), false, None)
             .await?;
         let envelope = build_context_envelope(&room, &agent, &members, &loaded.recent, true);
         let envelope_chars = envelope.chars().count();
