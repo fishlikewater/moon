@@ -71,6 +71,7 @@ describe("activeSection", () => {
 
   it("模型排在 Harness 之前，其余顺序不变", () => {
     expect(SHELL_NAV_ITEMS.map((item) => item.section)).toEqual([
+      "inbox",
       "models",
       "harnesses",
       "agents",
@@ -82,11 +83,16 @@ describe("activeSection", () => {
       "settings",
     ]);
     expect(SHELL_NAV_ITEMS[0]).toEqual({
+      section: "inbox",
+      to: "/inbox",
+      label: "收件箱",
+    });
+    expect(SHELL_NAV_ITEMS[1]).toEqual({
       section: "models",
       to: "/models",
       label: "模型",
     });
-    expect(SHELL_NAV_ITEMS[1]).toEqual({
+    expect(SHELL_NAV_ITEMS[2]).toEqual({
       section: "harnesses",
       to: "/harnesses",
       label: "Harness",

@@ -17,8 +17,9 @@ const stylesDir = path.dirname(fileURLToPath(import.meta.url));
 // R3-5 新增分工步骤卡样式并清理成员 chip 孤儿样式，基线随之更新。
 // A4-1 新增无主审批卡片样式，基线随之更新。
 // A4-2 新增房间状态徽标样式，基线随之更新。
+// A4-3 新增收件箱页面样式，基线随之更新。
 const baselineSha256 =
-  "983b6db6aceaea24a7a919af99f632d2d962567f7f92361ea49ea9c1b70780a9";
+  "b2c2dcde50d4e93a91e2953e5c19c986b3344fd905d1f8cb0069463abd68130c";
 
 function normalize(value: string): string {
   return value.replace(/\r\n/g, "\n");

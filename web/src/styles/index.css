@@ -15,6 +15,7 @@
 @import "./components/ui.css";
 @import "./pages/agents.css";
 @import "./pages/rooms.css";
+@import "./pages/inbox.css";
 @import "./pages/chat/layout.css";
 @import "./pages/chat/sidebar.css";
 @import "./pages/room-settings.css";

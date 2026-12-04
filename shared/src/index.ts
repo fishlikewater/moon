@@ -548,6 +548,54 @@ export interface RoomOverview {
   lastReadSeq: number;
 }
 
+/** 收件箱原因；服务端派生，前端不推断。 */
+export type InboxReason = "approval" | "question" | "failed" | "running" | "unread";
+
+/** 收件箱分区：「现在该谁动」。 */
+export type InboxSection = "needs_you" | "running" | "snoozed" | "done";
+
+/** 收件箱里交互项的源状态。 */
+export type InboxInteractionStatus =
+  | "pending"
+  | "resolved"
+  | "cancelled"
+  | "expired"
+  | "orphaned"
+  | "abandoned";
+
+/** `GET /api/inbox` 的单项；`key` 是 done/snooze 的动作键。 */
+export interface InboxItem {
+  key: string;
+  roomId: number;
+  roomName: string;
+  agentId: number | null;
+  agentName: string | null;
+  reason: InboxReason;
+  section: InboxSection;
+  createdAt: number;
+  unreadCount: number;
+  interactionId: number | null;
+  interactionStatus: InboxInteractionStatus | null;
+  runId: number | null;
+  snoozedUntil: number | null;
+}
+
+/** 四分区计数；侧栏只消费 `needsYou`。 */
+export interface InboxCounts {
+  needsYou: number;
+  running: number;
+  snoozed: number;
+  done: number;
+}
+
+export interface InboxResponse {
+  items: InboxItem[];
+  counts: InboxCounts;
+}
+
+/** 稍后处理的三档时长；v1 不支持自定义日期。 */
+export type SnoozeUntil = "1h" | "tomorrow" | "next_week";
+
 /** 房间讨论轮数上限的合法范围与默认值。 */
 export const MIN_ROOM_DISCUSSION_ROUNDS = 1;
 export const MAX_ROOM_DISCUSSION_ROUNDS = 50;

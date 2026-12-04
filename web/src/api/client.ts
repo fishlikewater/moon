@@ -24,6 +24,12 @@ import type {
   HarnessCapabilityList,
   HarnessKind,
   HarnessModelCatalog,
+  InboxCounts,
+  InboxItem,
+  InboxResponse,
+  InboxReason,
+  InboxSection,
+  SnoozeUntil,
   InteractionRecord,
   InteractionRequest,
   InteractionStatus,
@@ -543,6 +549,24 @@ export const api = {
       }),
     remove: (id: number): Promise<void> =>
       requestJson<void>(`/api/api-providers/${id}`, { method: "DELETE" }),
+  },
+  inbox: {
+    /** 完整收件箱；服务端已按分区排序。 */
+    list: (): Promise<InboxResponse> => requestJson<InboxResponse>("/api/inbox"),
+    /** 侧栏只需要计数，避免轮询整份列表。 */
+    counts: (): Promise<InboxCounts> =>
+      requestJson<InboxCounts>("/api/inbox/counts"),
+    /** 标记完成；只写覆盖状态。 */
+    done: (key: string): Promise<InboxItem> =>
+      requestJson<InboxItem>(`/api/inbox/${encodeURIComponent(key)}/done`, {
+        method: "POST",
+      }),
+    /** 稍后处理；到点后自动回原分区。 */
+    snooze: (key: string, until: SnoozeUntil): Promise<InboxItem> =>
+      requestJson<InboxItem>(`/api/inbox/${encodeURIComponent(key)}/snooze`, {
+        method: "POST",
+        body: JSON.stringify({ until }),
+      }),
   },
   rooms: {
     /** 默认只拉普通房间；kind=direct 拉直聊列表。 */

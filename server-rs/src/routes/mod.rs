@@ -11,6 +11,7 @@ pub mod custom_harnesses;
 pub mod discussions;
 pub mod files;
 pub mod harnesses;
+pub mod inbox;
 pub mod messages;
 pub mod orchestration;
 pub mod remote;

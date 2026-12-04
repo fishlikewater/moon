@@ -5,6 +5,7 @@
  */
 
 export type ShellSection =
+  | "inbox"
   | "models"
   | "harnesses"
   | "agents"
@@ -22,6 +23,7 @@ export interface ShellNavItem {
 }
 
 export const SHELL_NAV_ITEMS: readonly ShellNavItem[] = [
+  { section: "inbox", to: "/inbox", label: "收件箱" },
   { section: "models", to: "/models", label: "模型" },
   { section: "harnesses", to: "/harnesses", label: "Harness" },
   { section: "agents", to: "/agents", label: "智能体" },
@@ -38,6 +40,9 @@ export const SIDEBAR_DIRECTS_COLLAPSED_KEY = "moon.sidebar.directs.collapsed";
 
 /** 把当前路径归到唯一导航分组；未知路径按默认首页处理。 */
 export function activeSection(pathname: string): ShellSection {
+  if (pathname.startsWith("/inbox")) {
+    return "inbox";
+  }
   if (pathname.startsWith("/models")) {
     return "models";
   }

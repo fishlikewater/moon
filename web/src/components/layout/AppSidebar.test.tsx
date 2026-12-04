@@ -14,6 +14,7 @@ const summary: NavSummary = {
   roomCount: 1,
   recentRooms: [],
   roomOverviews: {},
+  inboxNeedsYou: null,
 };
 
 function room(id: number, name: string): Room {
@@ -173,6 +174,7 @@ describe("AppSidebar", () => {
         roomCount: 2,
         recentRooms: [room(7, "搜索方案"), room(8, "发布检查")],
         roomOverviews: {},
+        inboxNeedsYou: null,
       },
     });
 
@@ -183,11 +185,17 @@ describe("AppSidebar", () => {
 
   it("计数不可用时显示破折号", () => {
     const html = render("/agents", {
-      summary: { agentCount: null, roomCount: null, recentRooms: [], roomOverviews: {} },
+      summary: {
+        agentCount: null,
+        roomCount: null,
+        recentRooms: [],
+        roomOverviews: {},
+        inboxNeedsYou: null,
+      },
     });
 
     expect(html).toContain("数量不可用");
-    expect((html.match(/>—<\/span>/g) ?? []).length).toBe(2);
+    expect((html.match(/>—<\/span>/g) ?? []).length).toBe(3);
     expect(html).toContain("房间数据不可用");
   });
 
@@ -247,6 +255,7 @@ describe("AppSidebar", () => {
             lastReadSeq: 2,
           },
         },
+        inboxNeedsYou: null,
       },
     });
 
@@ -292,5 +301,26 @@ describe("AppSidebar", () => {
     });
     expect(running).toContain("进行中");
     expect(running).toContain("room-status-badge--running");
+  });
+
+  it("收件箱导航显示需要你数并按 99+ 截断", () => {
+    const anchor = (html: string) =>
+      html.match(/<a[^>]*href="\/inbox"[^>]*>[\s\S]*?<\/a>/)?.[0] ?? "";
+
+    const three = anchor(
+      render("/agents", { summary: { ...summary, inboxNeedsYou: 3 } }),
+    );
+    expect(three).toContain("收件箱");
+    expect(three).toContain(">3<");
+
+    const capped = anchor(
+      render("/agents", { summary: { ...summary, inboxNeedsYou: 120 } }),
+    );
+    expect(capped).toContain("99+");
+
+    const unavailable = anchor(
+      render("/agents", { summary: { ...summary, inboxNeedsYou: null } }),
+    );
+    expect(unavailable).toContain("—");
   });
 });

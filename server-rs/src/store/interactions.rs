@@ -22,6 +22,19 @@ pub struct RoomInteractionCounts {
     pub orphaned: i64,
 }
 
+/// 收件箱派生用的交互行：只带展示与分区需要的字段。
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct InteractionInboxRow {
+    pub id: i64,
+    pub room_id: i64,
+    pub run_id: i64,
+    pub agent_id: Option<i64>,
+    pub kind: String,
+    pub status: String,
+    pub created_at: i64,
+    pub resolved_at: Option<i64>,
+}
+
 #[derive(Debug, Clone, sqlx::FromRow)]
 struct InteractionRow {
     id: i64,
@@ -230,6 +243,42 @@ impl InteractionStore {
         .await?)
     }
 
+    /// 跨房间待处理与无主交互；收件箱「需要你」按创建时间正序。
+    pub async fn list_open(&self) -> AppResult<Vec<InteractionInboxRow>> {
+        Ok(sqlx::query_as::<_, InteractionInboxRow>(
+            "SELECT i.id, i.room_id, i.run_id, r.agent_id AS agent_id, i.kind,
+                    i.status, i.created_at, i.resolved_at
+               FROM interactions i
+               LEFT JOIN agent_runs r ON r.id = i.run_id
+              WHERE i.status IN ('pending', 'orphaned')
+              ORDER BY i.created_at ASC, i.id ASC",
+        )
+        .fetch_all(self.pool())
+        .await?)
+    }
+
+    /// 最近进入未答终态的交互；收件箱「已处理」按解决时间倒序。
+    pub async fn list_terminal_recent(
+        &self,
+        limit: i64,
+    ) -> AppResult<Vec<InteractionInboxRow>> {
+        if limit <= 0 {
+            return Ok(Vec::new());
+        }
+        Ok(sqlx::query_as::<_, InteractionInboxRow>(
+            "SELECT i.id, i.room_id, i.run_id, r.agent_id AS agent_id, i.kind,
+                    i.status, i.created_at, i.resolved_at
+               FROM interactions i
+               LEFT JOIN agent_runs r ON r.id = i.run_id
+              WHERE i.status IN ('expired', 'cancelled', 'abandoned')
+              ORDER BY COALESCE(i.resolved_at, i.created_at) DESC, i.id DESC
+              LIMIT ?",
+        )
+        .bind(limit)
+        .fetch_all(self.pool())
+        .await?)
+    }
+
     /// 按行 id 读取单条记录。
     pub async fn get(
         &self,
@@ -429,5 +478,50 @@ mod tests {
         assert_eq!(orphaned.len(), 1);
         assert_eq!(orphaned[0].request.id, "req-1");
         assert!(store.list(1, &[]).await.expect("empty filter").is_empty());
+    }
+
+    #[tokio::test]
+    async fn inbox_queries_split_open_and_terminal() {
+        let store = store().await;
+        let first = store
+            .insert_pending(1, 1, &request("req-1"))
+            .await
+            .expect("first");
+        let second = store
+            .insert_pending(1, 1, &request("req-2"))
+            .await
+            .expect("second");
+        let third = store
+            .insert_pending(1, 1, &request("req-3"))
+            .await
+            .expect("third");
+        for (id, created_at) in [(first, 200), (second, 100), (third, 300)] {
+            sqlx::query("UPDATE interactions SET created_at = ? WHERE id = ?")
+                .bind(created_at)
+                .bind(id)
+                .execute(store.pool())
+                .await
+                .expect("created_at");
+        }
+        store.mark_expired(third).await.expect("expire third");
+
+        let open = store.list_open().await.expect("open");
+        assert_eq!(
+            open.iter().map(|row| row.id).collect::<Vec<_>>(),
+            vec![second, first],
+            "待处理按创建时间正序，终态不进入"
+        );
+        assert!(open.iter().all(|row| row.status == "pending"));
+        assert!(open.iter().all(|row| row.room_id == 1 && row.run_id == 1));
+
+        let terminal = store.list_terminal_recent(10).await.expect("terminal");
+        assert_eq!(terminal.len(), 1);
+        assert_eq!(terminal[0].id, third);
+        assert_eq!(terminal[0].status, "expired");
+        assert!(store
+            .list_terminal_recent(0)
+            .await
+            .expect("zero limit")
+            .is_empty());
     }
 }

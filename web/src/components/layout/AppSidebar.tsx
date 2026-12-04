@@ -332,6 +332,9 @@ function CloseIcon() {
 }
 
 function countFor(section: ShellSection, summary: NavSummary): number | null {
+  if (section === "inbox") {
+    return summary.inboxNeedsYou;
+  }
   if (section === "agents") {
     return summary.agentCount;
   }
@@ -526,7 +529,9 @@ export function AppSidebar({
         {SHELL_NAV_ITEMS.map((item) => {
           const count = countFor(item.section, summary);
           const showsCount =
-            item.section === "agents" || item.section === "rooms";
+            item.section === "agents" ||
+            item.section === "rooms" ||
+            item.section === "inbox";
           return (
             <NavLink
               key={item.section}
@@ -544,7 +549,11 @@ export function AppSidebar({
                   className="app-nav-count"
                   aria-label={count === null ? "数量不可用" : `${count} 项`}
                 >
-                  {count === null ? "—" : count}
+                  {count === null
+                    ? "—"
+                    : item.section === "inbox" && count > 99
+                      ? "99+"
+                      : count}
                 </span>
               )}
             </NavLink>

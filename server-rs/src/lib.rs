@@ -47,6 +47,7 @@ use crate::services::chat::{BroadcastFn, ChatService, ChatServiceOptions};
 use crate::services::collaborations::CollaborationService;
 use crate::services::custom_harnesses::CustomHarnessService;
 use crate::services::discussion::DiscussionService;
+use crate::services::inbox::InboxService;
 use crate::services::interactions::InteractionHub;
 use crate::services::orchestrator::{OrchestratorEngine, PauseControl};
 use crate::services::reactions::ReactionService;
@@ -70,9 +71,9 @@ use crate::services::workflows::WorkflowService;
 use crate::static_web::StaticAssets;
 use crate::store::{
     AgentStore, ApiProviderStore, AttachmentStore, CollaborationStore, CustomHarnessStore,
-    DiscussionStore, InteractionStore, MessageStore, ModelPriceStore, QueueStore, ReadStateStore,
-    RemoteDeviceStore, RoomStore, RunStore, RoutineStore, SessionStore, SettingsStore, TaskStore,
-    WebhookStore, WorkflowStore, WorkflowTriggerStore,
+    DiscussionStore, InboxStateStore, InteractionStore, MessageStore, ModelPriceStore, QueueStore,
+    ReadStateStore, RemoteDeviceStore, RoomStore, RunStore, RoutineStore, SessionStore,
+    SettingsStore, TaskStore, WebhookStore, WorkflowStore, WorkflowTriggerStore,
 };
 use crate::ws::RoomSocketHub;
 
@@ -84,6 +85,8 @@ pub struct AppState {
     /// 智能体工作方法与长期记忆的文件读写。
     pub agent_profile_service: Arc<AgentProfileService>,
     pub room_service: Arc<RoomService>,
+    /// 跨房间收件箱：派生待办、done/snooze 覆盖与计数。
+    pub inbox_service: Arc<InboxService>,
     /// 成员级例行任务的 CRUD 与直聊绑定。
     pub routine_service: Arc<RoutineService>,
     pub session_service: Arc<SessionService>,
@@ -215,6 +218,15 @@ impl AppState {
             room_store.clone(),
         ));
         let interaction_store = InteractionStore::new(db.clone());
+        let inbox_state_store = InboxStateStore::new(db.clone());
+        let inbox_service = Arc::new(InboxService::new(
+            room_store.clone(),
+            agent_store.clone(),
+            interaction_store.clone(),
+            run_store.clone(),
+            read_state_store.clone(),
+            inbox_state_store,
+        ));
         let room_service = Arc::new(RoomService::new(
             room_store.clone(),
             message_store.clone(),
@@ -438,6 +450,7 @@ impl AppState {
             pause_control,
             agent_builder_service,
             room_store,
+            inbox_service,
             queue,
             custom_harness_store,
             custom_harness_service,
@@ -479,6 +492,7 @@ pub fn build_app(state: AppState) -> Router {
         .merge(routes::custom_harnesses::router())
         .merge(routes::api_providers::router())
         .merge(routes::rooms::router())
+        .merge(routes::inbox::router())
         .merge(routes::messages::router())
         .merge(routes::attachments::router())
         .merge(routes::files::router())

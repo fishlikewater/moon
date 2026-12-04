@@ -1229,3 +1229,62 @@ async fn v46_creates_room_read_state_with_composite_primary_key() {
     assert_eq!(rebuilt, 0);
     db.close().await;
 }
+
+/// v47：收件箱覆盖状态主键、状态 CHECK 与旧库升级。
+#[tokio::test]
+async fn v47_creates_inbox_state_with_status_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("inbox-state.db");
+    let db = Db::open(&path).await.unwrap();
+
+    let columns: Vec<(String, i64)> = sqlx::query("PRAGMA table_info(inbox_state)")
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| (row.get::<String, _>("name"), row.get::<i64, _>("pk")))
+        .collect();
+    for column in ["item_key", "status", "snoozed_until", "updated_at"] {
+        assert!(
+            columns.iter().any(|(name, _)| name == column),
+            "v47 应包含 inbox_state.{column}：{columns:?}"
+        );
+    }
+    let primary_key: Vec<(String, i64)> = columns
+        .into_iter()
+        .filter(|(_, pk)| *pk > 0)
+        .collect();
+    assert_eq!(primary_key.len(), 1, "主键应为 item_key");
+    assert_eq!(primary_key[0].0, "item_key");
+
+    sqlx::query(
+        "INSERT INTO inbox_state (item_key, status, snoozed_until, updated_at)
+         VALUES ('interaction:1', 'done', NULL, 1)",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    let invalid = sqlx::query(
+        "INSERT INTO inbox_state (item_key, status, snoozed_until, updated_at)
+         VALUES ('bad', 'unknown', NULL, 1)",
+    )
+    .execute(db.pool())
+    .await;
+    assert!(invalid.is_err(), "非法 status 必须被 CHECK 拒绝");
+
+    // 回退到 v46 并删表，模拟旧库升级；重开必须重建表。
+    sqlx::raw_sql("DROP TABLE inbox_state; PRAGMA user_version = 46;")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    db.close().await;
+
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+    let rebuilt: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM inbox_state")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(rebuilt, 0);
+    db.close().await;
+}

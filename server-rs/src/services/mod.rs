@@ -17,6 +17,7 @@ pub mod files;
 pub mod harness_binaries;
 pub mod harness_capabilities;
 pub mod harness_models;
+pub mod inbox;
 pub mod interactions;
 pub mod message_artifacts;
 pub mod model_fallback;

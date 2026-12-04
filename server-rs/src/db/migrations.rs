@@ -11,7 +11,7 @@ use sqlx::{Row, SqlitePool, Transaction};
 
 use crate::error::AppResult;
 
-pub const LATEST_VERSION: i64 = 46;
+pub const LATEST_VERSION: i64 = 47;
 
 enum Step {
     /// 一段可包含多条语句的 DDL/DML。
@@ -602,6 +602,11 @@ const MIGRATIONS: &[Migration] = &[
         // v46：房间读位；以消息 id 为权威，seq 仅用于展示。
         version: 46,
         steps: &[Step::Sql(V46_ROOM_READ_STATE)],
+    },
+    Migration {
+        // v47：收件箱覆盖状态；只存 done/snoozed，不改源数据。
+        version: 47,
+        steps: &[Step::Sql(V47_INBOX_STATE)],
     },
 ];
 
@@ -1240,5 +1245,15 @@ CREATE TABLE IF NOT EXISTS room_read_state (
   last_read_message_id INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (room_id, principal)
+);
+"#;
+
+/// v47：收件箱覆盖状态；done 隐藏源项，snoozed 到期后自动回原分区。
+const V47_INBOX_STATE: &str = r#"
+CREATE TABLE IF NOT EXISTS inbox_state (
+  item_key TEXT PRIMARY KEY,
+  status TEXT NOT NULL CHECK (status IN ('done','snoozed')),
+  snoozed_until INTEGER,
+  updated_at INTEGER NOT NULL
 );
 "#;

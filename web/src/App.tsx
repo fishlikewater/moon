@@ -22,6 +22,7 @@ import { isDesktopShell } from "./desktopShell";
 import { useTheme } from "./useTheme";
 import AgentBuilderPage from "./pages/AgentBuilderPage";
 import HarnessesPage from "./pages/HarnessesPage";
+import InboxPage from "./pages/InboxPage";
 import ModelsPage from "./pages/ModelsPage";
 import RoomPage from "./pages/RoomPage";
 import RoomsPage from "./pages/RoomsPage";
@@ -563,6 +564,7 @@ function AppShell() {
           <UpdateBanner />
           <Routes>
             <Route path="/" element={<Navigate to="/agents" replace />} />
+            <Route path="/inbox" element={<InboxPage />} />
             <Route path="/agents" element={<AgentsPage />} />
             <Route path="/agents/builder" element={<AgentBuilderPage />} />
             <Route

@@ -1,6 +1,25 @@
+// @vitest-environment jsdom
+import { act, renderHook } from "@testing-library/react";
 import type { Agent, Room } from "@moon/shared";
-import { describe, expect, it } from "vitest";
-import { loadNavSummary } from "./useNavSummary";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api } from "./api/client";
+import {
+  loadNavSummary,
+  NAV_SUMMARY_REFRESH_MS,
+  useNavSummary,
+} from "./useNavSummary";
+
+vi.mock("./api/client", () => ({
+  api: {
+    agents: { list: vi.fn() },
+    rooms: { list: vi.fn(), overview: vi.fn() },
+    inbox: { counts: vi.fn() },
+  },
+}));
+
+afterEach(() => {
+  vi.clearAllMocks();
+});
 
 function agent(id: number): Agent {
   return {
@@ -33,6 +52,8 @@ function room(id: number, createdAt: number): Room {
   };
 }
 
+const emptyCounts = { needsYou: 0, running: 0, snoozed: 0, done: 0 };
+
 describe("loadNavSummary", () => {
   it("局部失败只影响对应区块", async () => {
     const summary = await loadNavSummary({
@@ -41,6 +62,7 @@ describe("loadNavSummary", () => {
         throw new Error("offline");
       },
       getOverview: async () => [],
+      getInboxCounts: async () => ({ needsYou: 0, running: 0, snoozed: 0, done: 0 }),
     });
 
     expect(summary.agentCount).toBe(3);
@@ -63,6 +85,7 @@ describe("loadNavSummary", () => {
       listAgents: async () => [agent(1)],
       listRooms: async () => rooms,
       getOverview: async () => [],
+      getInboxCounts: async () => ({ needsYou: 0, running: 0, snoozed: 0, done: 0 }),
     });
 
     expect(summary.roomCount).toBe(7);
@@ -76,6 +99,7 @@ describe("loadNavSummary", () => {
       },
       listRooms: async () => [room(1, 1)],
       getOverview: async () => [],
+      getInboxCounts: async () => ({ needsYou: 0, running: 0, snoozed: 0, done: 0 }),
     });
 
     expect(summary.agentCount).toBeNull();
@@ -96,6 +120,7 @@ describe("loadNavSummary", () => {
       listAgents: async () => [agent(1)],
       listRooms: async () => [room(4, 20)],
       getOverview: async () => [entry],
+      getInboxCounts: async () => ({ needsYou: 0, running: 0, snoozed: 0, done: 0 }),
     });
     expect(summary.roomOverviews[4]).toEqual(entry);
 
@@ -105,8 +130,81 @@ describe("loadNavSummary", () => {
       getOverview: async () => {
         throw new Error("offline");
       },
+      getInboxCounts: async () => ({ needsYou: 0, running: 0, snoozed: 0, done: 0 }),
     });
     expect(failed.roomCount).toBe(1);
     expect(failed.roomOverviews).toEqual({});
+  });
+
+  it("收件箱计数映射 needsYou，失败时为 null", async () => {
+    const summary = await loadNavSummary({
+      listAgents: async () => [agent(1)],
+      listRooms: async () => [room(1, 1)],
+      getOverview: async () => [],
+      getInboxCounts: async () => ({ needsYou: 7, running: 2, snoozed: 1, done: 3 }),
+    });
+    expect(summary.inboxNeedsYou).toBe(7);
+
+    const failed = await loadNavSummary({
+      listAgents: async () => [agent(1)],
+      listRooms: async () => [room(1, 1)],
+      getOverview: async () => [],
+      getInboxCounts: async () => {
+        throw new Error("offline");
+      },
+    });
+    expect(failed.inboxNeedsYou).toBeNull();
+    expect(failed.agentCount).toBe(1);
+  });
+});
+
+const emptyInboxCounts = { needsYou: 0, running: 0, snoozed: 0, done: 0 };
+
+describe("useNavSummary 轮询", () => {
+  it("每 30 秒只刷新收件箱计数，失败保留旧值", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(api.agents.list).mockResolvedValue([agent(1)]);
+      vi.mocked(api.rooms.list).mockResolvedValue([room(1, 1)]);
+      vi.mocked(api.rooms.overview).mockResolvedValue([]);
+      vi.mocked(api.inbox.counts).mockResolvedValue({
+        ...emptyInboxCounts,
+        needsYou: 5,
+      });
+
+      const { result, unmount } = renderHook(() => useNavSummary("/agents"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(result.current.inboxNeedsYou).toBe(5);
+      expect(result.current.agentCount).toBe(1);
+
+      vi.mocked(api.inbox.counts).mockResolvedValue({
+        needsYou: 9,
+        running: 1,
+        snoozed: 0,
+        done: 0,
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(NAV_SUMMARY_REFRESH_MS - 1);
+      });
+      expect(result.current.inboxNeedsYou).toBe(5);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(result.current.inboxNeedsYou).toBe(9);
+      expect(api.agents.list).toHaveBeenCalledTimes(1);
+
+      vi.mocked(api.inbox.counts).mockRejectedValue(new Error("offline"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(NAV_SUMMARY_REFRESH_MS);
+      });
+      expect(result.current.inboxNeedsYou).toBe(9);
+
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

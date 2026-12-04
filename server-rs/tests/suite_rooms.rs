@@ -49,3 +49,6 @@ mod cleanup_recovery;
 
 #[path = "cases/read_state_api.rs"]
 mod read_state_api;
+
+#[path = "cases/inbox_api.rs"]
+mod inbox_api;

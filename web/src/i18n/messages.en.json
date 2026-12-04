@@ -1405,5 +1405,21 @@
   "等待应答": "Waiting for a response",
   "处理失败": "Action failed",
   "需要你": "Needs you",
-  "未读 {0}": "{0} unread"
+  "未读 {0}": "{0} unread",
+  "收件箱": "Inbox",
+  "按「现在该谁动」汇总跨房间待办；完成与稍后只影响收件箱显示。": "Cross-room tasks grouped by who should act now; done and snooze only affect the inbox view.",
+  "现在没有需要你处理的事项": "Nothing needs your attention",
+  "没有进行中的运行": "No runs in progress",
+  "稍后处理": "Snoozed",
+  "没有稍后处理的项": "No snoozed items",
+  "已处理": "Done",
+  "还没有已处理记录": "No processed items yet",
+  "待回答": "Awaiting answer",
+  "未读": "Unread",
+  "去处理": "Handle",
+  "稍后": "Later",
+  "1 小时": "1 hour",
+  "明天": "Tomorrow",
+  "下周": "Next week",
+  "打开": "Open"
 }
