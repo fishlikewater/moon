@@ -55,3 +55,6 @@ mod inbox_api;
 
 #[path = "cases/rooms_archive.rs"]
 mod rooms_archive;
+
+#[path = "cases/notifications_api.rs"]
+mod notifications_api;

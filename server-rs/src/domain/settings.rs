@@ -27,6 +27,11 @@ pub const DEFAULT_REMOTE_ACCESS_ENABLED: bool = false;
 pub const DEFAULT_REMOTE_ACCESS_PORT: i64 = 8443;
 /// 「建议下一提示」默认关闭。
 pub const DEFAULT_SUGGEST_NEXT_PROMPT_ENABLED: bool = false;
+/// 通知默认开启：运行成功结束、失败、待处理交互与桌面系统通知。
+pub const DEFAULT_NOTIFY_RUN_FINISHED: bool = true;
+pub const DEFAULT_NOTIFY_RUN_FAILED: bool = true;
+pub const DEFAULT_NOTIFY_NEEDS_YOU: bool = true;
+pub const DEFAULT_NOTIFY_DESKTOP_ENABLED: bool = true;
 /// 建议模型 id 最大长度。
 pub const MAX_SUGGESTION_MODEL_ID_CHARS: usize = 128;
 /// 远程端口下界：避免占用系统保留端口。
@@ -45,7 +50,7 @@ pub const MAX_ATTACHMENT_MAX_FILES_PER_MESSAGE: i64 = 20;
 pub const MIN_RUN_TIMEOUT_SECS: i64 = 60;
 pub const MAX_RUN_TIMEOUT_SECS: i64 = 86_400;
 
-pub const SETTINGS_KEYS: [&str; 14] = [
+pub const SETTINGS_KEYS: [&str; 18] = [
     "defaultRoomPermissionMode",
     "defaultRoomDiscussionRounds",
     "contextCompressionEnabled",
@@ -60,6 +65,10 @@ pub const SETTINGS_KEYS: [&str; 14] = [
     "suggestNextPromptEnabled",
     "suggestNextPromptProviderId",
     "suggestNextPromptModelId",
+    "notifyRunFinished",
+    "notifyRunFailed",
+    "notifyNeedsYou",
+    "notifyDesktopEnabled",
 ];
 
 /// harness 可执行文件覆盖路径的最大长度。
@@ -91,6 +100,14 @@ pub struct AppSettings {
     pub suggest_next_prompt_provider_id: i64,
     /// 生成建议使用的模型 id；空串表示未选择。
     pub suggest_next_prompt_model_id: String,
+    /// 运行成功结束是否提示。
+    pub notify_run_finished: bool,
+    /// 运行失败是否提示。
+    pub notify_run_failed: bool,
+    /// 待处理交互是否提示。
+    pub notify_needs_you: bool,
+    /// 是否同时发送桌面系统通知。
+    pub notify_desktop_enabled: bool,
 }
 
 impl Default for AppSettings {
@@ -110,6 +127,10 @@ impl Default for AppSettings {
             suggest_next_prompt_enabled: DEFAULT_SUGGEST_NEXT_PROMPT_ENABLED,
             suggest_next_prompt_provider_id: 0,
             suggest_next_prompt_model_id: String::new(),
+            notify_run_finished: DEFAULT_NOTIFY_RUN_FINISHED,
+            notify_run_failed: DEFAULT_NOTIFY_RUN_FAILED,
+            notify_needs_you: DEFAULT_NOTIFY_NEEDS_YOU,
+            notify_desktop_enabled: DEFAULT_NOTIFY_DESKTOP_ENABLED,
         }
     }
 }
@@ -170,6 +191,38 @@ impl AppSettings {
             (
                 "suggestNextPromptModelId",
                 self.suggest_next_prompt_model_id.clone(),
+            ),
+            (
+                "notifyRunFinished",
+                if self.notify_run_finished {
+                    "1".to_string()
+                } else {
+                    "0".to_string()
+                },
+            ),
+            (
+                "notifyRunFailed",
+                if self.notify_run_failed {
+                    "1".to_string()
+                } else {
+                    "0".to_string()
+                },
+            ),
+            (
+                "notifyNeedsYou",
+                if self.notify_needs_you {
+                    "1".to_string()
+                } else {
+                    "0".to_string()
+                },
+            ),
+            (
+                "notifyDesktopEnabled",
+                if self.notify_desktop_enabled {
+                    "1".to_string()
+                } else {
+                    "0".to_string()
+                },
             ),
         ]
     }
@@ -253,6 +306,22 @@ impl AppSettings {
                 .map(|value| value.trim().to_string())
                 .filter(|value| value.chars().count() <= MAX_SUGGESTION_MODEL_ID_CHARS)
                 .unwrap_or_default(),
+            notify_run_finished: pairs
+                .get("notifyRunFinished")
+                .map(|value| value == "1")
+                .unwrap_or(default.notify_run_finished),
+            notify_run_failed: pairs
+                .get("notifyRunFailed")
+                .map(|value| value == "1")
+                .unwrap_or(default.notify_run_failed),
+            notify_needs_you: pairs
+                .get("notifyNeedsYou")
+                .map(|value| value == "1")
+                .unwrap_or(default.notify_needs_you),
+            notify_desktop_enabled: pairs
+                .get("notifyDesktopEnabled")
+                .map(|value| value == "1")
+                .unwrap_or(default.notify_desktop_enabled),
         }
     }
 }
@@ -357,6 +426,26 @@ pub fn apply_patch(current: &AppSettings, patch: &Value) -> AppResult<AppSetting
             }
             "suggestNextPromptModelId" => {
                 next.suggest_next_prompt_model_id = parse_suggestion_model_id(value)?;
+            }
+            "notifyRunFinished" => {
+                next.notify_run_finished = value
+                    .as_bool()
+                    .ok_or_else(|| AppError::validation("notifyRunFinished 必须是布尔值"))?;
+            }
+            "notifyRunFailed" => {
+                next.notify_run_failed = value
+                    .as_bool()
+                    .ok_or_else(|| AppError::validation("notifyRunFailed 必须是布尔值"))?;
+            }
+            "notifyNeedsYou" => {
+                next.notify_needs_you = value
+                    .as_bool()
+                    .ok_or_else(|| AppError::validation("notifyNeedsYou 必须是布尔值"))?;
+            }
+            "notifyDesktopEnabled" => {
+                next.notify_desktop_enabled = value
+                    .as_bool()
+                    .ok_or_else(|| AppError::validation("notifyDesktopEnabled 必须是布尔值"))?;
             }
             other => {
                 return Err(AppError::validation(format!("未知设置项：{other}")));
@@ -524,6 +613,10 @@ mod tests {
             suggest_next_prompt_enabled: true,
             suggest_next_prompt_provider_id: 3,
             suggest_next_prompt_model_id: "deepseek-v4.1-flash".to_string(),
+            notify_run_finished: true,
+            notify_run_failed: true,
+            notify_needs_you: true,
+            notify_desktop_enabled: true,
         };
         let mut pairs = std::collections::HashMap::new();
         for (key, value) in settings.to_pairs() {

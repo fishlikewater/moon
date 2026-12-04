@@ -11,6 +11,7 @@
 @import "./components/cards.css";
 @import "./components/sessions.css";
 @import "./components/feedback.css";
+@import "./components/toast.css";
 @import "./components/approval.css";
 @import "./components/ui.css";
 @import "./pages/agents.css";

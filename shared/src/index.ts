@@ -473,6 +473,35 @@ export interface AppSettings {
   suggestNextPromptProviderId: number;
   /** 生成建议使用的模型 id；空串表示未选择。 */
   suggestNextPromptModelId: string;
+  /** 运行成功结束是否提示。 */
+  notifyRunFinished: boolean;
+  /** 运行失败是否提示。 */
+  notifyRunFailed: boolean;
+  /** 待处理交互是否提示。 */
+  notifyNeedsYou: boolean;
+  /** 是否同时发送桌面系统通知。 */
+  notifyDesktopEnabled: boolean;
+}
+
+/** 通知类型；前端按类型开关过滤。 */
+export type NotificationKind = "run_finished" | "run_failed" | "needs_you";
+
+/** `GET /api/notifications` 的单项；`key` 用于前端去重。 */
+export interface NotificationItem {
+  key: string;
+  kind: NotificationKind;
+  roomId: number;
+  roomName: string;
+  agentId: number;
+  agentName: string;
+  /** epoch 毫秒：运行结束时间或交互创建时间。 */
+  createdAt: number;
+}
+
+export interface NotificationList {
+  items: NotificationItem[];
+  /** 本次结果的最新时间；没有项时回显 `since`。 */
+  latestAt: number;
 }
 
 /** harness 可执行文件的解析来源。 */

@@ -1432,5 +1432,11 @@
   "恢复中…": "Restoring…",
   "没有已归档房间": "No archived rooms",
   "归档房间会保留消息与任务，可随时恢复。": "Archived rooms keep their messages and tasks and can be restored at any time.",
-  "查看活跃房间": "View active rooms"
+  "查看活跃房间": "View active rooms",
+  "通知": "Notifications",
+  "运行成功结束": "Run finished",
+  "运行失败": "Run failed",
+  "桌面系统通知": "Desktop notifications",
+  "关闭通知": "Dismiss notification",
+  "运行结束、失败或需要你处理时提示；桌面端可同时发送系统通知。关闭后只影响提示，不影响收件箱与房间状态。": "Get notified when a run finishes, fails, or needs you; the desktop app can also send system notifications. Turning these off only affects reminders, not the inbox or room state."
 }

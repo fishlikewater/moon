@@ -30,6 +30,42 @@ async fn settings_defaults_and_runtime_shape() {
 }
 
 #[tokio::test]
+async fn notification_settings_default_and_roundtrip() {
+    let app = setup().await;
+    let keys = [
+        "notifyRunFinished",
+        "notifyRunFailed",
+        "notifyNeedsYou",
+        "notifyDesktopEnabled",
+    ];
+    let defaults = get(&app, "/api/settings").await;
+    for key in keys {
+        assert_eq!(defaults.body["settings"][key], true, "{key}");
+    }
+
+    let patched = patch(
+        &app,
+        "/api/settings",
+        json!({
+            "notifyRunFinished": false,
+            "notifyRunFailed": false,
+            "notifyNeedsYou": false,
+            "notifyDesktopEnabled": false,
+        }),
+    )
+    .await;
+    assert_eq!(patched.status, StatusCode::OK, "{:?}", patched.body);
+    for key in keys {
+        assert_eq!(patched.body[key], false, "{key}");
+    }
+
+    let fetched = get(&app, "/api/settings").await;
+    for key in keys {
+        assert_eq!(fetched.body["settings"][key], false, "{key}");
+    }
+}
+
+#[tokio::test]
 async fn run_timeout_secs_accepts_zero_and_valid_range() {
     let app = setup().await;
 

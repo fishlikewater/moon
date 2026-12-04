@@ -24,6 +24,10 @@ const VALID: SettingsDraft = {
   suggestNextPromptEnabled: false,
   suggestNextPromptProviderId: "0",
   suggestNextPromptModelId: "",
+  notifyRunFinished: true,
+  notifyRunFailed: true,
+  notifyNeedsYou: true,
+  notifyDesktopEnabled: true,
 };
 
 describe("parseSettingsDraft", () => {
@@ -48,6 +52,10 @@ describe("parseSettingsDraft", () => {
       suggestNextPromptEnabled: false,
       suggestNextPromptProviderId: 0,
       suggestNextPromptModelId: "",
+      notifyRunFinished: true,
+      notifyRunFailed: true,
+      notifyNeedsYou: true,
+      notifyDesktopEnabled: true,
     });
   });
 
@@ -162,6 +170,10 @@ describe("parseSettingsDraft", () => {
         suggestNextPromptEnabled: true,
         suggestNextPromptProviderId: 5,
         suggestNextPromptModelId: "deepseek-v4.1-flash",
+        notifyRunFinished: true,
+        notifyRunFailed: false,
+        notifyNeedsYou: true,
+        notifyDesktopEnabled: false,
       }),
     );
     expect(result.ok).toBe(true);

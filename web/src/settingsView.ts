@@ -38,6 +38,10 @@ export interface SettingsDraft {
   suggestNextPromptEnabled: boolean;
   suggestNextPromptProviderId: string;
   suggestNextPromptModelId: string;
+  notifyRunFinished: boolean;
+  notifyRunFailed: boolean;
+  notifyNeedsYou: boolean;
+  notifyDesktopEnabled: boolean;
 }
 
 export interface SettingsDraftErrors {
@@ -77,6 +81,10 @@ export function settingsToDraft(settings: AppSettings): SettingsDraft {
       settings.suggestNextPromptProviderId ?? 0,
     ),
     suggestNextPromptModelId: settings.suggestNextPromptModelId ?? "",
+    notifyRunFinished: settings.notifyRunFinished ?? true,
+    notifyRunFailed: settings.notifyRunFailed ?? true,
+    notifyNeedsYou: settings.notifyNeedsYou ?? true,
+    notifyDesktopEnabled: settings.notifyDesktopEnabled ?? true,
   };
 }
 
@@ -203,6 +211,10 @@ export function parseSettingsDraft(draft: SettingsDraft): SettingsParseResult {
       suggestNextPromptEnabled: draft.suggestNextPromptEnabled,
       suggestNextPromptProviderId: suggestionProvider.value ?? 0,
       suggestNextPromptModelId: suggestionModel,
+      notifyRunFinished: draft.notifyRunFinished,
+      notifyRunFailed: draft.notifyRunFailed,
+      notifyNeedsYou: draft.notifyNeedsYou,
+      notifyDesktopEnabled: draft.notifyDesktopEnabled,
     },
   };
 }

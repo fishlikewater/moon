@@ -47,6 +47,8 @@ import {
   writeSidebarCollapsed,
 } from "./components/layout/shellNav";
 import { useNavSummary } from "./useNavSummary";
+import { useNotifications } from "./useNotifications";
+import { ToastHost } from "./components/ToastHost";
 
 /** 内联图标：统一 stroke=currentColor，避免引入图标库或外部资源。 */
 function MoonIcon() {
@@ -416,6 +418,7 @@ function AppShell() {
   const summary = useNavSummary(location.pathname);
   const section = activeSection(location.pathname);
   const { chrome } = useRoomChrome();
+  const { toasts, dismissToast, openToast } = useNotifications();
 
   // 路由变化或回到桌面宽度时收起抽屉。
   useEffect(() => {
@@ -617,6 +620,11 @@ function AppShell() {
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
+      />
+      <ToastHost
+        toasts={toasts}
+        onDismiss={dismissToast}
+        onOpen={openToast}
       />
     </div>
   );

@@ -30,6 +30,7 @@ import {
   writeThemePreference,
   type ThemePreference,
 } from "../useTheme";
+import { SETTINGS_CHANGED_EVENT } from "../useNotifications";
 
 const PERMISSION_OPTIONS: ReadonlyArray<{
   value: RoomPermissionMode;
@@ -207,6 +208,7 @@ export default function SettingsPage() {
       const updated = await api.settings.update(parsed.settings);
       setDraft(settingsToDraft(updated));
       setSavedAt(Date.now());
+      window.dispatchEvent(new Event(SETTINGS_CHANGED_EVENT));
       void loadBinaries();
     } catch (cause) {
       setSaveError(errorMessage(cause));
@@ -641,6 +643,55 @@ export default function SettingsPage() {
                 )}
               </label>
             </div>
+          </section>
+
+          <section className="card settings-card" aria-labelledby="settings-notifications">
+            <h2 className="card-title" id="settings-notifications">
+              通知
+            </h2>
+            <p className="settings-note">
+              运行结束、失败或需要你处理时提示；桌面端可同时发送系统通知。关闭后只影响提示，不影响收件箱与房间状态。
+            </p>
+            <label className="field field-checkbox">
+              <input
+                type="checkbox"
+                checked={draft.notifyRunFinished}
+                onChange={(event) =>
+                  update("notifyRunFinished", event.target.checked)
+                }
+              />
+              <span>运行成功结束</span>
+            </label>
+            <label className="field field-checkbox">
+              <input
+                type="checkbox"
+                checked={draft.notifyRunFailed}
+                onChange={(event) =>
+                  update("notifyRunFailed", event.target.checked)
+                }
+              />
+              <span>运行失败</span>
+            </label>
+            <label className="field field-checkbox">
+              <input
+                type="checkbox"
+                checked={draft.notifyNeedsYou}
+                onChange={(event) =>
+                  update("notifyNeedsYou", event.target.checked)
+                }
+              />
+              <span>需要你</span>
+            </label>
+            <label className="field field-checkbox">
+              <input
+                type="checkbox"
+                checked={draft.notifyDesktopEnabled}
+                onChange={(event) =>
+                  update("notifyDesktopEnabled", event.target.checked)
+                }
+              />
+              <span>桌面系统通知</span>
+            </label>
           </section>
 
           <RemoteAccessPanel

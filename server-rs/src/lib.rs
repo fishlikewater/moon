@@ -49,6 +49,7 @@ use crate::services::custom_harnesses::CustomHarnessService;
 use crate::services::discussion::DiscussionService;
 use crate::services::inbox::InboxService;
 use crate::services::interactions::InteractionHub;
+use crate::services::notifications::NotificationService;
 use crate::services::orchestrator::{OrchestratorEngine, PauseControl};
 use crate::services::reactions::ReactionService;
 use crate::services::suggestions::SuggestionService;
@@ -71,8 +72,9 @@ use crate::services::workflows::WorkflowService;
 use crate::static_web::StaticAssets;
 use crate::store::{
     AgentStore, ApiProviderStore, AttachmentStore, CollaborationStore, CustomHarnessStore,
-    DiscussionStore, InboxStateStore, InteractionStore, MessageStore, ModelPriceStore, QueueStore,
-    ReadStateStore, RemoteDeviceStore, RoomStore, RunStore, RoutineStore, SessionStore,
+    DiscussionStore, InboxStateStore, InteractionStore, MessageStore, ModelPriceStore,
+    NotificationStore, QueueStore, ReadStateStore, RemoteDeviceStore, RoomStore, RunStore,
+    RoutineStore, SessionStore,
     SettingsStore, TaskStore, WebhookStore, WorkflowStore, WorkflowTriggerStore,
 };
 use crate::ws::RoomSocketHub;
@@ -87,6 +89,8 @@ pub struct AppState {
     pub room_service: Arc<RoomService>,
     /// 跨房间收件箱：派生待办、done/snooze 覆盖与计数。
     pub inbox_service: Arc<InboxService>,
+    /// 跨房间通知：运行结束/失败与待处理交互的增量提醒。
+    pub notification_service: Arc<NotificationService>,
     /// 成员级例行任务的 CRUD 与直聊绑定。
     pub routine_service: Arc<RoutineService>,
     pub session_service: Arc<SessionService>,
@@ -226,6 +230,9 @@ impl AppState {
             run_store.clone(),
             read_state_store.clone(),
             inbox_state_store,
+        ));
+        let notification_service = Arc::new(NotificationService::new(
+            NotificationStore::new(db.clone()),
         ));
         let room_service = Arc::new(RoomService::new(
             room_store.clone(),
@@ -451,6 +458,7 @@ impl AppState {
             agent_builder_service,
             room_store,
             inbox_service,
+            notification_service,
             queue,
             custom_harness_store,
             custom_harness_service,
@@ -493,6 +501,7 @@ pub fn build_app(state: AppState) -> Router {
         .merge(routes::api_providers::router())
         .merge(routes::rooms::router())
         .merge(routes::inbox::router())
+        .merge(routes::notifications::router())
         .merge(routes::messages::router())
         .merge(routes::attachments::router())
         .merge(routes::files::router())

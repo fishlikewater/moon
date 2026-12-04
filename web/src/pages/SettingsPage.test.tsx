@@ -52,6 +52,10 @@ const settings: AppSettings = {
   suggestNextPromptEnabled: false,
   suggestNextPromptProviderId: 0,
   suggestNextPromptModelId: "",
+  notifyRunFinished: true,
+  notifyRunFailed: true,
+  notifyNeedsYou: true,
+  notifyDesktopEnabled: true,
 };
 
 const provider: ApiProvider = {
@@ -137,6 +141,45 @@ describe("SettingsPage 远程访问", () => {
     const patch = settingsUpdate.mock.calls[0][0];
     expect(patch.remoteAccessEnabled).toBe(true);
     expect(patch.remoteAccessPort).toBe(9_443);
+  });
+});
+
+describe("SettingsPage 通知", () => {
+  it("保存成功后广播设置变更事件", async () => {
+    const listener = vi.fn();
+    window.addEventListener("moon:settings-changed", listener);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "保存设置" }));
+    await waitFor(() => expect(settingsUpdate).toHaveBeenCalledTimes(1));
+    expect(listener).toHaveBeenCalledTimes(1);
+    window.removeEventListener("moon:settings-changed", listener);
+  });
+
+  it("渲染通知分区且四个开关默认开启", async () => {
+    renderPage();
+
+    expect(await screen.findByText("通知")).toBeTruthy();
+    for (const name of [
+      "运行成功结束",
+      "运行失败",
+      "需要你",
+      "桌面系统通知",
+    ]) {
+      const checkbox = screen.getByLabelText(name) as HTMLInputElement;
+      expect(checkbox.checked).toBe(true);
+    }
+  });
+
+  it("关闭运行失败后随设置对象保存", async () => {
+    renderPage();
+
+    fireEvent.click(await screen.findByLabelText("运行失败"));
+    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+
+    await waitFor(() => expect(settingsUpdate).toHaveBeenCalledTimes(1));
+    expect(settingsUpdate.mock.calls[0][0].notifyRunFailed).toBe(false);
+    expect(settingsUpdate.mock.calls[0][0].notifyDesktopEnabled).toBe(true);
   });
 });
 

@@ -29,6 +29,7 @@ import type {
   InboxResponse,
   InboxReason,
   InboxSection,
+  NotificationList,
   SnoozeUntil,
   InteractionRecord,
   InteractionRequest,
@@ -570,6 +571,11 @@ export const api = {
         method: "POST",
         body: JSON.stringify({ until }),
       }),
+  },
+  notifications: {
+    /** 自 `since` 之后的运行结束、失败与待处理交互。 */
+    list: (since: number): Promise<NotificationList> =>
+      requestJson<NotificationList>(`/api/notifications?since=${since}`),
   },
   rooms: {
     /** 默认只拉普通房间；kind=direct 拉直聊列表；archived 缺省只拉活跃房间。 */

@@ -33,6 +33,10 @@ const settings: AppSettings = {
   suggestNextPromptEnabled: false,
   suggestNextPromptProviderId: 0,
   suggestNextPromptModelId: "",
+  notifyRunFinished: true,
+  notifyRunFailed: true,
+  notifyNeedsYou: true,
+  notifyDesktopEnabled: true,
 };
 
 beforeAll(async () => {

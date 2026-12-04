@@ -18,8 +18,9 @@ const stylesDir = path.dirname(fileURLToPath(import.meta.url));
 // A4-1 新增无主审批卡片样式，基线随之更新。
 // A4-2 新增房间状态徽标样式，基线随之更新。
 // A4-3 新增收件箱页面样式，基线随之更新。
+// A4-5 added toast styles; baseline updated.
 const baselineSha256 =
-  "b2c2dcde50d4e93a91e2953e5c19c986b3344fd905d1f8cb0069463abd68130c";
+  "ff25ac01cf3d4fba52baab83bfd08a19af8b26c45b11fab54ee6d6903d77cb06";
 
 function normalize(value: string): string {
   return value.replace(/\r\n/g, "\n");

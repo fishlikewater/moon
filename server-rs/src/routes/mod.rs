@@ -13,6 +13,7 @@ pub mod files;
 pub mod harnesses;
 pub mod inbox;
 pub mod messages;
+pub mod notifications;
 pub mod orchestration;
 pub mod remote;
 pub mod rooms;
