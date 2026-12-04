@@ -274,6 +274,7 @@ mod tests {
             discussion_max_rounds: 5,
             permission_mode: RoomPermissionMode::Auto,
             created_at: 1,
+            archived_at: None,
             last_activity_at: None,
             room_type: crate::domain::room::RoomType::Group,
         };

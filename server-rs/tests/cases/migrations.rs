@@ -1288,3 +1288,52 @@ async fn v47_creates_inbox_state_with_status_check() {
     assert_eq!(rebuilt, 0);
     db.close().await;
 }
+
+/// v48：房间归档时间列与旧库升级。
+#[tokio::test]
+async fn v48_adds_room_archived_at() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("room-archive.db");
+    let db = Db::open(&path).await.unwrap();
+
+    let columns: Vec<String> = sqlx::query("PRAGMA table_info(rooms)")
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String, _>("name"))
+        .collect();
+    assert!(
+        columns.iter().any(|name| name == "archived_at"),
+        "v48 应包含 rooms.archived_at：{columns:?}"
+    );
+
+    sqlx::query(
+        "INSERT INTO rooms (id, name, workspace_dir, created_at)
+         VALUES (1, '旧房', '.', 1)",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    let archived: Option<i64> = sqlx::query_scalar("SELECT archived_at FROM rooms WHERE id = 1")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(archived, None, "旧房间默认未归档");
+
+    // 回退到 v47 并删列，模拟旧库升级；重开必须恢复列。
+    sqlx::raw_sql("ALTER TABLE rooms DROP COLUMN archived_at; PRAGMA user_version = 47;")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    db.close().await;
+
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+    let archived: Option<i64> = sqlx::query_scalar("SELECT archived_at FROM rooms WHERE id = 1")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(archived, None);
+    db.close().await;
+}

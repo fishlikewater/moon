@@ -1421,5 +1421,16 @@
   "1 小时": "1 hour",
   "明天": "Tomorrow",
   "下周": "Next week",
-  "打开": "Open"
+  "打开": "Open",
+  "活跃": "Active",
+  "房间状态筛选": "Room status filter",
+  "归档房间": "Archive room",
+  "归档房间 {0}": "Archive room {0}",
+  "归档中…": "Archiving…",
+  "恢复房间": "Restore room",
+  "恢复房间 {0}": "Restore room {0}",
+  "恢复中…": "Restoring…",
+  "没有已归档房间": "No archived rooms",
+  "归档房间会保留消息与任务，可随时恢复。": "Archived rooms keep their messages and tasks and can be restored at any time.",
+  "查看活跃房间": "View active rooms"
 }

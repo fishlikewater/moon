@@ -132,6 +132,7 @@ mod tests {
             discussion_max_rounds: 5,
             permission_mode: RoomPermissionMode::Auto,
             created_at: 0,
+            archived_at: None,
             last_activity_at: None,
             room_type: RoomType::Group,
         }

@@ -81,6 +81,15 @@ describe("useDirectRoomLoader", () => {
     expect(result.current.agent).toBeNull();
   });
 
+  it("归档直聊仍可加载", async () => {
+    env.listRooms.mockResolvedValue([{ ...room, archivedAt: 70 }]);
+    const { result } = renderHook(() => useDirectRoomLoader(20));
+
+    await waitFor(() => expect(result.current.room?.id).toBe(20));
+    expect(result.current.room?.archivedAt).toBe(70);
+    expect(result.current.error).toBeNull();
+  });
+
   it("房间成员不在智能体列表时报成员不存在", async () => {
     env.listAgents.mockResolvedValue([{ ...agent, id: 2 }]);
     const { result } = renderHook(() => useDirectRoomLoader(20));
@@ -96,6 +105,7 @@ describe("useDirectRoomLoader", () => {
     expect(result.current.room?.id).toBe(20);
     expect(result.current.loading).toBe(false);
     expect(result.current.error).toBeNull();
+    expect(env.listRooms).toHaveBeenCalledWith("direct", "all");
     expect(env.setChrome).toHaveBeenCalledWith({
       title: "与 小助手 对话",
       backTo: "/agents",

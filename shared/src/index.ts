@@ -526,6 +526,8 @@ export interface Room {
   createdAt: number;
   /** 最近一条消息时间（epoch 毫秒）；无消息为 null。仅 `GET /api/rooms` 列表响应填充，其余房间接口返回 null。 */
   lastActivityAt: number | null;
+  /** 归档时间（epoch 毫秒）；null 或缺失表示未归档。 */
+  archivedAt?: number | null;
 }
 
 /** 读位：`lastReadMessageId` 是未读判断的权威水位，`lastReadSeq` 仅用于展示。 */

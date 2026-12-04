@@ -14,6 +14,7 @@ import type {
   RoomNoMentionMode,
 } from "@moon/shared";
 import { api, errorMessage, ROOM_DISCUSSION_ROUNDS } from "../api/client";
+import type { RoomArchiveFilter } from "../api/client";
 import { AgentAvatar } from "../components/AgentAvatar";
 import { ContextMenu, useContextMenu } from "../components/ContextMenu";
 import { RoomStatusBadge } from "../components/RoomStatusBadge";
@@ -102,6 +103,9 @@ export default function RoomsPage() {
   });
   const [searchParams, setSearchParams] = useSearchParams();
   const [deletingRoomId, setDeletingRoomId] = useState<number | null>(null);
+  const [pendingArchiveId, setPendingArchiveId] = useState<number | null>(null);
+  const [archiveFilter, setArchiveFilter] =
+    useState<RoomArchiveFilter>("active");
   const [roomQuery, setRoomQuery] = useState("");
   const [roomSort, setRoomSort] = useState<RoomSort>("activity");
   const modalRef = useRef<HTMLDivElement>(null);
@@ -114,7 +118,7 @@ export default function RoomsPage() {
       const [agentList, roomList, overviewList, settingsResponse] =
         await Promise.all([
           api.agents.list(),
-          api.rooms.list(),
+          api.rooms.list(undefined, archiveFilter),
           api.rooms.overview().catch(() => []),
           api.settings.get().catch((cause: unknown) => {
             console.warn("读取设置失败，使用默认建房值", cause);
@@ -140,7 +144,7 @@ export default function RoomsPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [archiveFilter]);
 
   useEffect(() => {
     void reload();
@@ -404,6 +408,28 @@ export default function RoomsPage() {
     }
   };
 
+  const setArchived = async (room: Room, archived: boolean) => {
+    if (pendingArchiveId !== null) {
+      return;
+    }
+    setError(null);
+    setPendingArchiveId(room.id);
+    try {
+      if (archived) {
+        await api.rooms.archive(room.id);
+      } else {
+        await api.rooms.restore(room.id);
+      }
+      await reload();
+    } catch (cause) {
+      const message = errorMessage(cause);
+      await reload();
+      setError(message);
+    } finally {
+      setPendingArchiveId(null);
+    }
+  };
+
   const roomMenuItems = (room: Room): ContextMenuItem[] => [
     {
       kind: "item",
@@ -418,6 +444,21 @@ export default function RoomsPage() {
       onSelect: () => startEdit(room),
     },
     { kind: "separator", id: "sep-actions" },
+    archiveFilter === "active"
+      ? {
+          kind: "item",
+          id: "archive",
+          label: "归档房间",
+          disabled: pendingArchiveId !== null,
+          onSelect: () => void setArchived(room, true),
+        }
+      : {
+          kind: "item",
+          id: "restore",
+          label: "恢复房间",
+          disabled: pendingArchiveId !== null,
+          onSelect: () => void setArchived(room, false),
+        },
     {
       kind: "item",
       id: "delete",
@@ -462,19 +503,6 @@ export default function RoomsPage() {
       <div className="manage-main">
           {loading ? (
             <ListSkeleton variant="room" />
-          ) : rooms.length === 0 ? (
-            <EmptyState
-              title="还没有房间，先创建一个。"
-              action={
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={startCreate}
-                >
-                  新建房间
-                </button>
-              }
-            />
           ) : (
             <>
               <div className="room-toolbar">
@@ -486,6 +514,21 @@ export default function RoomsPage() {
                   value={roomQuery}
                   onChange={(event) => setRoomQuery(event.target.value)}
                 />
+                <label className="room-sort-field">
+                  <span className="field-label">状态</span>
+                  <select
+                    value={archiveFilter}
+                    aria-label="房间状态筛选"
+                    onChange={(event) =>
+                      setArchiveFilter(
+                        event.target.value as RoomArchiveFilter,
+                      )
+                    }
+                  >
+                    <option value="active">活跃</option>
+                    <option value="archived">已归档</option>
+                  </select>
+                </label>
                 <label className="room-sort-field">
                   <span className="field-label">排序</span>
                   <select
@@ -503,7 +546,36 @@ export default function RoomsPage() {
                   共 {orderedPage.length} 个房间
                 </span>
               </div>
-              {orderedPage.length === 0 ? (
+              {rooms.length === 0 ? (
+                archiveFilter === "archived" ? (
+                  <EmptyState
+                    title="没有已归档房间"
+                    description="归档房间会保留消息与任务，可随时恢复。"
+                    action={
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => setArchiveFilter("active")}
+                      >
+                        查看活跃房间
+                      </button>
+                    }
+                  />
+                ) : (
+                  <EmptyState
+                    title="还没有房间，先创建一个。"
+                    action={
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={startCreate}
+                      >
+                        新建房间
+                      </button>
+                    }
+                  />
+                )
+              ) : orderedPage.length === 0 ? (
                 <EmptyState
                   title="没有匹配的房间"
                   action={
@@ -617,6 +689,31 @@ export default function RoomsPage() {
                             >
                               编辑
                             </button>
+                            {archiveFilter === "active" ? (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                aria-label={`归档房间 ${room.name}`}
+                                disabled={pendingArchiveId !== null}
+                                onClick={() => void setArchived(room, true)}
+                              >
+                                {pendingArchiveId === room.id
+                                  ? "归档中…"
+                                  : "归档房间"}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                aria-label={`恢复房间 ${room.name}`}
+                                disabled={pendingArchiveId !== null}
+                                onClick={() => void setArchived(room, false)}
+                              >
+                                {pendingArchiveId === room.id
+                                  ? "恢复中…"
+                                  : "恢复房间"}
+                              </button>
+                            )}
                             <button
                               type="button"
                               className="btn btn-ghost btn-sm danger-text"
@@ -629,6 +726,11 @@ export default function RoomsPage() {
                           </div>
                         </div>
                         <div className="room-row-meta">
+                          {room.archivedAt != null && (
+                            <span className="badge badge-reply-mode">
+                              已归档
+                            </span>
+                          )}
                           <span className="badge badge-moderator">
                             主持人：
                             {builtinModerator?.name ??

@@ -1779,6 +1779,7 @@ mod tests {
             discussion_max_rounds: 2,
             permission_mode: crate::domain::room::RoomPermissionMode::Auto,
             created_at: 1,
+            archived_at: None,
             last_activity_at: None,
             room_type: crate::domain::room::RoomType::Group,
         }

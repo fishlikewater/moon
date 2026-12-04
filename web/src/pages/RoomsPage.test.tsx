@@ -22,6 +22,8 @@ vi.mock("../api/client", () => ({
       remove: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
+      archive: vi.fn(),
+      restore: vi.fn(),
     },
     settings: { get: vi.fn() },
   },
@@ -60,6 +62,8 @@ function renderPage(rooms: Room[], overviews: RoomOverview[] = []) {
   vi.mocked(api.rooms.remove).mockResolvedValue(undefined);
   vi.mocked(api.rooms.create).mockResolvedValue(room());
   vi.mocked(api.rooms.update).mockResolvedValue(room());
+  vi.mocked(api.rooms.archive).mockResolvedValue(room());
+  vi.mocked(api.rooms.restore).mockResolvedValue(room());
   vi.mocked(api.settings.get).mockRejectedValue(new Error("skip"));
   render(
     <MemoryRouter initialEntries={["/rooms"]}>
@@ -96,6 +100,8 @@ describe("RoomsPage 右键菜单", () => {
     vi.mocked(api.rooms.remove).mockReset();
     vi.mocked(api.rooms.create).mockReset();
     vi.mocked(api.rooms.update).mockReset();
+    vi.mocked(api.rooms.archive).mockReset();
+    vi.mocked(api.rooms.restore).mockReset();
     vi.mocked(api.settings.get).mockReset();
     vi.spyOn(console, "warn").mockImplementation(() => {});
   });
@@ -110,7 +116,7 @@ describe("RoomsPage 右键菜单", () => {
 
     const menu = await openRowMenu("房间 A");
 
-    expect(menuLabels(menu)).toEqual(["进入房间", "编辑", "删除"]);
+    expect(menuLabels(menu)).toEqual(["进入房间", "编辑", "归档房间", "删除"]);
     expect(within(menu).getAllByRole("separator")).toHaveLength(1);
   });
 
@@ -243,6 +249,11 @@ describe("RoomsPage 右键菜单", () => {
 });
 
 describe("RoomsPage 状态徽标", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
   it("房间行按概览渲染需要你徽标与未读数", async () => {
     const target = room({ id: 7, name: "未读房" });
     renderPage(
@@ -284,5 +295,99 @@ describe("RoomsPage 状态徽标", () => {
     });
     const unreadRow = unreadHeading.closest("li");
     expect(within(unreadRow as HTMLElement).getByText("5")).toBeTruthy();
+  });
+});
+
+describe("RoomsPage 归档筛选", () => {
+  beforeEach(() => {
+    vi.mocked(api.agents.list).mockReset();
+    vi.mocked(api.rooms.list).mockReset();
+    vi.mocked(api.rooms.overview).mockReset();
+    vi.mocked(api.rooms.remove).mockReset();
+    vi.mocked(api.rooms.create).mockReset();
+    vi.mocked(api.rooms.update).mockReset();
+    vi.mocked(api.rooms.archive).mockReset();
+    vi.mocked(api.rooms.restore).mockReset();
+    vi.mocked(api.settings.get).mockReset();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("默认请求活跃房间，切换到已归档时带 archived 参数", async () => {
+    renderPage([room({ id: 1, name: "活跃房" })]);
+    await screen.findByText("活跃房");
+    expect(api.rooms.list).toHaveBeenCalledWith(undefined, "active");
+
+    vi.mocked(api.rooms.list).mockResolvedValue([
+      room({ id: 2, name: "归档房", archivedAt: 123 }),
+    ]);
+    fireEvent.change(screen.getByLabelText("房间状态筛选"), {
+      target: { value: "archived" },
+    });
+
+    const heading = await screen.findByRole("heading", { name: /归档房/ });
+    expect(api.rooms.list).toHaveBeenLastCalledWith(undefined, "archived");
+    expect(screen.queryByText("活跃房")).toBeNull();
+    expect(
+      within(heading.closest("li") as HTMLElement).getByText("已归档"),
+    ).toBeTruthy();
+  });
+
+  it("行内归档调用接口后从活跃列表移除该行", async () => {
+    renderPage([room({ id: 3, name: "待归档房" })]);
+    await screen.findByText("待归档房");
+    vi.mocked(api.rooms.list).mockResolvedValue([]);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "归档房间 待归档房" }),
+    );
+
+    await waitFor(() => expect(api.rooms.archive).toHaveBeenCalledWith(3));
+    await waitFor(() =>
+      expect(api.rooms.list).toHaveBeenLastCalledWith(undefined, "active"),
+    );
+    expect(await screen.findByText("还没有房间，先创建一个。")).toBeTruthy();
+    expect(screen.queryByText("待归档房")).toBeNull();
+  });
+
+  it("已归档视图提供恢复动作并在成功后重拉", async () => {
+    renderPage([]);
+    await screen.findByText("还没有房间，先创建一个。");
+
+    vi.mocked(api.rooms.list).mockResolvedValue([
+      room({ id: 4, name: "归档房", archivedAt: 99 }),
+    ]);
+    fireEvent.change(screen.getByLabelText("房间状态筛选"), {
+      target: { value: "archived" },
+    });
+    await screen.findByRole("heading", { name: /归档房/ });
+    expect(
+      screen.queryByRole("button", { name: "归档房间 归档房" }),
+    ).toBeNull();
+
+    vi.mocked(api.rooms.list).mockResolvedValue([]);
+    fireEvent.click(screen.getByRole("button", { name: "恢复房间 归档房" }));
+
+    await waitFor(() => expect(api.rooms.restore).toHaveBeenCalledWith(4));
+    await waitFor(() =>
+      expect(api.rooms.list).toHaveBeenLastCalledWith(undefined, "archived"),
+    );
+    expect(await screen.findByText("没有已归档房间")).toBeTruthy();
+  });
+
+  it("归档失败显示错误并保留当前列表", async () => {
+    renderPage([room({ id: 5, name: "失败房" })]);
+    await screen.findByText("失败房");
+    vi.mocked(api.rooms.archive).mockRejectedValue(new Error("归档失败"));
+
+    fireEvent.click(screen.getByRole("button", { name: "归档房间 失败房" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("归档失败");
+    expect(screen.getByText("失败房")).toBeTruthy();
   });
 });

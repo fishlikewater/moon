@@ -9,7 +9,7 @@ use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 
 use crate::access::RemotePrincipal;
-use crate::domain::room::{ReadState, Room, RoomOverview, RoomType};
+use crate::domain::room::{ArchivedFilter, ReadState, Room, RoomOverview, RoomType};
 use crate::domain::run::ContextPreview;
 use crate::domain::session::{AgentSession, RoomMemberSessionSettings, RoomSessionsResponse};
 use crate::error::{AppError, AppResult};
@@ -22,7 +22,10 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/rooms", get(list_rooms).post(create_room))
         .route("/api/rooms/overview", get(list_overview))
-        .route("/api/rooms/{id}", patch(update_room).delete(delete_room))
+        .route(
+            "/api/rooms/{id}",
+            get(get_room).patch(update_room).delete(delete_room),
+        )
         .route("/api/rooms/{id}/members", post(add_member))
         .route(
             "/api/rooms/{id}/members/{agent_id}",
@@ -30,6 +33,8 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/rooms/{id}/sessions", get(list_sessions))
         .route("/api/rooms/{id}/context", get(context_preview))
+        .route("/api/rooms/{id}/archive", post(archive_room))
+        .route("/api/rooms/{id}/restore", post(restore_room))
         .route(
             "/api/rooms/{id}/read-state",
             get(get_read_state).patch(patch_read_state),
@@ -72,13 +77,26 @@ async fn list_rooms(
     State(state): State<AppState>,
     Query(query): Query<HashMap<String, String>>,
 ) -> AppResult<Json<Vec<Room>>> {
-    match query.get("kind").map(String::as_str) {
-        None | Some("group") => Ok(Json(state.room_service.list().await?)),
-        Some("direct") => Ok(Json(state.room_service.list_direct().await?)),
-        Some(other) => Err(AppError::validation(format!(
-            "kind 必须是 group | direct：{other}"
-        ))),
-    }
+    let room_type = match query.get("kind").map(String::as_str) {
+        None | Some("group") => RoomType::Group,
+        Some("direct") => RoomType::Direct,
+        Some(other) => {
+            return Err(AppError::validation(format!(
+                "kind 必须是 group | direct：{other}"
+            )))
+        }
+    };
+    let archived = match query.get("archived").map(String::as_str) {
+        None => ArchivedFilter::Active,
+        Some(value) => ArchivedFilter::parse(value)
+            .ok_or_else(|| AppError::validation("archived 必须是 0 | 1 | all"))?,
+    };
+    Ok(Json(
+        state
+            .room_service
+            .list_filtered(room_type, archived)
+            .await?,
+    ))
 }
 
 /// 房间概览：一次返回状态阶梯、未读与交互计数；缺省 kind=group。
@@ -96,6 +114,14 @@ async fn list_overview(
         }
     };
     Ok(Json(state.room_service.overview(room_type).await?))
+}
+
+/// 单房间读取：归档房间仍可直接打开。
+async fn get_room(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<Room>> {
+    Ok(Json(state.room_service.get(&id).await?))
 }
 
 async fn create_room(
@@ -175,6 +201,20 @@ async fn list_sessions(
     Path(id): Path<String>,
 ) -> AppResult<Json<RoomSessionsResponse>> {
     Ok(Json(state.session_service.list(&id).await?))
+}
+
+async fn archive_room(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<Room>> {
+    Ok(Json(state.room_service.archive(&id).await?))
+}
+
+async fn restore_room(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<Room>> {
+    Ok(Json(state.room_service.restore(&id).await?))
 }
 
 async fn get_read_state(

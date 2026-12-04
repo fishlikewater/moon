@@ -152,6 +152,9 @@ export interface AgentProfileUpdateInput {
   memory?: string;
 }
 
+/** 房间列表归档筛选：active 默认、archived 仅归档、all 全部。 */
+export type RoomArchiveFilter = "active" | "archived" | "all";
+
 export interface RoomCreateInput {
   name: string;
   /** 至少一个目录；第一个作为运行 cwd，其余作为附加目录。 */
@@ -569,13 +572,25 @@ export const api = {
       }),
   },
   rooms: {
-    /** 默认只拉普通房间；kind=direct 拉直聊列表。 */
-    list: (kind?: RoomType): Promise<Room[]> =>
-      requestJson<Room[]>(
-        kind === undefined
-          ? "/api/rooms"
-          : `/api/rooms?kind=${encodeURIComponent(kind)}`,
-      ),
+    /** 默认只拉普通房间；kind=direct 拉直聊列表；archived 缺省只拉活跃房间。 */
+    list: (
+      kind?: RoomType,
+      archived: RoomArchiveFilter = "active",
+    ): Promise<Room[]> => {
+      const query = new URLSearchParams();
+      if (kind !== undefined) {
+        query.set("kind", kind);
+      }
+      if (archived === "archived") {
+        query.set("archived", "1");
+      } else if (archived === "all") {
+        query.set("archived", "all");
+      }
+      const suffix = query.toString();
+      return requestJson<Room[]>(
+        suffix === "" ? "/api/rooms" : `/api/rooms?${suffix}`,
+      );
+    },
     create: (input: RoomCreateInput): Promise<Room> =>
       requestJson<Room>("/api/rooms", {
         method: "POST",
@@ -586,8 +601,16 @@ export const api = {
         method: "PATCH",
         body: JSON.stringify(input),
       }),
+    get: (id: number): Promise<Room> =>
+      requestJson<Room>(`/api/rooms/${id}`),
     remove: (id: number): Promise<void> =>
       requestJson<void>(`/api/rooms/${id}`, { method: "DELETE" }),
+    /** 归档只收起房间，不删除消息与任务；重复归档幂等。 */
+    archive: (id: number): Promise<Room> =>
+      requestJson<Room>(`/api/rooms/${id}/archive`, { method: "POST" }),
+    /** 恢复归档房间，重新出现在默认列表与派生结果中。 */
+    restore: (id: number): Promise<Room> =>
+      requestJson<Room>(`/api/rooms/${id}/restore`, { method: "POST" }),
     /** 当前「建议下一提示」；没有则为 null。 */
     suggestion: (id: number): Promise<{ suggestion: RoomSuggestion | null }> =>
       requestJson<{ suggestion: RoomSuggestion | null }>(

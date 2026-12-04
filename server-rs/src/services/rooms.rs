@@ -11,8 +11,8 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use crate::domain::room::{
-    CreateRoomInput, ReadState, Room, RoomNoMentionMode, RoomOverview, RoomPermissionMode,
-    RoomStatus, RoomType, UpdateRoomInput, DEFAULT_ROOM_DISCUSSION_ROUNDS,
+    ArchivedFilter, CreateRoomInput, ReadState, Room, RoomNoMentionMode, RoomOverview,
+    RoomPermissionMode, RoomStatus, RoomType, UpdateRoomInput, DEFAULT_ROOM_DISCUSSION_ROUNDS,
     DEFAULT_ROOM_NO_MENTION_MODE, DEFAULT_ROOM_PERMISSION_MODE, MAX_ROOM_DISCUSSION_ROUNDS,
     MIN_ROOM_DISCUSSION_ROUNDS,
 };
@@ -77,6 +77,21 @@ impl RoomService {
     /// 直聊房间列表（侧栏「对话」分组）。
     pub async fn list_direct(&self) -> AppResult<Vec<Room>> {
         self.rooms.list_by_kind(RoomType::Direct).await
+    }
+
+    /// 按归档过滤的列表；`Active` 是默认语义。
+    pub async fn list_filtered(
+        &self,
+        room_type: RoomType,
+        archived: ArchivedFilter,
+    ) -> AppResult<Vec<Room>> {
+        self.rooms.list_by_kind_filtered(room_type, archived).await
+    }
+
+    /// 按 id 读取房间；归档房间同样可读。
+    pub async fn get(&self, raw_room_id: &str) -> AppResult<Room> {
+        let room_id = parse_id(raw_room_id)?;
+        self.require_room(room_id).await
     }
 
     /// 单房间读位与未读数；没有读位时从 0 起算。
@@ -397,6 +412,24 @@ impl RoomService {
     ///
     /// 运行中的讨论、委派批次或智能体回复仍在后台循环，直接删除会与消息写入
     /// 竞争，因此先拒绝并要求停止。
+    /// 归档房间：只收起，不删历史；重复调用幂等。
+    pub async fn archive(&self, raw_room_id: &str) -> AppResult<Room> {
+        self.set_archived(raw_room_id, true).await
+    }
+
+    /// 恢复归档房间；重复调用幂等。
+    pub async fn restore(&self, raw_room_id: &str) -> AppResult<Room> {
+        self.set_archived(raw_room_id, false).await
+    }
+
+    async fn set_archived(&self, raw_room_id: &str, archived: bool) -> AppResult<Room> {
+        let room_id = parse_id(raw_room_id)?;
+        self.rooms
+            .set_archived(room_id, archived)
+            .await?
+            .ok_or_else(|| AppError::not_found(format!("房间不存在：{room_id}")))
+    }
+
     pub async fn remove(&self, raw_id: &str) -> AppResult<()> {
         let id = parse_id(raw_id)?;
         self.require_room(id).await?;

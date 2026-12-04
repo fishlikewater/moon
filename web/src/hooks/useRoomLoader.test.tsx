@@ -89,6 +89,17 @@ describe("useRoomLoader", () => {
       collaboration: null,
     });
     expect(result.current.loading).toBe(false);
+    expect(mocks.rooms).toHaveBeenCalledWith(undefined, "all");
+  });
+
+  it("归档房间仍可加载详情", async () => {
+    mocks.rooms.mockResolvedValue([room({ archivedAt: 50 })]);
+    const setError = vi.fn();
+    const { result } = renderHook(() => useRoomLoader({ roomId: 1, setError }));
+    await act(async () => {});
+    expect(result.current.room?.id).toBe(1);
+    expect(result.current.room?.archivedAt).toBe(50);
+    expect(setError).toHaveBeenLastCalledWith(null);
   });
 
   it("房间不存在时 room 为 null", async () => {

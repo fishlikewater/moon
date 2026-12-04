@@ -11,7 +11,7 @@ use sqlx::{Row, SqlitePool, Transaction};
 
 use crate::error::AppResult;
 
-pub const LATEST_VERSION: i64 = 47;
+pub const LATEST_VERSION: i64 = 48;
 
 enum Step {
     /// 一段可包含多条语句的 DDL/DML。
@@ -607,6 +607,15 @@ const MIGRATIONS: &[Migration] = &[
         // v47：收件箱覆盖状态；只存 done/snoozed，不改源数据。
         version: 47,
         steps: &[Step::Sql(V47_INBOX_STATE)],
+    },
+    Migration {
+        // v48：房间归档时间；只收起列表，不删历史。
+        version: 48,
+        steps: &[Step::AddColumn {
+            table: "rooms",
+            column: "archived_at",
+            definition: "INTEGER",
+        }],
     },
 ];
 

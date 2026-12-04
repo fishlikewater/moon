@@ -5,7 +5,8 @@ use sqlx::SqlitePool;
 use crate::db::Db;
 use crate::domain::agent::Agent;
 use crate::domain::room::{
-    CreateRoomInput, Room, RoomNoMentionMode, RoomPermissionMode, RoomType, UpdateRoomInput,
+    ArchivedFilter, CreateRoomInput, Room, RoomNoMentionMode, RoomPermissionMode, RoomType,
+    UpdateRoomInput,
 };
 use crate::domain::session::RoomMemberSessionSettings;
 use crate::domain::now_ms;
@@ -13,7 +14,7 @@ use crate::error::{AppError, AppResult};
 use crate::store::agents::{map_agent_row, AgentRow};
 
 const ROOM_COLUMNS: &str =
-    "id, name, workspace_dir, workspace_dirs, moderator_agent_id, no_mention_mode, discussion_max_rounds, permission_mode, created_at, room_type";
+    "id, name, workspace_dir, workspace_dirs, moderator_agent_id, no_mention_mode, discussion_max_rounds, permission_mode, created_at, room_type, archived_at";
 
 #[derive(Debug, Clone)]
 pub struct RoomStore {
@@ -187,6 +188,7 @@ impl RoomStore {
             discussion_max_rounds,
             permission_mode,
             created_at: existing.created_at,
+            archived_at: existing.archived_at,
             last_activity_at: existing.last_activity_at,
         }))
     }
@@ -368,10 +370,25 @@ impl RoomStore {
             .collect()
     }
 
-    /// 按房间类型列出（复用 list 的成员/活动时间聚合）。
+    /// 按房间类型列出活跃房间（复用 list 的成员/活动时间聚合）。
     pub async fn list_by_kind(&self, room_type: RoomType) -> AppResult<Vec<Room>> {
+        self.list_by_kind_filtered(room_type, ArchivedFilter::Active)
+            .await
+    }
+
+    /// 按房间类型与归档过滤列出；`Active` 是默认列表语义。
+    pub async fn list_by_kind_filtered(
+        &self,
+        room_type: RoomType,
+        archived: ArchivedFilter,
+    ) -> AppResult<Vec<Room>> {
+        let archived_clause = match archived {
+            ArchivedFilter::Active => " AND archived_at IS NULL",
+            ArchivedFilter::Archived => " AND archived_at IS NOT NULL",
+            ArchivedFilter::All => "",
+        };
         let rows = sqlx::query_as::<_, RoomRow>(&format!(
-            "SELECT {ROOM_COLUMNS} FROM rooms WHERE room_type = ? ORDER BY id"
+            "SELECT {ROOM_COLUMNS} FROM rooms WHERE room_type = ?{archived_clause} ORDER BY id"
         ))
         .bind(room_type.as_str())
         .fetch_all(self.pool())
@@ -419,6 +436,20 @@ impl RoomStore {
                     })
                     .collect()
             })
+    }
+
+    /// 归档或恢复房间；重复调用幂等，返回更新后的房间。
+    pub async fn set_archived(&self, id: i64, archived: bool) -> AppResult<Option<Room>> {
+        let archived_at = archived.then(now_ms);
+        let result = sqlx::query("UPDATE rooms SET archived_at = ? WHERE id = ?")
+            .bind(archived_at)
+            .bind(id)
+            .execute(self.pool())
+            .await?;
+        if result.rows_affected() == 0 {
+            return Ok(None);
+        }
+        self.get_by_id(id).await
     }
 
     /// 智能体的直聊房间（至多一个）；按 agent 成员关系反查。
@@ -519,6 +550,7 @@ struct RoomRow {
     permission_mode: String,
     created_at: i64,
     room_type: String,
+    archived_at: Option<i64>,
 }
 
 fn map_room_row(row: RoomRow, member_ids: Vec<i64>) -> AppResult<Room> {
@@ -559,6 +591,7 @@ fn map_room_row(row: RoomRow, member_ids: Vec<i64>) -> AppResult<Room> {
         discussion_max_rounds: row.discussion_max_rounds,
         permission_mode,
         created_at: row.created_at,
+        archived_at: row.archived_at,
         last_activity_at: None,
         room_type,
     })
@@ -627,7 +660,80 @@ async fn insert_room(
         discussion_max_rounds: input.discussion_max_rounds,
         permission_mode: input.permission_mode,
         created_at,
+        archived_at: None,
         last_activity_at: None,
         room_type: input.room_type,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn store() -> RoomStore {
+        let db = Db::open_in_memory().await.expect("in-memory db");
+        sqlx::raw_sql(
+            "INSERT INTO rooms (id, name, workspace_dir, created_at, room_type)
+             VALUES (1, '活跃房', 'E:/tmp/active', 1, 'group'),
+                    (2, '归档房', 'E:/tmp/archived', 2, 'group');",
+        )
+        .execute(db.pool())
+        .await
+        .expect("fixture");
+        RoomStore::new(db)
+    }
+
+    #[tokio::test]
+    async fn archive_filter_splits_active_and_archived() {
+        let store = store().await;
+        assert!(store.set_archived(2, true).await.expect("archive").is_some());
+
+        let active = store
+            .list_by_kind_filtered(RoomType::Group, ArchivedFilter::Active)
+            .await
+            .expect("active");
+        assert_eq!(active.iter().map(|room| room.id).collect::<Vec<_>>(), vec![1]);
+
+        let archived = store
+            .list_by_kind_filtered(RoomType::Group, ArchivedFilter::Archived)
+            .await
+            .expect("archived");
+        assert_eq!(
+            archived.iter().map(|room| room.id).collect::<Vec<_>>(),
+            vec![2]
+        );
+        assert!(archived[0].archived_at.is_some());
+        assert_eq!(
+            store
+                .list_by_kind_filtered(RoomType::Group, ArchivedFilter::All)
+                .await
+                .expect("all")
+                .len(),
+            2
+        );
+    }
+
+    #[tokio::test]
+    async fn archive_and_restore_are_idempotent() {
+        let store = store().await;
+        let first = store
+            .set_archived(1, true)
+            .await
+            .expect("archive")
+            .expect("room");
+        assert!(first.archived_at.is_some());
+        let again = store
+            .set_archived(1, true)
+            .await
+            .expect("again")
+            .expect("room");
+        assert!(again.archived_at.is_some());
+        let restored = store
+            .set_archived(1, false)
+            .await
+            .expect("restore")
+            .expect("room");
+        assert!(restored.archived_at.is_none());
+        assert!(store.set_archived(99, true).await.expect("missing").is_none());
+    }
 }

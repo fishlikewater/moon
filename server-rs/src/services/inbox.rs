@@ -60,8 +60,12 @@ impl InboxService {
         let now = now_ms();
         let rooms = self.rooms.list().await?;
         let agents = self.agents.list().await?;
-        let room_by_id: HashMap<i64, &Room> =
-            rooms.iter().map(|room| (room.id, room)).collect();
+        // 归档房间不产新收件箱项；恢复后重新参与派生。
+        let room_by_id: HashMap<i64, &Room> = rooms
+            .iter()
+            .filter(|room| room.archived_at.is_none())
+            .map(|room| (room.id, room))
+            .collect();
         let agent_by_id: HashMap<i64, &Agent> =
             agents.iter().map(|agent| (agent.id, agent)).collect();
 

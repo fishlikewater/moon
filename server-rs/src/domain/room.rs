@@ -35,6 +35,26 @@ impl RoomType {
     }
 }
 
+/// 房间列表的归档过滤；默认只看活跃房间。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArchivedFilter {
+    Active,
+    Archived,
+    All,
+}
+
+impl ArchivedFilter {
+    /// 查询参数 `archived`：缺省 active；`1`/`archived` 只看归档；`all` 全部。
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "0" | "active" => Some(Self::Active),
+            "1" | "archived" => Some(Self::Archived),
+            "all" => Some(Self::All),
+            _ => None,
+        }
+    }
+}
+
 /// 房间默认回复模式：仅响应 @ 提及，或由内置主持人接管无 @ 消息。
 /// 房间无 @ 时的响应模式：
 /// - `all`：普通成员按 id 升序全部响应；
@@ -139,6 +159,8 @@ pub struct Room {
     pub discussion_max_rounds: i64,
     pub permission_mode: RoomPermissionMode,
     pub created_at: i64,
+    /// 归档时间（epoch 毫秒）；None 表示活跃。归档只收起，不删除历史。
+    pub archived_at: Option<i64>,
     /// 最近一条消息时间（epoch 毫秒）；无消息为 `None`，仅列表查询注入。
     pub last_activity_at: Option<i64>,
     /// 房间类型；直聊房间不进入普通房间列表与主持人回填。

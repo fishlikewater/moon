@@ -49,7 +49,8 @@ export function useDirectRoomLoader(roomId: number | null): DirectRoomLoader {
     void (async () => {
       try {
         const [directRooms, agents] = await Promise.all([
-          api.rooms.list("direct"),
+          // 归档直聊仍可打开，定位时不能只取活跃房间。
+          api.rooms.list("direct", "all"),
           api.agents.list(),
         ]);
         if (cancelled) {

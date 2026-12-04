@@ -70,7 +70,8 @@ export function useRoomLoader({ roomId, setError }: UseRoomLoaderOptions) {
       try {
         const [roomList, agentList, latestDiscussion, latestCollaboration] =
           await Promise.all([
-            api.rooms.list(),
+            // 归档房间仍可直接打开详情，因此定位房间时取全部房间。
+            api.rooms.list(undefined, "all"),
             api.agents.list(),
             api.discussions.latest(roomId),
             api.collaborations.latest(roomId),
