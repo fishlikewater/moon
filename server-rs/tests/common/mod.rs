@@ -216,3 +216,38 @@ pub async fn wait_for_system_message(app: &TestApp, room_id: i64, needle: &str) 
     }
     panic!("等待系统消息超时：{needle}");
 }
+
+/// 合并后的 suite 在同一进程内并行执行测试；所有环境变量修改必须经此锁
+/// 串行化，避免跨测试文件相互覆盖（例如 provider 配置与 frame 录制目录）。
+/// 仅第一个 guard 真正持有 Mutex，同一线程内的嵌套调用只递增深度，
+/// 允许单个测试创建多个 EnvGuard 而不自锁。
+pub static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+thread_local! {
+    static ENV_LOCK_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+pub struct EnvLockGuard {
+    _guard: Option<std::sync::MutexGuard<'static, ()>>,
+}
+
+impl Drop for EnvLockGuard {
+    fn drop(&mut self) {
+        ENV_LOCK_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+    }
+}
+
+pub fn env_lock() -> EnvLockGuard {
+    let depth = ENV_LOCK_DEPTH.with(|depth| {
+        let current = depth.get();
+        depth.set(current + 1);
+        current
+    });
+    if depth == 0 {
+        EnvLockGuard {
+            _guard: Some(ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner())),
+        }
+    } else {
+        EnvLockGuard { _guard: None }
+    }
+}
