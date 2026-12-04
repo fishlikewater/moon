@@ -4,6 +4,10 @@ import type { Agent, Message } from "@moon/shared";
 import { AgentAvatar } from "../components/AgentAvatar";
 import { sideChatDraft } from "../components/composerHistory";
 import { useRoomChat } from "../hooks/useRoomChat";
+import {
+  latestReadableMessageId,
+  useRoomReadState,
+} from "../hooks/useRoomReadState";
 import { useDirectComposer } from "../hooks/useDirectComposer";
 import { parseRoomId, useDirectRoomLoader } from "../hooks/useDirectRoomLoader";
 import { useDirectSessionActions } from "../hooks/useDirectSessionActions";
@@ -123,6 +127,18 @@ export default function DirectChatPage() {
     onError: setError,
     collectActivities: true,
     deferScrollSettle: true,
+  });
+  // 直聊与房间共用读位规则：前台 + 焦点 + 贴底 1 秒后才推进。
+  const latestReadableId = useMemo(
+    () => latestReadableMessageId(chat.messages),
+    [chat.messages],
+  );
+  useRoomReadState(roomId, {
+    listRef: chat.listRef,
+    latestMessageId: latestReadableId,
+    enabled: chat.connected,
+    onServerState: (state) => chat.syncUnseenCount(state.unreadCount),
+    onRead: chat.markSeen,
   });
   const activeRun = useMemo(
     () =>

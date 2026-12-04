@@ -170,3 +170,35 @@ pub struct UpdateRoomInput {
     pub discussion_max_rounds: Option<i64>,
     pub permission_mode: Option<RoomPermissionMode>,
 }
+
+/// 读位响应；`unreadCount` 由服务端按可见主线 agent 回复计算。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadState {
+    pub last_read_seq: i64,
+    pub last_read_message_id: i64,
+    pub unread_count: i64,
+}
+
+/// 房间在侧栏的状态阶梯；由服务端按优先级判定，前端只渲染。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoomStatus {
+    NeedsYou,
+    Failed,
+    Running,
+    Unread,
+    Idle,
+}
+
+/// 房间概览：完整房间对象 + 服务端状态与交互计数。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomOverview {
+    pub room: Room,
+    pub status: RoomStatus,
+    pub unread_count: i64,
+    pub pending_interaction_count: i64,
+    pub orphaned_interaction_count: i64,
+    pub last_read_seq: i64,
+}

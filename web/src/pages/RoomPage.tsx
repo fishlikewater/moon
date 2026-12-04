@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import type { Message, QueueJob } from "@moon/shared";
 import ApprovalCard from "../components/ApprovalCard";
+import OrphanedInteractionCard from "../components/OrphanedInteractionCard";
 import { canEditQueueJob } from "../components/queueView";
 import SessionPanel from "../components/SessionPanel";
 import { api, errorMessage } from "../api/client";
@@ -16,6 +17,10 @@ import { useRoomLoader } from "../hooks/useRoomLoader";
 import { useRoomMembers } from "../hooks/useRoomMembers";
 import { useRoomMessageInteractions } from "../hooks/useRoomMessageInteractions";
 import { useRoomMessageView } from "../hooks/useRoomMessageView";
+import {
+  latestReadableMessageId,
+  useRoomReadState,
+} from "../hooks/useRoomReadState";
 import { useRoomPermission } from "../hooks/useRoomPermission";
 import { useRoomQueue } from "../hooks/useRoomQueue";
 import { useRoomSidebar } from "../hooks/useRoomSidebar";
@@ -133,6 +138,9 @@ export default function RoomPage() {
     announcement,
     unseenCount,
     pendingInteractions,
+    orphanedInteractions,
+    retryInteraction,
+    abandonInteraction,
     suggestion,
     dismissSuggestion,
     resolveInteraction,
@@ -152,12 +160,27 @@ export default function RoomPage() {
     resetStick,
     mergeMessage,
     reloadMessages,
+    syncUnseenCount,
+    markSeen,
   } = useRoomChat(roomId, {
     // 讨论/委派快照按 updatedAt 丢弃迟到广播，与重拉保持同一规则。
     // task 快照由任务页消费，房间页不保留副本。
     onState: applyDiscussionState,
     onResync: refreshDiscussionSnapshots,
     onError: setError,
+  });
+
+  // 已读只在页面可见、窗口有焦点且贴底停留 1 秒后推进；未读以服务端为准。
+  const latestReadableId = useMemo(
+    () => latestReadableMessageId(messages),
+    [messages],
+  );
+  useRoomReadState(roomId, {
+    listRef: messageListRef,
+    latestMessageId: latestReadableId,
+    enabled: connected,
+    onServerState: (state) => syncUnseenCount(state.unreadCount),
+    onRead: markSeen,
   });
 
   const {
@@ -514,6 +537,12 @@ export default function RoomPage() {
           <ApprovalCard
             pending={pendingInteractions}
             onSelect={resolveInteraction}
+          />
+
+          <OrphanedInteractionCard
+            records={orphanedInteractions}
+            onRetry={retryInteraction}
+            onAbandon={abandonInteraction}
           />
 
           {composer.composerError !== null && (

@@ -20,7 +20,7 @@ describe("AppSidebar 英文模式", () => {
       <MemoryRouter>
         <AppSidebar
           brand={<span>Moon</span>}
-          summary={{ agentCount: 0, roomCount: 0, recentRooms: [] }}
+          summary={{ agentCount: 0, roomCount: 0, recentRooms: [], roomOverviews: {} }}
           directChats={[]}
         />
       </MemoryRouter>,

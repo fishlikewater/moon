@@ -14,6 +14,9 @@ mod approval_acp;
 #[path = "cases/approval_api.rs"]
 mod approval_api;
 
+#[path = "cases/approval_persistence.rs"]
+mod approval_persistence;
+
 #[path = "cases/approval_zcode.rs"]
 mod approval_zcode;
 

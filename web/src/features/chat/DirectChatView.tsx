@@ -2,6 +2,7 @@ import type { ReactNode, RefObject } from "react";
 import type { Agent, Room, RoomSuggestion, TimelineEntry } from "@moon/shared";
 import type { NavigateFunction } from "react-router-dom";
 import ApprovalCard from "../../components/ApprovalCard";
+import OrphanedInteractionCard from "../../components/OrphanedInteractionCard";
 import SessionPanel from "../../components/SessionPanel";
 import type { useRoomChat } from "../../hooks/useRoomChat";
 import type { DirectComposer } from "../../hooks/useDirectComposer";
@@ -185,6 +186,12 @@ export function DirectChatView({
               <ApprovalCard
                 pending={chat.pendingInteractions}
                 onSelect={chat.resolveInteraction}
+              />
+
+              <OrphanedInteractionCard
+                records={chat.orphanedInteractions}
+                onRetry={chat.retryInteraction}
+                onAbandon={chat.abandonInteraction}
               />
 
               {session.clearNotice !== null && (

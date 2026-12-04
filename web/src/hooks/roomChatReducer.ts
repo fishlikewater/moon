@@ -1,4 +1,5 @@
 import type {
+  InteractionRecord,
   InteractionRequest,
   Message,
   MessageStatus,
@@ -37,6 +38,8 @@ export interface RoomChatState {
   unseenCount: number;
   /** 待人工审批的交互，按请求 id；运行结束或提交成功后移除。 */
   pendingInteractions: Record<string, PendingInteraction>;
+  /** 无主/过期/取消的交互，按持久化行 id；retry/abandon 后移除。 */
+  orphanedInteractions: Record<number, InteractionRecord>;
   /** 最近一次成功运行生成的「建议下一提示」；发送新消息或切房后清除。 */
   suggestion: RoomSuggestion | null;
   /** 进入房间补拉的建议先暂存，等历史消息到达后再判断是否过期。 */
@@ -59,8 +62,10 @@ export type RoomChatAction =
   | { kind: "reset" }
   /** 关闭建议条；不影响服务端缓存。 */
   | { kind: "dismiss_suggestion" }
-  /** 已看到最新消息：未读数清零。 */
+  /** 已看到最新消息：未读数清零；仅由服务端读位上报成功后调用。 */
   | { kind: "mark_seen" }
+  /** 服务端未读数初始化/校正；覆盖页面会话内的本地猜测值。 */
+  | { kind: "unseen_sync"; count: number }
   /** 与已有消息合并（历史加载、重拉）。 */
   | { kind: "history"; messages: Message[] }
   /** 整体替换（历史被清理后重拉）。 */
@@ -73,8 +78,11 @@ export type RoomChatAction =
   | {
       kind: "interactions_restored";
       pending: PendingInteraction[];
+      orphaned?: InteractionRecord[];
       replace: boolean;
     }
+  /** retry/abandon 成功后本地移除无主记录。 */
+  | { kind: "interaction_removed"; interactionId: number }
   | {
       kind: "event";
       event: RoomEvent;
@@ -159,6 +167,7 @@ export const initialRoomChatState: RoomChatState = {
   announcement: "",
   unseenCount: 0,
   pendingInteractions: {},
+  orphanedInteractions: {},
   suggestion: null,
   pendingSuggestion: null,
 };
@@ -331,6 +340,12 @@ export function roomChatReducer(
       return state.unseenCount === 0
         ? { state, effects: [] }
         : { state: { ...state, unseenCount: 0 }, effects: [] };
+    case "unseen_sync": {
+      const count = Math.max(0, Math.trunc(action.count));
+      return state.unseenCount === count
+        ? { state, effects: [] }
+        : { state: { ...state, unseenCount: count }, effects: [] };
+    }
     case "resync":
       return applyResync(state, action.messages);
     case "restore_suggestion":
@@ -360,7 +375,23 @@ export function roomChatReducer(
       for (const entry of action.pending) {
         pendingInteractions[entry.request.id] = entry;
       }
-      return { state: { ...state, pendingInteractions }, effects: [] };
+      const orphanedInteractions: Record<number, InteractionRecord> =
+        action.replace ? {} : { ...state.orphanedInteractions };
+      for (const entry of action.orphaned ?? []) {
+        orphanedInteractions[entry.id] = entry;
+      }
+      return {
+        state: { ...state, pendingInteractions, orphanedInteractions },
+        effects: [],
+      };
+    }
+    case "interaction_removed": {
+      if (!(action.interactionId in state.orphanedInteractions)) {
+        return { state, effects: [] };
+      }
+      const orphanedInteractions = { ...state.orphanedInteractions };
+      delete orphanedInteractions[action.interactionId];
+      return { state: { ...state, orphanedInteractions }, effects: [] };
     }
     case "event":
       return applyEvent(state, action);
@@ -601,14 +632,25 @@ function applyEvent(
     finishedRunId === null ? undefined : state.activeRuns[finishedRunId];
 
   let next = state;
+  if (event.message.kind === "reply" && finishedRunId !== null) {
+    // 运行已落定 reply：服务端随后会把仍 pending 的审批标为无主并广播；
+    // 这里本地兜底移除该运行的卡片，广播丢失或重连时也不残留不可应答项。
+    const pendingInteractions: Record<string, PendingInteraction> = {};
+    for (const [id, entry] of Object.entries(state.pendingInteractions)) {
+      if (entry.runId !== finishedRunId) {
+        pendingInteractions[id] = entry;
+      }
+    }
+    next = { ...state, pendingInteractions };
+  }
   if (finishedRun !== undefined && event.message.kind === "reply") {
     const activeRuns = { ...state.activeRuns };
     delete activeRuns[finishedRunId!];
     next = {
-      ...state,
+      ...next,
       activeRuns,
       runDurations: {
-        ...state.runDurations,
+        ...next.runDurations,
         [finishedRunId!]: now - finishedRun.startedAt,
       },
     };

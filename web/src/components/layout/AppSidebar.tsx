@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
-import type { Agent, Room } from "@moon/shared";
+import type { Agent, Room, RoomOverview } from "@moon/shared";
 import { api, errorMessage } from "../../api/client";
 import { AgentAvatar } from "../AgentAvatar";
+import { RoomStatusBadge } from "../RoomStatusBadge";
 import type { NavSummary } from "../../useNavSummary";
 import { DirectChatPickerDialog } from "./DirectChatPickerDialog";
 import {
@@ -30,6 +31,8 @@ interface AppSidebarProps {
   onClose?: () => void;
   /** 直聊条目；不传时组件自行拉取（测试可注入以跳过网络）。 */
   directChats?: readonly DirectChatEntry[];
+  /** 直聊状态概览；与 directChats 一起注入时跳过网络。 */
+  directOverviews?: Readonly<Record<number, RoomOverview>>;
 }
 
 /** 直聊房间 + 智能体列表 → 侧栏条目；成员缺失的直聊不展示。 */
@@ -84,18 +87,20 @@ export function formatRelativeTime(
   return new Date(ms).toLocaleDateString("zh-CN");
 }
 
-/** 侧栏直聊数据：房间与智能体列表成功才算加载完成；活跃运行失败时保留上一次。 */
+/** 侧栏直聊数据：房间与智能体列表成功才算加载完成；活跃运行或概览失败时保留上一次。 */
 interface DirectChatData {
   agents: Agent[];
   rooms: Room[];
   activeRoomIds: Set<number> | null;
+  overviews: Record<number, RoomOverview> | null;
 }
 
 async function loadDirectChatData(): Promise<DirectChatData> {
-  const [agents, rooms, activeRuns] = await Promise.all([
+  const [agents, rooms, activeRuns, overviews] = await Promise.all([
     api.agents.list(),
     api.rooms.list("direct"),
     api.runs.active().catch(() => null),
+    api.rooms.overview("direct").catch(() => null),
   ]);
   return {
     agents,
@@ -104,6 +109,10 @@ async function loadDirectChatData(): Promise<DirectChatData> {
       activeRuns === null
         ? null
         : new Set(activeRuns.map((run) => run.roomId)),
+    overviews:
+      overviews === null
+        ? null
+        : Object.fromEntries(overviews.map((item) => [item.room.id, item])),
   };
 }
 
@@ -346,6 +355,7 @@ export function AppSidebar({
   onNavigate,
   onClose,
   directChats,
+  directOverviews,
 }: AppSidebarProps) {
   const drawer = variant === "drawer";
   const recentEmpty =
@@ -370,6 +380,9 @@ export function AppSidebar({
   const [activeDirectRoomIds, setActiveDirectRoomIds] = useState<Set<number>>(
     () => new Set(),
   );
+  const [directOverviewState, setDirectOverviewState] = useState<
+    Record<number, RoomOverview>
+  >({});
   const [now, setNow] = useState(() => Date.now());
 
   // 路由变化后刷新：新建直聊、发送消息都会更新最近活动时间与运行点。
@@ -383,6 +396,9 @@ export function AppSidebar({
         if (!cancelled) {
           setAgents(data.agents);
           setFetchedDirects(data.rooms);
+          if (data.overviews !== null) {
+            setDirectOverviewState(data.overviews);
+          }
           setAgentsError(null);
           if (data.activeRoomIds !== null) {
             setActiveDirectRoomIds(data.activeRoomIds);
@@ -418,6 +434,9 @@ export function AppSidebar({
           if (!cancelled) {
             setAgents(data.agents);
             setFetchedDirects(data.rooms);
+            if (data.overviews !== null) {
+              setDirectOverviewState(data.overviews);
+            }
             setAgentsError(null);
             if (data.activeRoomIds !== null) {
               setActiveDirectRoomIds(data.activeRoomIds);
@@ -436,6 +455,7 @@ export function AppSidebar({
 
   const entries =
     directChats ?? buildDirectChatEntries(fetchedDirects, agents);
+  const directOverviewMap = directOverviews ?? directOverviewState;
 
   const existingAgentIds = new Set(
     fetchedDirects
@@ -566,37 +586,46 @@ export function AppSidebar({
               <p className="app-sidebar-empty">点 ✎ 选择智能体开始对话</p>
             ) : (
               <ul className="app-sidebar-direct-list">
-                {entries.map((entry) => (
-                  <li key={entry.roomId}>
-                    <Link
-                      to={`/chat/room/${entry.roomId}`}
-                      className="app-sidebar-direct-link"
-                      onClick={onNavigate}
-                      title={`与 ${entry.agentName} 对话`}
-                    >
-                      <AgentAvatar
-                        id={entry.agentId}
-                        name={entry.agentName}
-                        size="sm"
-                      />
-                      <span className="app-sidebar-direct-body">
-                        <span className="app-sidebar-direct-name">
-                          {entry.agentName}
-                        </span>
-                        <span className="app-sidebar-direct-meta">
-                          {formatRelativeTime(entry.lastActivityAt, now)}
-                        </span>
-                      </span>
-                      {activeDirectRoomIds.has(entry.roomId) && (
-                        <span
-                          className="live-dot app-sidebar-direct-dot"
-                          title="正在运行"
-                          aria-label="正在运行"
+                {entries.map((entry) => {
+                  const overview = directOverviewMap[entry.roomId];
+                  return (
+                    <li key={entry.roomId}>
+                      <Link
+                        to={`/chat/room/${entry.roomId}`}
+                        className="app-sidebar-direct-link"
+                        onClick={onNavigate}
+                        title={`与 ${entry.agentName} 对话`}
+                      >
+                        <AgentAvatar
+                          id={entry.agentId}
+                          name={entry.agentName}
+                          size="sm"
                         />
-                      )}
-                    </Link>
-                  </li>
-                ))}
+                        <span className="app-sidebar-direct-body">
+                          <span className="app-sidebar-direct-name">
+                            {entry.agentName}
+                          </span>
+                          <span className="app-sidebar-direct-meta">
+                            {formatRelativeTime(entry.lastActivityAt, now)}
+                          </span>
+                        </span>
+                        {overview !== undefined && (
+                          <RoomStatusBadge
+                            status={overview.status}
+                            unreadCount={overview.unreadCount}
+                          />
+                        )}
+                        {activeDirectRoomIds.has(entry.roomId) && (
+                          <span
+                            className="live-dot app-sidebar-direct-dot"
+                            title="正在运行"
+                            aria-label="正在运行"
+                          />
+                        )}
+                      </Link>
+                    </li>
+                  );
+                })}
               </ul>
             ))}
 
@@ -631,6 +660,12 @@ export function AppSidebar({
                     title={room.workspaceDir}
                   >
                     <span className="app-sidebar-recent-name">{room.name}</span>
+                    {summary.roomOverviews[room.id] !== undefined && (
+                      <RoomStatusBadge
+                        status={summary.roomOverviews[room.id].status}
+                        unreadCount={summary.roomOverviews[room.id].unreadCount}
+                      />
+                    )}
                     <span className="app-sidebar-recent-meta">
                       {room.memberIds.length} 人
                     </span>

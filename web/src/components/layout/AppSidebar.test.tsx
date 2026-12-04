@@ -13,6 +13,7 @@ const summary: NavSummary = {
   agentCount: 3,
   roomCount: 1,
   recentRooms: [],
+  roomOverviews: {},
 };
 
 function room(id: number, name: string): Room {
@@ -171,6 +172,7 @@ describe("AppSidebar", () => {
         agentCount: 1,
         roomCount: 2,
         recentRooms: [room(7, "搜索方案"), room(8, "发布检查")],
+        roomOverviews: {},
       },
     });
 
@@ -181,7 +183,7 @@ describe("AppSidebar", () => {
 
   it("计数不可用时显示破折号", () => {
     const html = render("/agents", {
-      summary: { agentCount: null, roomCount: null, recentRooms: [] },
+      summary: { agentCount: null, roomCount: null, recentRooms: [], roomOverviews: {} },
     });
 
     expect(html).toContain("数量不可用");
@@ -226,5 +228,69 @@ describe("AppSidebar", () => {
 
     expect(html).not.toContain("对话");
     expect(html).not.toContain('href="/chat/room/42"');
+  });
+
+  it("最近房间按概览渲染未读徽标", () => {
+    const recent = room(7, "搜索方案");
+    const html = render("/rooms", {
+      summary: {
+        agentCount: 1,
+        roomCount: 2,
+        recentRooms: [recent],
+        roomOverviews: {
+          7: {
+            room: recent,
+            status: "unread",
+            unreadCount: 4,
+            pendingInteractionCount: 0,
+            orphanedInteractionCount: 0,
+            lastReadSeq: 2,
+          },
+        },
+      },
+    });
+
+    expect(html).toContain("room-status-badge--unread");
+    expect(html).toContain(">4<");
+    expect(html).toContain("未读 4");
+  });
+
+  it("直聊条目按概览渲染需要你与进行中徽标", () => {
+    const directRoom = {
+      ...room(42, "小助手"),
+      roomType: "direct" as const,
+      memberIds: [1],
+    };
+    const needsYou = render("/agents", {
+      directChats: [directEntry()],
+      directOverviews: {
+        42: {
+          room: directRoom,
+          status: "needs_you",
+          unreadCount: 0,
+          pendingInteractionCount: 1,
+          orphanedInteractionCount: 0,
+          lastReadSeq: 0,
+        },
+      },
+    });
+    expect(needsYou).toContain("需要你");
+    expect(needsYou).toContain("room-status-badge--needs-you");
+
+    const running = render("/agents", {
+      directChats: [directEntry()],
+      directOverviews: {
+        42: {
+          room: directRoom,
+          status: "running",
+          unreadCount: 0,
+          pendingInteractionCount: 0,
+          orphanedInteractionCount: 0,
+          lastReadSeq: 0,
+        },
+      },
+    });
+    expect(running).toContain("进行中");
+    expect(running).toContain("room-status-badge--running");
   });
 });

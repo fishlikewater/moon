@@ -29,6 +29,7 @@ const summary: NavSummary = {
   agentCount: 2,
   roomCount: 0,
   recentRooms: [],
+  roomOverviews: {},
 };
 
 function agent(id: number, name: string): Agent {

@@ -40,6 +40,7 @@ describe("loadNavSummary", () => {
       listRooms: async () => {
         throw new Error("offline");
       },
+      getOverview: async () => [],
     });
 
     expect(summary.agentCount).toBe(3);
@@ -61,6 +62,7 @@ describe("loadNavSummary", () => {
     const summary = await loadNavSummary({
       listAgents: async () => [agent(1)],
       listRooms: async () => rooms,
+      getOverview: async () => [],
     });
 
     expect(summary.roomCount).toBe(7);
@@ -73,10 +75,38 @@ describe("loadNavSummary", () => {
         throw new Error("sync failure");
       },
       listRooms: async () => [room(1, 1)],
+      getOverview: async () => [],
     });
 
     expect(summary.agentCount).toBeNull();
     expect(summary.roomCount).toBe(1);
     expect(summary.recentRooms.map((item) => item.id)).toEqual([1]);
+  });
+
+  it("概览按房间 id 建立映射，失败时不影响计数", async () => {
+    const entry = {
+      room: room(4, 20),
+      status: "needs_you" as const,
+      unreadCount: 2,
+      pendingInteractionCount: 1,
+      orphanedInteractionCount: 0,
+      lastReadSeq: 3,
+    };
+    const summary = await loadNavSummary({
+      listAgents: async () => [agent(1)],
+      listRooms: async () => [room(4, 20)],
+      getOverview: async () => [entry],
+    });
+    expect(summary.roomOverviews[4]).toEqual(entry);
+
+    const failed = await loadNavSummary({
+      listAgents: async () => [agent(1)],
+      listRooms: async () => [room(4, 20)],
+      getOverview: async () => {
+        throw new Error("offline");
+      },
+    });
+    expect(failed.roomCount).toBe(1);
+    expect(failed.roomOverviews).toEqual({});
   });
 });

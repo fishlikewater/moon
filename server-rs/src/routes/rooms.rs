@@ -9,7 +9,7 @@ use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 
 use crate::access::RemotePrincipal;
-use crate::domain::room::Room;
+use crate::domain::room::{ReadState, Room, RoomOverview, RoomType};
 use crate::domain::run::ContextPreview;
 use crate::domain::session::{AgentSession, RoomMemberSessionSettings, RoomSessionsResponse};
 use crate::error::{AppError, AppResult};
@@ -21,6 +21,7 @@ use crate::AppState;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/rooms", get(list_rooms).post(create_room))
+        .route("/api/rooms/overview", get(list_overview))
         .route("/api/rooms/{id}", patch(update_room).delete(delete_room))
         .route("/api/rooms/{id}/members", post(add_member))
         .route(
@@ -29,6 +30,10 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/rooms/{id}/sessions", get(list_sessions))
         .route("/api/rooms/{id}/context", get(context_preview))
+        .route(
+            "/api/rooms/{id}/read-state",
+            get(get_read_state).patch(patch_read_state),
+        )
         .route("/api/rooms/{id}/queue", get(get_queue))
         .route(
             "/api/rooms/{id}/queue/pause",
@@ -74,6 +79,23 @@ async fn list_rooms(
             "kind 必须是 group | direct：{other}"
         ))),
     }
+}
+
+/// 房间概览：一次返回状态阶梯、未读与交互计数；缺省 kind=group。
+async fn list_overview(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> AppResult<Json<Vec<RoomOverview>>> {
+    let room_type = match query.get("kind").map(String::as_str) {
+        None | Some("group") => RoomType::Group,
+        Some("direct") => RoomType::Direct,
+        Some(other) => {
+            return Err(AppError::validation(format!(
+                "kind 必须是 group | direct：{other}"
+            )))
+        }
+    };
+    Ok(Json(state.room_service.overview(room_type).await?))
 }
 
 async fn create_room(
@@ -153,6 +175,30 @@ async fn list_sessions(
     Path(id): Path<String>,
 ) -> AppResult<Json<RoomSessionsResponse>> {
     Ok(Json(state.session_service.list(&id).await?))
+}
+
+async fn get_read_state(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<ReadState>> {
+    Ok(Json(state.room_service.read_state(&id).await?))
+}
+
+/// 只接受主线消息 id；seq 与未读数由服务端回填。
+async fn patch_read_state(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> AppResult<Json<ReadState>> {
+    let payload = parse_json_body(&body)?;
+    let message_id = payload
+        .get("lastReadMessageId")
+        .and_then(serde_json::Value::as_i64)
+        .filter(|id| *id > 0)
+        .ok_or_else(|| AppError::validation("lastReadMessageId 必须是正整数"))?;
+    Ok(Json(
+        state.room_service.mark_read_state(&id, message_id).await?,
+    ))
 }
 
 async fn context_preview(

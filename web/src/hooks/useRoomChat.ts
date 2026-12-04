@@ -10,6 +10,7 @@ import {
   type SetStateAction,
 } from "react";
 import type {
+  InteractionRecord,
   Message,
   RoomEvent,
   RoomState,
@@ -51,26 +52,27 @@ export interface RoomChatOptions {
 }
 
 /**
- * 拉取房间当前仍在等待的审批：先取运行列表，再逐个查询待审批。
+ * 拉取房间级交互：一次请求同时恢复待审批与无主记录。
  *
  * 待审批只存在服务端内存，WS 断开期间产生的事件无法补发；页面加载与重同步
- * 都必须走这里恢复，否则卡片会缺失，运行只能等到超时被拒绝。
+ * 都必须走这里恢复，否则卡片会缺失，运行只能等到超时被拒绝。无主记录来自
+ * `interactions` 表，运行结束或进程重启后仍可重新运行/放弃。
  */
-async function fetchPendingInteractions(
-  roomId: number,
-): Promise<PendingInteraction[]> {
-  const runs = await api.runs.list(roomId, 20);
+async function fetchRoomInteractions(roomId: number): Promise<{
+  pending: PendingInteraction[];
+  orphaned: InteractionRecord[];
+}> {
+  const records = await api.rooms.interactions(roomId);
   const pending: PendingInteraction[] = [];
-  for (const run of runs) {
-    if (run.status !== "running") {
-      continue;
+  const orphaned: InteractionRecord[] = [];
+  for (const record of records) {
+    if (record.status === "pending") {
+      pending.push({ runId: record.runId, request: record.request });
+    } else {
+      orphaned.push(record);
     }
-    const requests = await api.runs.interactions(roomId, run.id);
-    pending.push(
-      ...requests.map((request) => ({ runId: run.id, request })),
-    );
   }
-  return pending;
+  return { pending, orphaned };
 }
 
 type QueuedEventAction = Extract<RoomChatAction, { kind: "event" }>;
@@ -111,6 +113,12 @@ export interface RoomChat {
   unseenCount: number;
   /** 待审批交互，按过期时间升序；卡片据此渲染。 */
   pendingInteractions: PendingInteraction[];
+  /** 无主/过期/取消的交互，按创建时间升序；卡片据此渲染。 */
+  orphanedInteractions: InteractionRecord[];
+  /** 重新运行无主审批的原成员；成功后从无主列表移除。 */
+  retryInteraction: (interactionId: number) => Promise<void>;
+  /** 放弃无主/过期/取消的审批；成功后从无主列表移除。 */
+  abandonInteraction: (interactionId: number) => Promise<void>;
   /** 最近一次成功运行生成的建议；发送新消息、切房或关闭后为 null。 */
   suggestion: RoomSuggestion | null;
   /** 本页关闭建议条；不影响服务端缓存。 */
@@ -137,8 +145,12 @@ export interface RoomChat {
   onListScroll: () => void;
   onMessageLayout: () => void;
   jumpToLatest: () => void;
-  /** 筛选变化后回到最新并清零未读数。 */
+  /** 筛选变化后回到最新；已读由读位上报推进，不在此清零。 */
   resetStick: () => void;
+  /** 用服务端 unreadCount 初始化/校正未读数。 */
+  syncUnseenCount: (count: number) => void;
+  /** 读位上报成功后清零未读数。 */
+  markSeen: () => void;
   /** 虚拟化总高变化：进入几何稳定窗口，期间忽略瞬时滚动位置。 */
   beginGeometrySettle: () => void;
   /** 用户开始滚动：结束几何稳定窗口；上滚时立即取消贴底。 */
@@ -367,13 +379,14 @@ export function useRoomChat(
       // 拉取失败也要派发：页面级重拉不依赖消息请求是否成功。
       dispatchAction({ kind: "resync", messages, now: Date.now() });
 
-      // 重同步以服务端待审批为准：WS 断线期间的结果事件已无法补发。
+      // 重同步以服务端交互表为准：WS 断线期间的结果事件已无法补发。
       try {
-        const pending = await fetchPendingInteractions(roomId);
+        const restored = await fetchRoomInteractions(roomId);
         if (!cancelled) {
           dispatchAction({
             kind: "interactions_restored",
-            pending,
+            pending: restored.pending,
+            orphaned: restored.orphaned,
             replace: true,
           });
         }
@@ -441,14 +454,15 @@ export function useRoomChat(
       }
     })();
 
-    // 页面加载时恢复服务端仍在等待的审批；与实时先到的事件合并。
+    // 页面加载时恢复服务端仍在等待的审批与无主记录；与实时先到的事件合并。
     void (async () => {
       try {
-        const pending = await fetchPendingInteractions(roomId);
+        const restored = await fetchRoomInteractions(roomId);
         if (!cancelled) {
           dispatchAction({
             kind: "interactions_restored",
-            pending,
+            pending: restored.pending,
+            orphaned: restored.orphaned,
             replace: false,
           });
         }
@@ -472,6 +486,14 @@ export function useRoomChat(
         (left, right) => left.request.expiresAt - right.request.expiresAt,
       ),
     [state.pendingInteractions],
+  );
+
+  const orphanedInteractions = useMemo(
+    () =>
+      Object.values(state.orphanedInteractions).sort(
+        (left, right) => left.createdAt - right.createdAt,
+      ),
+    [state.orphanedInteractions],
   );
 
   const dismissSuggestion = useCallback(() => {
@@ -548,10 +570,7 @@ export function useRoomChat(
     const nextStick = distance < 80;
     stickRef.current = nextStick;
     setStickToBottom(nextStick);
-    if (nextStick) {
-      dispatchAction({ kind: "mark_seen" });
-    }
-  }, [dispatchAction]);
+  }, []);
 
   const endGeometrySettle = useCallback(
     (up: boolean) => {
@@ -680,11 +699,10 @@ export function useRoomChat(
   const jumpToLatest = useCallback(() => {
     stickRef.current = true;
     setStickToBottom(true);
-    dispatchAction({ kind: "mark_seen" });
     // 虚拟化列表的总高随测量变化，平滑滚动会被锚点调整打断；
     // 直接跳到末尾，下一帧由虚拟窗口补齐末行。
     scrollToBottom(optionsRef.current.deferScrollSettle ? "auto" : "smooth");
-  }, [dispatchAction, scrollToBottom]);
+  }, [scrollToBottom]);
 
   const onMessageLayout = useCallback(() => {
     if (!stickRef.current) {
@@ -696,9 +714,17 @@ export function useRoomChat(
   const resetStick = useCallback(() => {
     stickRef.current = true;
     setStickToBottom(true);
-    dispatchAction({ kind: "mark_seen" });
     scrollToBottom();
-  }, [dispatchAction, scrollToBottom]);
+  }, [scrollToBottom]);
+
+  const syncUnseenCount = useCallback(
+    (count: number) => dispatchAction({ kind: "unseen_sync", count }),
+    [dispatchAction],
+  );
+  const markSeen = useCallback(
+    () => dispatchAction({ kind: "mark_seen" }),
+    [dispatchAction],
+  );
 
   const refreshContext = useCallback(() => {
     setContextRefreshKey((key) => key + 1);
@@ -712,6 +738,30 @@ export function useRoomChat(
     setFilesRefreshKey((key) => key + 1);
   }, []);
 
+  const retryInteraction = useCallback(
+    async (interactionId: number) => {
+      if (roomId === null) {
+        return;
+      }
+      await api.rooms.retryInteraction(roomId, interactionId);
+      dispatchAction({ kind: "interaction_removed", interactionId });
+      // 新运行通过队列启动：刷新队列卡，运行本身由 WS 事件到达。
+      refreshQueue();
+    },
+    [roomId, dispatchAction, refreshQueue],
+  );
+
+  const abandonInteraction = useCallback(
+    async (interactionId: number) => {
+      if (roomId === null) {
+        return;
+      }
+      await api.rooms.abandonInteraction(roomId, interactionId);
+      dispatchAction({ kind: "interaction_removed", interactionId });
+    },
+    [roomId, dispatchAction],
+  );
+
   return {
     messages: state.messages,
     setMessages,
@@ -723,6 +773,9 @@ export function useRoomChat(
     announcement: state.announcement,
     unseenCount: state.unseenCount,
     pendingInteractions,
+    orphanedInteractions,
+    retryInteraction,
+    abandonInteraction,
     suggestion: state.suggestion,
     dismissSuggestion,
     resolveInteraction,
@@ -741,6 +794,8 @@ export function useRoomChat(
     onMessageLayout,
     jumpToLatest,
     resetStick,
+    syncUnseenCount,
+    markSeen,
     beginGeometrySettle,
     endGeometrySettle,
     mergeMessage,

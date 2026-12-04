@@ -441,6 +441,21 @@ describe("roomChatReducer / 运行生命周期", () => {
 
     expect(apply(away, { kind: "mark_seen" }).unseenCount).toBe(0);
   });
+
+  it("unseen_sync 用服务端值覆盖本地未读，负数归零", () => {
+    const synced = apply(initialRoomChatState, {
+      kind: "unseen_sync",
+      count: 3,
+    });
+    expect(synced.unseenCount).toBe(3);
+    expect(
+      apply(synced, { kind: "unseen_sync", count: 5 }).unseenCount,
+    ).toBe(5);
+    expect(
+      apply(synced, { kind: "unseen_sync", count: -2 }).unseenCount,
+    ).toBe(0);
+    expect(apply(synced, { kind: "mark_seen" }).unseenCount).toBe(0);
+  });
 });
 
 describe("roomChatReducer / 房间与同步", () => {
@@ -818,6 +833,107 @@ describe("roomChatReducer / 房间与同步", () => {
       eventAction({ type: "history_cleared", roomId: ROOM }),
     );
     expect(cleared.pendingInteractions["perm-3"]).toBeDefined();
+  });
+
+  it("message_final reply 清理该运行的待审批，其他运行保留", () => {
+    const first = {
+      id: "perm-a",
+      kind: "permission" as const,
+      title: "Bash 请求授权",
+      detail: null,
+      options: [],
+      expiresAt: 9_000,
+    };
+    let state = apply(
+      initialRoomChatState,
+      eventAction({
+        type: "interaction_requested",
+        roomId: ROOM,
+        runId: 51,
+        request: first,
+      }),
+    );
+    state = apply(
+      state,
+      eventAction({
+        type: "interaction_requested",
+        roomId: ROOM,
+        runId: 52,
+        request: { ...first, id: "perm-b" },
+      }),
+    );
+    const finished = apply(
+      state,
+      eventAction({
+        type: "message_final",
+        roomId: ROOM,
+        message: message({ runId: 51, status: "final", content: "完成" }),
+      }),
+    );
+    expect(finished.pendingInteractions["perm-a"]).toBeUndefined();
+    expect(finished.pendingInteractions["perm-b"]).toBeDefined();
+  });
+
+  it("interactions_restored 合并无主记录，interaction_removed 移除", () => {
+    const orphaned = {
+      id: 91,
+      runId: 61,
+      request: {
+        id: "perm-old",
+        kind: "permission" as const,
+        title: "Bash 请求授权",
+        detail: null,
+        options: [],
+        expiresAt: 9_000,
+      },
+      status: "orphaned" as const,
+      createdAt: 1,
+      resolvedAt: 2,
+    };
+    const restored = apply(initialRoomChatState, {
+      kind: "interactions_restored",
+      pending: [],
+      orphaned: [orphaned],
+      replace: false,
+    });
+    expect(restored.orphanedInteractions[91]).toEqual(orphaned);
+
+    const removed = apply(restored, {
+      kind: "interaction_removed",
+      interactionId: 91,
+    });
+    expect(removed.orphanedInteractions).toEqual({});
+  });
+
+  it("interactions_restored replace 清空本地无主记录", () => {
+    const orphaned = {
+      id: 92,
+      runId: 62,
+      request: {
+        id: "perm-stale",
+        kind: "permission" as const,
+        title: "Bash 请求授权",
+        detail: null,
+        options: [],
+        expiresAt: 9_000,
+      },
+      status: "expired" as const,
+      createdAt: 1,
+      resolvedAt: 2,
+    };
+    const restored = apply(initialRoomChatState, {
+      kind: "interactions_restored",
+      pending: [],
+      orphaned: [orphaned],
+      replace: false,
+    });
+    const refreshed = apply(restored, {
+      kind: "interactions_restored",
+      pending: [],
+      orphaned: [],
+      replace: true,
+    });
+    expect(refreshed.orphanedInteractions).toEqual({});
   });
 });
 

@@ -101,3 +101,39 @@
   margin-left: auto;
 }
 
+
+/* 房间状态徽标：侧栏最近房间、直聊与房间列表共用。 */
+.room-status-badge {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.room-status-badge--needs-you {
+  color: var(--status-review-fg);
+  background: var(--status-review-bg);
+}
+
+.room-status-badge--failed {
+  color: var(--status-blocked-fg);
+  background: var(--status-blocked-bg);
+}
+
+.room-status-badge--running {
+  color: var(--status-progress-fg);
+  background: var(--status-progress-bg);
+}
+
+.room-status-badge--unread {
+  color: var(--color-text-on-primary);
+  background: var(--color-primary);
+}

@@ -1393,5 +1393,17 @@
   "返工上一步": "Rework previous step",
   "返工要求（可选）": "Rework note (optional)",
   "返工要求：{0}": "Rework note: {0}",
-  "进行中（完成后显示用时）": "Running (duration appears when finished)"
+  "进行中（完成后显示用时）": "Running (duration appears when finished)",
+  "需要处理的审批": "Approvals that need attention",
+  "重新运行": "Run again",
+  "放弃": "Dismiss",
+  "运行已结束，审批未处理": "Run ended before the approval was handled",
+  "审批已超时": "Approval timed out",
+  "审批已取消": "Approval cancelled",
+  "审批已放弃": "Approval dismissed",
+  "审批已完成": "Approval resolved",
+  "等待应答": "Waiting for a response",
+  "处理失败": "Action failed",
+  "需要你": "Needs you",
+  "未读 {0}": "{0} unread"
 }

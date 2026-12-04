@@ -1044,3 +1044,188 @@ async fn v44_adds_collaboration_step_columns_and_replays() {
     assert!(batch_columns.contains(&"awaiting_step".to_string()));
     db.close().await;
 }
+
+
+/// v45：interactions 表、状态 CHECK、`(run_id, request_id)` 唯一约束与
+/// 房间状态索引；回退版本并删表后可安全重放。
+#[tokio::test]
+async fn v45_creates_interactions_table_with_unique_request_and_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("interactions.db");
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+
+    let columns: Vec<String> = sqlx::query("PRAGMA table_info(interactions)")
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String, _>("name"))
+        .collect();
+    for column in [
+        "room_id",
+        "run_id",
+        "request_id",
+        "kind",
+        "payload_json",
+        "status",
+        "decision_json",
+        "created_at",
+        "resolved_at",
+        "expires_at",
+    ] {
+        assert!(
+            columns.contains(&column.to_string()),
+            "v45 应包含 interactions.{column}：{columns:?}"
+        );
+    }
+
+    let index_sql: Option<String> = sqlx::query_scalar(
+        "SELECT sql FROM sqlite_master
+          WHERE type = 'index' AND name = 'idx_interactions_room_status'",
+    )
+    .fetch_optional(db.pool())
+    .await
+    .unwrap();
+    let index_sql = index_sql.expect("v45 应创建房间状态索引");
+    assert!(
+        index_sql.contains("room_id, status, created_at"),
+        "索引必须覆盖房间状态查询：{index_sql}"
+    );
+
+    sqlx::raw_sql(
+        r#"
+        INSERT INTO agents (id, name, persona, harness, created_at)
+        VALUES (1, '成员', '人设', 'fake', 1);
+        INSERT INTO rooms (id, name, workspace_dir, created_at)
+        VALUES (1, '房间', '.', 1);
+        INSERT INTO agent_runs (id, room_id, agent_id, status, prompt, created_at)
+        VALUES (1, 1, 1, 'running', '任务', 1);
+        INSERT INTO interactions
+          (room_id, run_id, request_id, kind, payload_json, status, created_at, expires_at)
+        VALUES (1, 1, 'req-1', 'permission', '{}', 'pending', 1, 300000);
+        "#,
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+
+    // 同一运行的同一请求只能有一行。
+    let duplicate = sqlx::query(
+        "INSERT INTO interactions
+           (room_id, run_id, request_id, kind, payload_json, status, created_at, expires_at)
+         VALUES (1, 1, 'req-1', 'permission', '{}', 'pending', 1, 300000)",
+    )
+    .execute(db.pool())
+    .await;
+    assert!(duplicate.is_err(), "重复 (run_id, request_id) 必须被唯一约束拒绝");
+
+    // 状态只允许六种取值。
+    let invalid_status = sqlx::query(
+        "INSERT INTO interactions
+           (room_id, run_id, request_id, kind, payload_json, status, created_at, expires_at)
+         VALUES (1, 1, 'req-2', 'permission', '{}', 'unknown', 1, 300000)",
+    )
+    .execute(db.pool())
+    .await;
+    assert!(invalid_status.is_err(), "非法状态必须被 CHECK 拒绝");
+
+    // 回退到 v44 并删表，模拟旧库升级；重开必须重建表与索引。
+    sqlx::raw_sql("DROP TABLE interactions; PRAGMA user_version = 44;")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    db.close().await;
+
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+    let rebuilt: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM interactions")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(rebuilt, 0);
+    db.close().await;
+}
+
+/// v46：读位表主键、级联删除与旧库回退升级。
+#[tokio::test]
+async fn v46_creates_room_read_state_with_composite_primary_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("read-state.db");
+    let db = Db::open(&path).await.unwrap();
+
+    let columns: Vec<(String, i64)> = sqlx::query("PRAGMA table_info(room_read_state)")
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| (row.get::<String, _>("name"), row.get::<i64, _>("pk")))
+        .collect();
+    for column in [
+        "room_id",
+        "principal",
+        "last_read_seq",
+        "last_read_message_id",
+        "updated_at",
+    ] {
+        assert!(
+            columns.iter().any(|(name, _)| name == column),
+            "v46 应包含 room_read_state.{column}：{columns:?}"
+        );
+    }
+    let primary_key: Vec<(String, i64)> = columns
+        .into_iter()
+        .filter(|(_, pk)| *pk > 0)
+        .collect();
+    assert_eq!(primary_key.len(), 2, "主键应为 (room_id, principal)");
+
+    sqlx::raw_sql(
+        "INSERT INTO rooms (id, name, workspace_dir, created_at)
+         VALUES (1, '读位房', '.', 1);
+         INSERT INTO room_read_state
+           (room_id, principal, last_read_seq, last_read_message_id, updated_at)
+         VALUES (1, 'user', 3, 10, 1);",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+
+    let duplicate = sqlx::query(
+        "INSERT INTO room_read_state
+           (room_id, principal, last_read_seq, last_read_message_id, updated_at)
+         VALUES (1, 'user', 4, 11, 2)",
+    )
+    .execute(db.pool())
+    .await;
+    assert!(
+        duplicate.is_err(),
+        "重复 (room_id, principal) 必须被主键拒绝"
+    );
+
+    // 删除房间级联清理读位。
+    sqlx::query("DELETE FROM rooms WHERE id = 1")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    let remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM room_read_state")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(remaining, 0);
+
+    // 回退到 v45 并删表，模拟旧库升级；重开必须重建表。
+    sqlx::raw_sql("DROP TABLE room_read_state; PRAGMA user_version = 45;")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    db.close().await;
+
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+    let rebuilt: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM room_read_state")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(rebuilt, 0);
+    db.close().await;
+}

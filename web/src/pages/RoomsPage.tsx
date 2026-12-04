@@ -9,12 +9,14 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import type {
   Agent,
   Room,
+  RoomOverview,
   RoomPermissionMode,
   RoomNoMentionMode,
 } from "@moon/shared";
 import { api, errorMessage, ROOM_DISCUSSION_ROUNDS } from "../api/client";
 import { AgentAvatar } from "../components/AgentAvatar";
 import { ContextMenu, useContextMenu } from "../components/ContextMenu";
+import { RoomStatusBadge } from "../components/RoomStatusBadge";
 import type { ContextMenuItem } from "../components/contextMenuCore";
 import { noMentionModeLabel } from "../features/room/noMentionMode";
 import {
@@ -82,6 +84,9 @@ export default function RoomsPage() {
   const roomMenu = useContextMenu();
   const [menuTarget, setMenuTarget] = useState<Room | null>(null);
   const [rooms, setRooms] = useState<Room[]>([]);
+  const [roomOverviews, setRoomOverviews] = useState<
+    Record<number, RoomOverview>
+  >({});
   const [agents, setAgents] = useState<Agent[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -106,16 +111,21 @@ export default function RoomsPage() {
     setLoading(true);
     setError(null);
     try {
-      const [agentList, roomList, settingsResponse] = await Promise.all([
-        api.agents.list(),
-        api.rooms.list(),
-        api.settings.get().catch((cause: unknown) => {
-          console.warn("读取设置失败，使用默认建房值", cause);
-          return null;
-        }),
-      ]);
+      const [agentList, roomList, overviewList, settingsResponse] =
+        await Promise.all([
+          api.agents.list(),
+          api.rooms.list(),
+          api.rooms.overview().catch(() => []),
+          api.settings.get().catch((cause: unknown) => {
+            console.warn("读取设置失败，使用默认建房值", cause);
+            return null;
+          }),
+        ]);
       setAgents(agentList);
       setRooms(roomList);
+      setRoomOverviews(
+        Object.fromEntries(overviewList.map((item) => [item.room.id, item])),
+      );
       if (settingsResponse !== null) {
         setRoomDefaults({
           permissionMode:
@@ -545,7 +555,17 @@ export default function RoomsPage() {
                       >
                         <div className="room-row-main">
                           <div className="room-identity">
-                            <h3 className="room-title">{room.name}</h3>
+                            <h3 className="room-title">
+                              {room.name}
+                              {roomOverviews[room.id] !== undefined && (
+                                <RoomStatusBadge
+                                  status={roomOverviews[room.id].status}
+                                  unreadCount={
+                                    roomOverviews[room.id].unreadCount
+                                  }
+                                />
+                              )}
+                            </h3>
                             <p
                               className="path"
                               title={room.workspaceDirs.join("\n")}

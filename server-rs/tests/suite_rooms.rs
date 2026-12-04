@@ -46,3 +46,6 @@ mod checkpoints;
 
 #[path = "cases/cleanup_recovery.rs"]
 mod cleanup_recovery;
+
+#[path = "cases/read_state_api.rs"]
+mod read_state_api;

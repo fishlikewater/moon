@@ -6,7 +6,11 @@ import type { InteractionRequest, Message, RoomEvent } from "@moon/shared";
 vi.mock("../api/client", () => ({
   api: {
     messages: { list: vi.fn() },
-    runs: { list: vi.fn(), interactions: vi.fn() },
+    rooms: {
+      interactions: vi.fn(),
+      retryInteraction: vi.fn(),
+      abandonInteraction: vi.fn(),
+    },
   },
   errorMessage: (cause: unknown) =>
     cause instanceof Error ? cause.message : String(cause),
@@ -29,9 +33,26 @@ vi.mock("../ws/useRoomEvents", () => ({
 import { api } from "../api/client";
 import { useRoomChat } from "./useRoomChat";
 
-const listRuns = vi.mocked(api.runs.list);
-const listInteractions = vi.mocked(api.runs.interactions);
+const listRoomInteractions = vi.mocked(api.rooms.interactions);
+const retryRoomInteraction = vi.mocked(api.rooms.retryInteraction);
+const abandonRoomInteraction = vi.mocked(api.rooms.abandonInteraction);
 const listMessages = vi.mocked(api.messages.list);
+
+function record(
+  id: number,
+  requestId: string,
+  runId: number,
+  status: "pending" | "orphaned" | "expired" | "cancelled",
+) {
+  return {
+    id,
+    runId,
+    request: request(requestId),
+    status,
+    createdAt: Date.now(),
+    resolvedAt: status === "pending" ? null : Date.now(),
+  };
+}
 
 function request(id: string): InteractionRequest {
   return {
@@ -53,8 +74,9 @@ function request(id: string): InteractionRequest {
 
 beforeEach(() => {
   roomEvents.handler = null;
-  listRuns.mockReset();
-  listInteractions.mockReset();
+  listRoomInteractions.mockReset();
+  retryRoomInteraction.mockReset();
+  abandonRoomInteraction.mockReset();
   listMessages.mockReset();
   listMessages.mockResolvedValue([] as Message[]);
 });
@@ -65,12 +87,11 @@ afterEach(() => {
 });
 
 describe("useRoomChat 待审批恢复", () => {
-  it("页面加载时只查询运行中运行的待审批并登记", async () => {
-    listRuns.mockResolvedValue([
-      { id: 7, status: "running" },
-      { id: 8, status: "succeeded" },
-    ] as Awaited<ReturnType<typeof api.runs.list>>);
-    listInteractions.mockResolvedValue([request("perm-9")]);
+  it("页面加载时一次请求恢复待审批与无主记录", async () => {
+    listRoomInteractions.mockResolvedValue([
+      record(11, "perm-9", 7, "pending"),
+      record(12, "perm-8", 8, "orphaned"),
+    ]);
 
     const { result } = renderHook(() => useRoomChat(3));
 
@@ -79,22 +100,67 @@ describe("useRoomChat 待审批恢复", () => {
     });
     expect(result.current.pendingInteractions[0].runId).toBe(7);
     expect(result.current.pendingInteractions[0].request.id).toBe("perm-9");
-    expect(listInteractions).toHaveBeenCalledTimes(1);
-    expect(listInteractions).toHaveBeenCalledWith(3, 7);
+    expect(result.current.orphanedInteractions).toHaveLength(1);
+    expect(result.current.orphanedInteractions[0].id).toBe(12);
+    expect(result.current.orphanedInteractions[0].status).toBe("orphaned");
+    expect(listRoomInteractions).toHaveBeenCalledTimes(1);
+    expect(listRoomInteractions).toHaveBeenCalledWith(3);
   });
 
-  it("没有待审批时保持空列表", async () => {
-    listRuns.mockResolvedValue([
-      { id: 9, status: "running" },
-    ] as Awaited<ReturnType<typeof api.runs.list>>);
-    listInteractions.mockResolvedValue([]);
+  it("没有交互时保持空列表", async () => {
+    listRoomInteractions.mockResolvedValue([]);
 
     const { result } = renderHook(() => useRoomChat(4));
 
     await waitFor(() => {
-      expect(listInteractions).toHaveBeenCalledWith(4, 9);
+      expect(listRoomInteractions).toHaveBeenCalledWith(4);
     });
     expect(result.current.pendingInteractions).toEqual([]);
+    expect(result.current.orphanedInteractions).toEqual([]);
+  });
+
+  it("retry 成功后移除无主记录并刷新队列", async () => {
+    listRoomInteractions.mockResolvedValue([
+      record(21, "perm-7", 9, "orphaned"),
+    ]);
+    retryRoomInteraction.mockResolvedValue(
+      {} as Awaited<ReturnType<typeof api.rooms.retryInteraction>>,
+    );
+
+    const { result } = renderHook(() => useRoomChat(5));
+    await waitFor(() => {
+      expect(result.current.orphanedInteractions).toHaveLength(1);
+    });
+
+    await act(async () => {
+      await result.current.retryInteraction(21);
+    });
+
+    expect(retryRoomInteraction).toHaveBeenCalledWith(5, 21);
+    expect(result.current.orphanedInteractions).toEqual([]);
+    expect(result.current.queueRefreshKey).toBe(1);
+  });
+
+  it("abandon 成功后移除无主记录", async () => {
+    listRoomInteractions.mockResolvedValue([
+      record(31, "perm-6", 10, "orphaned"),
+    ]);
+    abandonRoomInteraction.mockResolvedValue({
+      abandoned: true,
+      interactionId: 31,
+    });
+
+    const { result } = renderHook(() => useRoomChat(6));
+    await waitFor(() => {
+      expect(result.current.orphanedInteractions).toHaveLength(1);
+    });
+
+    await act(async () => {
+      await result.current.abandonInteraction(31);
+    });
+
+    expect(abandonRoomInteraction).toHaveBeenCalledWith(6, 31);
+    expect(result.current.orphanedInteractions).toEqual([]);
   });
 });
 

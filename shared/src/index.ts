@@ -528,6 +528,26 @@ export interface Room {
   lastActivityAt: number | null;
 }
 
+/** 读位：`lastReadMessageId` 是未读判断的权威水位，`lastReadSeq` 仅用于展示。 */
+export interface ReadState {
+  lastReadSeq: number;
+  lastReadMessageId: number;
+  unreadCount: number;
+}
+
+/** 侧栏状态阶梯；服务端按 需要你 > 失败 > 进行中 > 完成未读 > 空闲 判定。 */
+export type RoomStatus = "needs_you" | "failed" | "running" | "unread" | "idle";
+
+/** `GET /api/rooms/overview` 的单项。 */
+export interface RoomOverview {
+  room: Room;
+  status: RoomStatus;
+  unreadCount: number;
+  pendingInteractionCount: number;
+  orphanedInteractionCount: number;
+  lastReadSeq: number;
+}
+
 /** 房间讨论轮数上限的合法范围与默认值。 */
 export const MIN_ROOM_DISCUSSION_ROUNDS = 1;
 export const MAX_ROOM_DISCUSSION_ROUNDS = 50;
@@ -986,6 +1006,25 @@ export type InteractionDecision =
   | { type: "selected"; optionId: string }
   | { type: "cancelled" }
   | { type: "declined" };
+
+/** 交互的持久化状态；只允许从 pending 迁出，终态互斥。 */
+export type InteractionStatus =
+  | "pending"
+  | "resolved"
+  | "cancelled"
+  | "expired"
+  | "orphaned"
+  | "abandoned";
+
+/** 房间级交互记录；`id` 是持久化行 id，retry/abandon 路径参数使用。 */
+export interface InteractionRecord {
+  id: number;
+  runId: number;
+  request: InteractionRequest;
+  status: InteractionStatus;
+  createdAt: number;
+  resolvedAt: number | null;
+}
 
 /** 客户端持有的实时水位：`seq` 只在同一个 `epoch`（服务端进程）内可比。 */
 export interface RoomWatermark {

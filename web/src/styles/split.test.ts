@@ -15,8 +15,10 @@ const stylesDir = path.dirname(fileURLToPath(import.meta.url));
 // R3-6 新增房间设置抽屉样式，基线随之更新。
 // R3-4 新增话题检查器样式，基线随之更新。
 // R3-5 新增分工步骤卡样式并清理成员 chip 孤儿样式，基线随之更新。
+// A4-1 新增无主审批卡片样式，基线随之更新。
+// A4-2 新增房间状态徽标样式，基线随之更新。
 const baselineSha256 =
-  "973428c3539f3f89e57f3e72e1f4ac4e605d1b54bb0ea87d4284f915824a2698";
+  "983b6db6aceaea24a7a919af99f632d2d962567f7f92361ea49ea9c1b70780a9";
 
 function normalize(value: string): string {
   return value.replace(/\r\n/g, "\n");

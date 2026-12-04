@@ -200,6 +200,30 @@ impl RunStore {
         row.map(map_run_row).transpose()
     }
 
+    /// 查找某成员在指定运行之后、prompt 完全一致的最早运行 id。
+    ///
+    /// 审批重跑用原 prompt 原样重放，靠这个查询把新运行与同成员的其它
+    /// 排队任务区分开。
+    pub async fn find_id_by_prompt_after(
+        &self,
+        room_id: i64,
+        agent_id: i64,
+        after_id: i64,
+        prompt: &str,
+    ) -> AppResult<Option<i64>> {
+        Ok(sqlx::query_scalar::<_, i64>(
+            "SELECT id FROM agent_runs
+              WHERE room_id = ? AND agent_id = ? AND id > ? AND prompt = ?
+              ORDER BY id LIMIT 1",
+        )
+        .bind(room_id)
+        .bind(agent_id)
+        .bind(after_id)
+        .bind(prompt)
+        .fetch_optional(self.pool())
+        .await?)
+    }
+
     pub async fn list_by_room(&self, room_id: i64) -> AppResult<Vec<AgentRun>> {
         let rows = sqlx::query_as::<_, RunRow>(&format!(
             "SELECT {RUN_COLUMNS} FROM agent_runs WHERE room_id = ? ORDER BY id"

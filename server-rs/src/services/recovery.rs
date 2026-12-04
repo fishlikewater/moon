@@ -21,7 +21,7 @@ use crate::domain::now_ms;
 use crate::domain::task::TaskStatus;
 use crate::error::AppResult;
 use crate::services::chat::BroadcastFn;
-use crate::store::{CollaborationStore, DiscussionStore};
+use crate::store::{CollaborationStore, DiscussionStore, InteractionStore};
 
 /// 恢复时写入的系统消息正文；测试与前端据此识别恢复痕迹。
 pub const RECOVERY_SYSTEM_MESSAGE: &str = "服务重启：编排中断，任务已标记为阻塞";
@@ -37,6 +37,7 @@ pub struct RecoveryResult {
     pub blocked_tasks: u64,
     pub interrupted_discussions: u64,
     pub interrupted_collaborations: u64,
+    pub orphaned_interactions: u64,
 }
 
 struct InterruptedDiscussion {
@@ -341,6 +342,12 @@ pub async fn recover_interrupted(
 
     tx.commit().await?;
 
+    // 进程重启后不可能再有人应答旧审批：统一标为无主，供前端重新运行/放弃。
+    let interactions_store = InteractionStore::new(db.clone());
+    let orphaned_interactions = interactions_store
+        .mark_all_pending_orphaned()
+        .await?;
+
     if let Some(broadcast) = broadcast {
         if let Some(collaborations_store) = collaborations_store {
             for entry in &interrupted_collaborations {
@@ -413,5 +420,6 @@ pub async fn recover_interrupted(
         blocked_tasks: blocked.len() as u64,
         interrupted_discussions: interrupted_discussions.len() as u64,
         interrupted_collaborations: interrupted_collaborations.len() as u64,
+        orphaned_interactions,
     })
 }

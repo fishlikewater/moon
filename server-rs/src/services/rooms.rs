@@ -4,29 +4,40 @@
 //! 且主持人固定为内置主持人；客户端不能手动指定或更换主持人。
 //! 三条都在服务层强制，路由层不做业务判断。
 
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde_json::Value;
 
 use crate::domain::room::{
-    CreateRoomInput, Room, RoomNoMentionMode, RoomPermissionMode, RoomType, UpdateRoomInput,
-    DEFAULT_ROOM_DISCUSSION_ROUNDS, DEFAULT_ROOM_NO_MENTION_MODE, DEFAULT_ROOM_PERMISSION_MODE,
-    MAX_ROOM_DISCUSSION_ROUNDS, MIN_ROOM_DISCUSSION_ROUNDS,
+    CreateRoomInput, ReadState, Room, RoomNoMentionMode, RoomOverview, RoomPermissionMode,
+    RoomStatus, RoomType, UpdateRoomInput, DEFAULT_ROOM_DISCUSSION_ROUNDS,
+    DEFAULT_ROOM_NO_MENTION_MODE, DEFAULT_ROOM_PERMISSION_MODE, MAX_ROOM_DISCUSSION_ROUNDS,
+    MIN_ROOM_DISCUSSION_ROUNDS,
 };
+use crate::domain::run::RunStatus;
 use crate::error::{AppError, AppResult};
 use crate::services::builtin_moderator::BuiltinModeratorService;
 use crate::services::sessions::SessionService;
 use crate::services::{
     as_positive_id, parse_id, require_body, require_non_empty_string,
 };
-use crate::store::{AgentStore, RoomStore};
+use crate::store::interactions::RoomInteractionCounts;
+use crate::store::read_state::{ReadStateRow, READ_STATE_PRINCIPAL};
+use crate::store::{
+    AgentStore, InteractionStore, MessageStore, ReadStateStore, RoomStore, RunStore,
+};
 
 /// 直聊沙盒目录名：`{storage_root}/direct-workspaces/direct-{agent_id}`。
 const DIRECT_WORKSPACES_DIR: &str = "direct-workspaces";
 
 pub struct RoomService {
     rooms: RoomStore,
+    messages: MessageStore,
+    read_state: ReadStateStore,
+    runs: RunStore,
+    interactions: InteractionStore,
     agents: AgentStore,
     builtin_moderator: BuiltinModeratorService,
     sessions: Arc<SessionService>,
@@ -36,6 +47,10 @@ pub struct RoomService {
 impl RoomService {
     pub fn new(
         rooms: RoomStore,
+        messages: MessageStore,
+        read_state: ReadStateStore,
+        runs: RunStore,
+        interactions: InteractionStore,
         agents: AgentStore,
         builtin_moderator: BuiltinModeratorService,
         sessions: Arc<SessionService>,
@@ -43,6 +58,10 @@ impl RoomService {
     ) -> Self {
         Self {
             rooms,
+            messages,
+            read_state,
+            runs,
+            interactions,
             agents,
             builtin_moderator,
             sessions,
@@ -58,6 +77,126 @@ impl RoomService {
     /// 直聊房间列表（侧栏「对话」分组）。
     pub async fn list_direct(&self) -> AppResult<Vec<Room>> {
         self.rooms.list_by_kind(RoomType::Direct).await
+    }
+
+    /// 单房间读位与未读数；没有读位时从 0 起算。
+    pub async fn read_state(&self, raw_room_id: &str) -> AppResult<ReadState> {
+        let room_id = parse_id(raw_room_id)?;
+        self.require_room(room_id).await?;
+        let row = self.read_state.get(room_id, READ_STATE_PRINCIPAL).await?;
+        let (last_read_seq, last_read_message_id) = row
+            .as_ref()
+            .map(|row| (row.last_read_seq, row.last_read_message_id))
+            .unwrap_or((0, 0));
+        let unread_count = self
+            .read_state
+            .unread_count(room_id, last_read_message_id)
+            .await?;
+        Ok(ReadState {
+            last_read_seq,
+            last_read_message_id,
+            unread_count,
+        })
+    }
+
+    /// 推进读位：只接受本房间主线消息，seq 由服务端回填，只前进不回退。
+    pub async fn mark_read_state(
+        &self,
+        raw_room_id: &str,
+        last_read_message_id: i64,
+    ) -> AppResult<ReadState> {
+        let room_id = parse_id(raw_room_id)?;
+        self.require_room(room_id).await?;
+        let message = self
+            .messages
+            .get_by_id(last_read_message_id)
+            .await?
+            .ok_or_else(|| AppError::validation("消息不存在"))?;
+        if message.room_id != room_id {
+            return Err(AppError::validation("消息不属于该房间"));
+        }
+        if message.thread_root_id.is_some() {
+            return Err(AppError::validation("线程回复不能作为读位"));
+        }
+        let row = self
+            .read_state
+            .advance(
+                room_id,
+                READ_STATE_PRINCIPAL,
+                message.id,
+                message.seq,
+            )
+            .await?;
+        let unread_count = self
+            .read_state
+            .unread_count(room_id, row.last_read_message_id)
+            .await?;
+        Ok(ReadState {
+            last_read_seq: row.last_read_seq,
+            last_read_message_id: row.last_read_message_id,
+            unread_count,
+        })
+    }
+
+    /// 房间概览：状态只由服务端数据按五档优先级判定。
+    pub async fn overview(&self, room_type: RoomType) -> AppResult<Vec<RoomOverview>> {
+        let rooms = self.rooms.list_by_kind(room_type).await?;
+        let read_by_room: HashMap<i64, ReadStateRow> = self
+            .read_state
+            .list(READ_STATE_PRINCIPAL)
+            .await?
+            .into_iter()
+            .map(|row| (row.room_id, row))
+            .collect();
+        let unread_by_room = self.read_state.unread_counts(READ_STATE_PRINCIPAL).await?;
+        let failed_rooms = self.read_state.failed_rooms(READ_STATE_PRINCIPAL).await?;
+        let running_rooms: HashSet<i64> = self
+            .runs
+            .list_by_status(RunStatus::Running)
+            .await?
+            .into_iter()
+            .map(|run| run.room_id)
+            .collect();
+        let interaction_counts: HashMap<i64, RoomInteractionCounts> = self
+            .interactions
+            .counts_by_room()
+            .await?
+            .into_iter()
+            .map(|counts| (counts.room_id, counts))
+            .collect();
+
+        Ok(rooms
+            .into_iter()
+            .map(|room| {
+                let room_id = room.id;
+                let unread_count = unread_by_room.get(&room_id).copied().unwrap_or(0);
+                let counts = interaction_counts.get(&room_id);
+                let pending_interaction_count = counts.map(|value| value.pending).unwrap_or(0);
+                let orphaned_interaction_count = counts.map(|value| value.orphaned).unwrap_or(0);
+                let status = if pending_interaction_count > 0 || orphaned_interaction_count > 0 {
+                    RoomStatus::NeedsYou
+                } else if failed_rooms.contains(&room_id) {
+                    RoomStatus::Failed
+                } else if running_rooms.contains(&room_id) {
+                    RoomStatus::Running
+                } else if unread_count > 0 {
+                    RoomStatus::Unread
+                } else {
+                    RoomStatus::Idle
+                };
+                RoomOverview {
+                    room,
+                    status,
+                    unread_count,
+                    pending_interaction_count,
+                    orphaned_interaction_count,
+                    last_read_seq: read_by_room
+                        .get(&room_id)
+                        .map(|row| row.last_read_seq)
+                        .unwrap_or(0),
+                }
+            })
+            .collect())
     }
 
     pub async fn create(&self, input: Value) -> AppResult<Room> {

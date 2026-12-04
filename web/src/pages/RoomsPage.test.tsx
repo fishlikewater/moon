@@ -9,14 +9,20 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import type { Room } from "@moon/shared";
+import type { Room, RoomOverview } from "@moon/shared";
 import { api } from "../api/client";
 import RoomsPage from "./RoomsPage";
 
 vi.mock("../api/client", () => ({
   api: {
     agents: { list: vi.fn() },
-    rooms: { list: vi.fn(), remove: vi.fn(), create: vi.fn(), update: vi.fn() },
+    rooms: {
+      list: vi.fn(),
+      overview: vi.fn(),
+      remove: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+    },
     settings: { get: vi.fn() },
   },
   errorMessage: (cause: unknown) =>
@@ -47,9 +53,10 @@ function LocationProbe() {
   return <div data-testid="location">{location.pathname}</div>;
 }
 
-function renderPage(rooms: Room[]) {
+function renderPage(rooms: Room[], overviews: RoomOverview[] = []) {
   vi.mocked(api.agents.list).mockResolvedValue([]);
   vi.mocked(api.rooms.list).mockResolvedValue(rooms);
+  vi.mocked(api.rooms.overview).mockResolvedValue(overviews);
   vi.mocked(api.rooms.remove).mockResolvedValue(undefined);
   vi.mocked(api.rooms.create).mockResolvedValue(room());
   vi.mocked(api.rooms.update).mockResolvedValue(room());
@@ -232,5 +239,50 @@ describe("RoomsPage 右键菜单", () => {
     expect(await screen.findByText("全部伙伴响应")).toBeTruthy();
     expect(screen.getByText("仅 @ 成员回复")).toBeTruthy();
     expect(screen.getByText("主持人自动接管")).toBeTruthy();
+  });
+});
+
+describe("RoomsPage 状态徽标", () => {
+  it("房间行按概览渲染需要你徽标与未读数", async () => {
+    const target = room({ id: 7, name: "未读房" });
+    renderPage(
+      [target],
+      [
+        {
+          room: target,
+          status: "needs_you",
+          unreadCount: 3,
+          pendingInteractionCount: 1,
+          orphanedInteractionCount: 0,
+          lastReadSeq: 1,
+        },
+      ],
+    );
+
+    const heading = await screen.findByRole("heading", { name: /未读房/ });
+    const row = heading.closest("li");
+    expect(row).not.toBeNull();
+    expect(within(row as HTMLElement).getByText("需要你")).toBeTruthy();
+
+    cleanup();
+    const unread = room({ id: 8, name: "数字房" });
+    renderPage(
+      [unread],
+      [
+        {
+          room: unread,
+          status: "unread",
+          unreadCount: 5,
+          pendingInteractionCount: 0,
+          orphanedInteractionCount: 0,
+          lastReadSeq: 2,
+        },
+      ],
+    );
+    const unreadHeading = await screen.findByRole("heading", {
+      name: /数字房/,
+    });
+    const unreadRow = unreadHeading.closest("li");
+    expect(within(unreadRow as HTMLElement).getByText("5")).toBeTruthy();
   });
 });

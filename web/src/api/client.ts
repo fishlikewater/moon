@@ -24,7 +24,9 @@ import type {
   HarnessCapabilityList,
   HarnessKind,
   HarnessModelCatalog,
+  InteractionRecord,
   InteractionRequest,
+  InteractionStatus,
   Message,
   MessageAttachment,
   MessageCleanupPreview,
@@ -36,11 +38,13 @@ import type {
   PairingResponse,
   QueueJob,
   QueueSnapshot,
+  ReadState,
   RemoteDevice,
   RemoteScope,
   RemoteServerStatus,
   Room,
   RoomFiles,
+  RoomOverview,
   RoomMemberSessionSettings,
   RoomPermissionMode,
   RoomNoMentionMode,
@@ -564,6 +568,45 @@ export const api = {
     suggestion: (id: number): Promise<{ suggestion: RoomSuggestion | null }> =>
       requestJson<{ suggestion: RoomSuggestion | null }>(
         `/api/rooms/${id}/suggestion`,
+      ),
+    /** 房间级交互记录；默认返回 pending + orphaned，供重连与无主卡片恢复。 */
+    interactions: (
+      id: number,
+      statuses: InteractionStatus[] = ["pending", "orphaned"],
+    ): Promise<InteractionRecord[]> =>
+      requestJson<InteractionRecord[]>(
+        `/api/rooms/${id}/interactions?status=${encodeURIComponent(statuses.join(","))}`,
+      ),
+    /** 用原运行的 prompt 重新运行该成员；返回新运行摘要。 */
+    retryInteraction: (id: number, interactionId: number): Promise<AgentRun> =>
+      requestJson<AgentRun>(
+        `/api/rooms/${id}/interactions/${interactionId}/retry`,
+        { method: "POST" },
+      ),
+    /** 放弃无主/过期/取消的交互；状态不符返回 409。 */
+    abandonInteraction: (
+      id: number,
+      interactionId: number,
+    ): Promise<{ abandoned: boolean; interactionId: number }> =>
+      requestJson<{ abandoned: boolean; interactionId: number }>(
+        `/api/rooms/${id}/interactions/${interactionId}/abandon`,
+        { method: "POST" },
+      ),
+    /** 单房间读位与未读数。 */
+    readState: (id: number): Promise<ReadState> =>
+      requestJson<ReadState>(`/api/rooms/${id}/read-state`),
+    /** 推进读位；只接受主线消息 id，seq 与未读数由服务端回填。 */
+    markRead: (id: number, lastReadMessageId: number): Promise<ReadState> =>
+      requestJson<ReadState>(`/api/rooms/${id}/read-state`, {
+        method: "PATCH",
+        body: JSON.stringify({ lastReadMessageId }),
+      }),
+    /** 房间概览：服务端状态阶梯、未读与交互计数。 */
+    overview: (kind?: RoomType): Promise<RoomOverview[]> =>
+      requestJson<RoomOverview[]>(
+        kind === undefined
+          ? "/api/rooms/overview"
+          : `/api/rooms/overview?kind=${encodeURIComponent(kind)}`,
       ),
     /** 发送前上下文估算；与真实运行共用压缩逻辑。 */
     contextPreview: (

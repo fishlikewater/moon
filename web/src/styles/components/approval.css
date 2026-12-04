@@ -74,3 +74,14 @@
   font-size: 12.5px;
 }
 
+
+/* 无主审批：运行已结束，不可应答，只能重新运行或放弃。 */
+.approval-card.orphaned {
+  border-style: dashed;
+  border-color: var(--color-border);
+  box-shadow: none;
+}
+
+.approval-card.orphaned .approval-title {
+  color: var(--color-text-secondary);
+}

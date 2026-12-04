@@ -18,6 +18,15 @@ pub enum InteractionKind {
     Question,
 }
 
+impl InteractionKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Permission => "permission",
+            Self::Question => "question",
+        }
+    }
+}
+
 /// 前端展示的一个可选项；`id` 会原样回传给适配器。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -60,6 +69,56 @@ impl InteractionDecision {
             option_id: option_id.into(),
         }
     }
+}
+
+/// 交互的持久化状态；只允许从 `pending` 迁出，终态互斥。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InteractionStatus {
+    Pending,
+    Resolved,
+    Cancelled,
+    Expired,
+    Orphaned,
+    Abandoned,
+}
+
+impl InteractionStatus {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Resolved => "resolved",
+            Self::Cancelled => "cancelled",
+            Self::Expired => "expired",
+            Self::Orphaned => "orphaned",
+            Self::Abandoned => "abandoned",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "pending" => Some(Self::Pending),
+            "resolved" => Some(Self::Resolved),
+            "cancelled" => Some(Self::Cancelled),
+            "expired" => Some(Self::Expired),
+            "orphaned" => Some(Self::Orphaned),
+            "abandoned" => Some(Self::Abandoned),
+            _ => None,
+        }
+    }
+}
+
+/// 一次交互的持久化记录；`request` 保留原始 wire 结构，供客户端卡片直接渲染。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InteractionRecord {
+    /// 数据库行 id；retry/abandon 路径参数使用它。
+    pub id: i64,
+    pub run_id: i64,
+    pub request: InteractionRequest,
+    pub status: InteractionStatus,
+    pub created_at: i64,
+    pub resolved_at: Option<i64>,
 }
 
 /// 适配器等待交互结果时使用的 future；拆成别名便于在 trait 中返回。

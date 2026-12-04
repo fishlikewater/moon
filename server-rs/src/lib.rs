@@ -70,9 +70,9 @@ use crate::services::workflows::WorkflowService;
 use crate::static_web::StaticAssets;
 use crate::store::{
     AgentStore, ApiProviderStore, AttachmentStore, CollaborationStore, CustomHarnessStore,
-    DiscussionStore, MessageStore, ModelPriceStore, QueueStore, RemoteDeviceStore, RoomStore,
-    RunStore, RoutineStore, SessionStore, SettingsStore, TaskStore, WebhookStore, WorkflowStore,
-    WorkflowTriggerStore,
+    DiscussionStore, InteractionStore, MessageStore, ModelPriceStore, QueueStore, ReadStateStore,
+    RemoteDeviceStore, RoomStore, RunStore, RoutineStore, SessionStore, SettingsStore, TaskStore,
+    WebhookStore, WorkflowStore, WorkflowTriggerStore,
 };
 use crate::ws::RoomSocketHub;
 
@@ -163,6 +163,7 @@ impl AppState {
         let agent_store = AgentStore::new(db.clone());
         let room_store = RoomStore::new(db.clone());
         let message_store = MessageStore::new(db.clone());
+        let read_state_store = ReadStateStore::new(db.clone());
         let run_store = RunStore::new(db.clone());
         let model_price_store = ModelPriceStore::new(db.clone());
         let usage_service = Arc::new(crate::services::usage::UsageService::new(
@@ -213,8 +214,13 @@ impl AppState {
             api_provider_store.clone(),
             room_store.clone(),
         ));
+        let interaction_store = InteractionStore::new(db.clone());
         let room_service = Arc::new(RoomService::new(
             room_store.clone(),
+            message_store.clone(),
+            read_state_store.clone(),
+            run_store.clone(),
+            interaction_store.clone(),
             agent_store.clone(),
             builtin_moderator,
             session_service.clone(),
@@ -237,7 +243,7 @@ impl AppState {
                 crate::adapters::default_adapter_factory(custom_harness_store, api_provider_store)
             })
         };
-        let interactions = Arc::new(InteractionHub::default());
+        let interactions = Arc::new(InteractionHub::with_store(interaction_store));
         let checkpoints = Arc::new(crate::services::checkpoints::CheckpointService::new(
             storage_root.clone(),
         ));
@@ -377,6 +383,7 @@ impl AppState {
             blocked_tasks = recovery.blocked_tasks,
             interrupted_discussions = recovery.interrupted_discussions,
             interrupted_collaborations = recovery.interrupted_collaborations,
+            orphaned_interactions = recovery.orphaned_interactions,
             "startup recovery"
         );
 

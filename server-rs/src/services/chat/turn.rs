@@ -54,11 +54,11 @@ impl ChatService {
                 room_id,
                 agent,
                 session_state.as_ref(),
-                options.skip_room_context,
+                options.skip_room_context || options.replay_prompt,
                 options.thread_root_id,
             )
             .await?;
-        let system_prompt = if options.skip_room_context {
+        let system_prompt = if options.skip_room_context && !options.replay_prompt {
             None
         } else {
             let profile = if agent.builtin_role.is_some() {
@@ -78,8 +78,10 @@ impl ChatService {
         let skill_index =
             crate::services::skills::room_skill_index(&self.rooms, room.id, agent.skills.as_deref())
                 .await;
-        let prompt = self
-            .build_prompt(
+        let prompt = if options.replay_prompt {
+            instruction.to_string()
+        } else {
+            self.build_prompt(
                 &room,
                 agent,
                 &loaded.recent,
@@ -88,7 +90,8 @@ impl ChatService {
                 &skill_index,
                 options,
             )
-            .await?;
+            .await?
+        };
         let streaming = options.stream.unwrap_or(true);
         let discussion = options.discussion.map(|reference| MessageDiscussion {
             discussion_id: reference.discussion_id,
@@ -287,6 +290,39 @@ impl ChatService {
                     let interactions = self.interactions.begin(room_id, run.id);
                     let broker: Arc<dyn crate::domain::interaction::InteractionBroker> =
                         Arc::new(interactions.clone());
+                    // 事件循环内的任一 `?` 早退都必须先收尾审批：落库 orphaned
+                    // 并广播取消，让旧页面立即移除卡片。
+                    macro_rules! try_or_finish_interactions {
+                        ($expr:expr) => {
+                            match $expr {
+                                Ok(value) => value,
+                                Err(error) => {
+                                    match interactions.finish().await {
+                                        Ok(records) => {
+                                            for record in records {
+                                                self.broadcast(
+                                                    room_id,
+                                                    RoomEvent::InteractionResolved {
+                                                        room_id,
+                                                        run_id: run.id,
+                                                        interaction_id: record.request.id,
+                                                        decision: InteractionDecision::Cancelled,
+                                                    },
+                                                );
+                                            }
+                                        }
+                                        Err(cleanup_error) => {
+                                            tracing::warn!(
+                                                error = %cleanup_error,
+                                                "运行早退时清理审批失败"
+                                            );
+                                        }
+                                    }
+                                    return Err(error);
+                                }
+                            }
+                        };
+                    }
                     let mut stream = adapter.run_with_interactions(
                         input,
                         Some(broker),
@@ -345,18 +381,19 @@ impl ChatService {
                                     && segment.trim().chars().count() >= MIN_PROGRESS_CHARS
                                 {
                                     writer.flush().await;
-                                    let progress = self
-                                        .messages
-                                        .update(
-                                            current_message.id,
-                                            UpdateMessageInput {
-                                                content: Some(segment.clone()),
-                                                status: Some(MessageStatus::Final),
-                                                kind: Some(MessageKind::Progress),
-                                            },
-                                        )
-                                        .await?
-                                        .unwrap_or_else(|| {
+                                    let progress = try_or_finish_interactions!(
+                                        self.messages
+                                            .update(
+                                                current_message.id,
+                                                UpdateMessageInput {
+                                                    content: Some(segment.clone()),
+                                                    status: Some(MessageStatus::Final),
+                                                    kind: Some(MessageKind::Progress),
+                                                },
+                                            )
+                                            .await
+                                    )
+                                    .unwrap_or_else(|| {
                                             apply_message_update(
                                                 &current_message,
                                                 &segment,
@@ -364,33 +401,35 @@ impl ChatService {
                                                 MessageKind::Progress,
                                             )
                                         });
-                                    let cleared = self
-                                        .messages
-                                        .clear_structured_metadata(current_message.id)
-                                        .await?;
+                                    let cleared = try_or_finish_interactions!(
+                                        self.messages
+                                            .clear_structured_metadata(current_message.id)
+                                            .await
+                                    );
                                     let progress = cleared.unwrap_or(progress);
                                     self.broadcast(room_id, RoomEvent::MessageFinal {
                                         room_id,
                                         message: progress,
                                     });
 
-                                    current_message = self
-                                        .messages
-                                        .append(AppendMessageInput {
-                                            room_id,
-                                            sender_type: MessageSenderType::Agent,
-                                            sender_agent_id: Some(agent.id),
-                                            content: String::new(),
-                                            status: MessageStatus::Streaming,
-                                            kind: MessageKind::Reply,
-                                            run_id: Some(run.id),
-                                            task_id,
-                                            reply_to_message_id: None,
-                                            thread_root_id: options.thread_root_id,
-                                            discussion: discussion.clone(),
-                                            collaboration: collaboration.clone(),
-                                        })
-                                        .await?;
+                                    current_message = try_or_finish_interactions!(
+                                        self.messages
+                                            .append(AppendMessageInput {
+                                                room_id,
+                                                sender_type: MessageSenderType::Agent,
+                                                sender_agent_id: Some(agent.id),
+                                                content: String::new(),
+                                                status: MessageStatus::Streaming,
+                                                kind: MessageKind::Reply,
+                                                run_id: Some(run.id),
+                                                task_id,
+                                                reply_to_message_id: None,
+                                                thread_root_id: options.thread_root_id,
+                                                discussion: discussion.clone(),
+                                                collaboration: collaboration.clone(),
+                                            })
+                                            .await
+                                    );
                                     self.broadcast(room_id, RoomEvent::MessageStarted {
                                         room_id,
                                         run_id: run.id,
@@ -447,9 +486,11 @@ impl ChatService {
                                 duration_ms,
                             } => {
                                 // 先落库再广播：运行详情即使错过 WS 事件也能读取用量。
-                                self.runs
-                                    .set_usage(run.id, token_count, context_size)
-                                    .await?;
+                                try_or_finish_interactions!(
+                                    self.runs
+                                        .set_usage(run.id, token_count, context_size)
+                                        .await
+                                );
                                 if let Some(summary) = format_usage_summary(
                                     token_count,
                                     tool_call_count,
@@ -491,9 +532,11 @@ impl ChatService {
                                             ));
                                             break;
                                         }
-                                        self.runs
-                                            .attach_session(run.id, &harness_session_id)
-                                            .await?;
+                                        try_or_finish_interactions!(
+                                            self.runs
+                                                .attach_session(run.id, &harness_session_id)
+                                                .await
+                                        );
                                     }
                                 }
                             }
@@ -547,8 +590,17 @@ impl ChatService {
                     if cancel_flag.load(Ordering::Relaxed) {
                         cancelled = true;
                     }
-                    // 运行结束清理残留审批；等待中的 future 会按取消返回。
-                    interactions.finish();
+                    // 运行结束清理残留审批：落库 orphaned 并向房间广播取消，
+                    // 让旧页面立即移除卡片（等待中的 future 会按取消返回）。
+                    let pending = interactions.finish().await?;
+                    for record in pending {
+                        self.broadcast(room_id, RoomEvent::InteractionResolved {
+                            room_id,
+                            run_id: run.id,
+                            interaction_id: record.request.id,
+                            decision: InteractionDecision::Cancelled,
+                        });
+                    }
                 }
             }
 

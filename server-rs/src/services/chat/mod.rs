@@ -164,6 +164,9 @@ pub struct RunAgentOptions {
     pub thread_root_id: Option<i64>,
     /// instruction 已自带完整上下文，避免外层再包房间历史。
     pub skip_room_context: bool,
+    /// 原样重放历史 prompt：跳过历史与信封组装，但仍按当前成员配置注入
+    /// system prompt；用于审批重跑。
+    pub replay_prompt: bool,
     /// 是否把工具阶段之间的可见文本拆成 progress 消息；默认 true。
     pub progress: Option<bool>,
     /// 把占位消息与终态写入讨论轮次。

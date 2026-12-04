@@ -11,7 +11,7 @@ use sqlx::{Row, SqlitePool, Transaction};
 
 use crate::error::AppResult;
 
-pub const LATEST_VERSION: i64 = 44;
+pub const LATEST_VERSION: i64 = 46;
 
 enum Step {
     /// 一段可包含多条语句的 DDL/DML。
@@ -592,7 +592,41 @@ const MIGRATIONS: &[Migration] = &[
             },
         ],
     },
+    Migration {
+        // v45：交互（权限审批）持久化。运行期仍以内存登记为权威，此表负责
+        // 跨端查询、重启恢复与无主重试；状态迁移只允许从 pending 出发。
+        version: 45,
+        steps: &[Step::Sql(V45_INTERACTIONS)],
+    },
+    Migration {
+        // v46：房间读位；以消息 id 为权威，seq 仅用于展示。
+        version: 46,
+        steps: &[Step::Sql(V46_ROOM_READ_STATE)],
+    },
 ];
+
+/// v45：待处理交互、决策结果与过期时间；`(run_id, request_id)` 唯一。
+///
+/// `status` 只允许从 `pending` 迁移到任一终态，条件更新保证先到者生效。
+const V45_INTERACTIONS: &str = r#"
+CREATE TABLE IF NOT EXISTS interactions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  run_id INTEGER NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
+  request_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN
+    ('pending','resolved','cancelled','expired','orphaned','abandoned')),
+  decision_json TEXT,
+  created_at INTEGER NOT NULL,
+  resolved_at INTEGER,
+  expires_at INTEGER NOT NULL,
+  UNIQUE (run_id, request_id)
+);
+CREATE INDEX IF NOT EXISTS idx_interactions_room_status
+  ON interactions (room_id, status, created_at);
+"#;
 
 /// v43：线程查询索引与会话唯一键。
 ///
@@ -1192,4 +1226,19 @@ UPDATE messages
         AND e.type = 'status_changed'
         AND ABS(e.created_at - messages.created_at) <= 1000
    ) = 1;
+"#;
+
+/// v46：每个房间每个主体的读位；主键覆盖按房间查询。
+///
+/// `last_read_message_id` 是未读判断的权威水位，`last_read_seq` 仅供展示与
+/// 兼容；历史清理导致 seq 复用时仍以消息 id 判断。
+const V46_ROOM_READ_STATE: &str = r#"
+CREATE TABLE IF NOT EXISTS room_read_state (
+  room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  principal TEXT NOT NULL,
+  last_read_seq INTEGER NOT NULL,
+  last_read_message_id INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (room_id, principal)
+);
 "#;
