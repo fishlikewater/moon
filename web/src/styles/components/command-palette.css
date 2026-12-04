@@ -77,6 +77,13 @@
   white-space: nowrap;
 }
 
+.command-option-snippet mark {
+  padding: 0 1px;
+  color: var(--color-text);
+  background: var(--color-accent-soft);
+  border-radius: 2px;
+}
+
 .command-option-group {
   flex-shrink: 0;
   padding: 1px 8px;

@@ -52,6 +52,7 @@ use crate::services::interactions::InteractionHub;
 use crate::services::notifications::NotificationService;
 use crate::services::orchestrator::{OrchestratorEngine, PauseControl};
 use crate::services::reactions::ReactionService;
+use crate::services::search::SearchService;
 use crate::services::suggestions::SuggestionService;
 use crate::services::recovery;
 use crate::services::remote_access::RemoteAccessService;
@@ -74,7 +75,7 @@ use crate::store::{
     AgentStore, ApiProviderStore, AttachmentStore, CollaborationStore, CustomHarnessStore,
     DiscussionStore, InboxStateStore, InteractionStore, MessageStore, ModelPriceStore,
     NotificationStore, QueueStore, ReadStateStore, RemoteDeviceStore, RoomStore, RunStore,
-    RoutineStore, SessionStore,
+    RoutineStore, SearchStore, SessionStore,
     SettingsStore, TaskStore, WebhookStore, WorkflowStore, WorkflowTriggerStore,
 };
 use crate::ws::RoomSocketHub;
@@ -141,6 +142,8 @@ pub struct AppState {
     /// 模型单价与运行用量聚合。
     pub model_price_store: crate::store::ModelPriceStore,
     pub usage_service: Arc<crate::services::usage::UsageService>,
+    /// 消息/任务/会话全文检索。
+    pub search_service: Arc<SearchService>,
 }
 
 #[derive(Default)]
@@ -177,6 +180,7 @@ impl AppState {
             db.clone(),
             model_price_store.clone(),
         ));
+        let search_service = Arc::new(SearchService::new(SearchStore::new(db.clone())));
         let session_store = SessionStore::new(db.clone());
         let task_store = TaskStore::new(db.clone());
         let discussion_store = DiscussionStore::new(db.clone());
@@ -480,6 +484,7 @@ impl AppState {
             suggestions,
             model_price_store,
             usage_service,
+            search_service,
         })
     }
 }
@@ -502,6 +507,7 @@ pub fn build_app(state: AppState) -> Router {
         .merge(routes::rooms::router())
         .merge(routes::inbox::router())
         .merge(routes::notifications::router())
+        .merge(routes::search::router())
         .merge(routes::messages::router())
         .merge(routes::attachments::router())
         .merge(routes::files::router())

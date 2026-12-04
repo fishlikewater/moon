@@ -42,6 +42,7 @@ beforeEach(() => {
 const directEnv = vi.hoisted(() => {
   const navigate = vi.fn();
   const setChrome = vi.fn();
+  let searchParams = new URLSearchParams();
   const location: {
     pathname: string;
     state: { sideChat?: { roomId?: number; messageId?: number; excerpt?: string } } | null;
@@ -159,6 +160,15 @@ const directEnv = vi.hoisted(() => {
     navigate,
     setChrome,
     location,
+    get searchParams() {
+      return searchParams;
+    },
+    set searchParams(value: URLSearchParams) {
+      searchParams = value;
+    },
+    setSearchParams(next: URLSearchParams) {
+      searchParams = next;
+    },
     messages,
     chat,
     chatOptions: null as Record<string, unknown> | null,
@@ -186,6 +196,7 @@ vi.mock("react-router-dom", async (importOriginal) => {
     useParams: () => ({ roomId: "20" }),
     useNavigate: () => directEnv.navigate,
     useLocation: () => directEnv.location,
+    useSearchParams: () => [directEnv.searchParams, directEnv.setSearchParams],
   };
 });
 
@@ -1033,5 +1044,36 @@ describe("DirectDeleteDialog", () => {
 
     const failed = render({ error: "房间有运行中的回复" });
     expect(failed).toMatch(/role="alert"[^>]*>房间有运行中的回复</);
+  });
+});
+
+describe("DirectChatPage 消息定位", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+    vi.unstubAllGlobals();
+    directEnv.searchParams = new URLSearchParams();
+    directEnv.location.state = null;
+  });
+
+  it("?messageId= 定位并高亮后清理参数", async () => {
+    directEnv.searchParams = new URLSearchParams("messageId=2");
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    render(<DirectChatPage />);
+    await screen.findByRole("textbox");
+
+    await waitFor(() =>
+      expect(document.getElementById("message-2")?.className).toContain(
+        "is-flash",
+      ),
+    );
+    expect(directEnv.searchParams.get("messageId")).toBeNull();
   });
 });

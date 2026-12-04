@@ -1658,3 +1658,53 @@ export interface WorkflowTriggerCreateInput {
   workflowName: string;
   version?: number;
 }
+
+/** 搜索范围；缺省 all 返回三类分组。 */
+export type SearchKind = "all" | "messages" | "tasks" | "sessions";
+
+/** 消息命中；`snippet` 用 \u0001/\u0002 标记命中区间。 */
+export interface SearchMessageHit {
+  messageId: number;
+  roomId: number;
+  roomName: string;
+  roomType: RoomType;
+  senderType: MessageSenderType;
+  senderName: string | null;
+  snippet: string;
+  createdAt: number;
+}
+
+/** 任务命中；标题单独返回，片段可能来自描述。 */
+export interface SearchTaskHit {
+  taskId: number;
+  roomId: number;
+  roomName: string;
+  roomType: RoomType;
+  title: string;
+  status: TaskStatus;
+  snippet: string;
+  updatedAt: number;
+}
+
+/** 会话命中；索引房间名、智能体名、harness 与会话 ID。 */
+export interface SearchSessionHit {
+  sessionId: number;
+  roomId: number;
+  roomName: string;
+  roomType: RoomType;
+  agentId: number;
+  agentName: string;
+  harness: HarnessKind;
+  status: AgentSessionStatus;
+  lastUsedAt: number | null;
+  createdAt: number;
+  snippet: string;
+}
+
+/** `GET /api/search` 响应；未请求的分组为空数组。 */
+export interface SearchResponse {
+  query: string;
+  messages: SearchMessageHit[];
+  tasks: SearchTaskHit[];
+  sessions: SearchSessionHit[];
+}

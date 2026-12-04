@@ -26,6 +26,10 @@ export interface ChatTimelineProps {
   onGeometryChange?: () => void;
   /** 用户滚动意图：参数表示是否向上滚动。 */
   onUserScroll?: (up: boolean) => void;
+  /** 定位到指定消息；变化时滚动一次，虚拟化下按行索引定位。 */
+  jumpToMessageId?: number | null;
+  /** 当前需要高亮的消息。 */
+  flashMessageId?: number | null;
   empty: ReactNode;
 }
 
@@ -56,6 +60,7 @@ interface RowViewProps {
   copyLinkFailedId: number | null;
   onCopy: (message: Message) => void;
   onCopyLink: (message: Message) => void;
+  flashMessageId: number | null;
 }
 
 function TimelineRowView({
@@ -71,6 +76,7 @@ function TimelineRowView({
   copyLinkFailedId,
   onCopy,
   onCopyLink,
+  flashMessageId,
 }: RowViewProps) {
   if (row.kind === "date") {
     const label = formatDayLabel(row.at, Date.now());
@@ -119,7 +125,7 @@ function TimelineRowView({
       copyFailed={copyFailedId === row.message.id}
       copyLinkFailed={copyLinkFailedId === row.message.id}
       reactionBusy={false}
-      flash={false}
+      flash={flashMessageId === row.message.id}
       onLayoutChange={onLayoutChange}
       canReply={false}
       canReact={false}
@@ -146,9 +152,13 @@ export function ChatTimeline({
   onScroll,
   onGeometryChange,
   onUserScroll,
+  jumpToMessageId,
+  flashMessageId,
   empty,
 }: ChatTimelineProps) {
   const virtual = rows.length >= VIRTUALIZE_THRESHOLD;
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
   const lastTouchYRef = useRef<number | null>(null);
   const virtualizer = useVirtualizer({
     count: rows.length,
@@ -165,6 +175,27 @@ export function ChatTimeline({
     }
     onGeometryChange?.();
   }, [virtual, rows.length, totalSize, onGeometryChange]);
+  // 外部定位只处理一次参数变化；rows 更新不应重复滚动。
+  useEffect(() => {
+    if (jumpToMessageId === undefined || jumpToMessageId === null) {
+      return;
+    }
+    const index = rowsRef.current.findIndex(
+      (row) => row.kind === "message" && row.message.id === jumpToMessageId,
+    );
+    if (index < 0) {
+      return;
+    }
+    if (virtual) {
+      virtualizer.scrollToIndex(index, { align: "center" });
+    } else {
+      document
+        .getElementById(`message-${jumpToMessageId}`)
+        ?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    }
+    // virtualizer 每次渲染是稳定实例；只在定位目标变化时滚动。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jumpToMessageId]);
   const {
     copiedId,
     copiedLinkId,
@@ -185,6 +216,7 @@ export function ChatTimeline({
     copyLinkFailedId,
     onCopy: (message: Message) => void copyText(message),
     onCopyLink: (message: Message) => void copyLink(message),
+    flashMessageId: flashMessageId ?? null,
   };
 
   return (

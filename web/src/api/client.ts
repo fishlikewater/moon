@@ -61,6 +61,8 @@ import type {
   RoomType,
   RunDetailResponse,
   RunChanges,
+  SearchKind,
+  SearchResponse,
   SessionOverview,
   SkillContent,
   Task,
@@ -785,6 +787,32 @@ export const api = {
       requestJson<void>(`/api/rooms/${roomId}/sessions/${sessionId}`, {
         method: "DELETE",
       }),
+  },
+  search: {
+    /** 全文检索；空查询由服务端直接返回空分组，signal 用于取消过期请求。 */
+    query: (
+      q: string,
+      options: {
+        kind?: SearchKind;
+        roomId?: number;
+        limit?: number;
+        signal?: AbortSignal;
+      } = {},
+    ): Promise<SearchResponse> => {
+      const params = new URLSearchParams({ q });
+      if (options.kind !== undefined) {
+        params.set("kind", options.kind);
+      }
+      if (options.roomId !== undefined) {
+        params.set("roomId", String(options.roomId));
+      }
+      if (options.limit !== undefined) {
+        params.set("limit", String(options.limit));
+      }
+      return requestJson<SearchResponse>(`/api/search?${params.toString()}`, {
+        signal: options.signal,
+      });
+    },
   },
   messages: {
     list: (roomId: number): Promise<Message[]> =>

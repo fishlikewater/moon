@@ -70,7 +70,11 @@ function task(overrides: Partial<Task> = {}): Task {
   };
 }
 
-function renderPage(tasks: Task[], view: "list" | "board"): void {
+function renderPage(
+  tasks: Task[],
+  view: "list" | "board",
+  entry = "/tasks",
+): void {
   window.localStorage.setItem("moon.tasks.view", view);
   vi.mocked(api.rooms.list).mockResolvedValue([room()]);
   vi.mocked(api.agents.list).mockResolvedValue([]);
@@ -91,7 +95,7 @@ function renderPage(tasks: Task[], view: "list" | "board"): void {
     entries: [],
   }));
   render(
-    <MemoryRouter initialEntries={["/tasks"]}>
+    <MemoryRouter initialEntries={[entry]}>
       <TasksPage />
     </MemoryRouter>,
   );
@@ -217,5 +221,12 @@ describe("TasksPage 右键菜单", () => {
     menu = await openRowMenu("整理发布清单", "tr");
     fireEvent.click(within(menu).getByRole("menuitem", { name: "启动编排" }));
     await waitFor(() => expect(api.tasks.activate).toHaveBeenCalledWith(21));
+  });
+
+  it("?taskId= 在加载后选中任务并清理参数", async () => {
+    renderPage([task(), task({ id: 22, title: "另一个任务" })], "list", "/tasks?taskId=22");
+
+    const detail = await screen.findByRole("dialog", { name: "任务详情" });
+    expect(within(detail).getByText("另一个任务")).toBeTruthy();
   });
 });

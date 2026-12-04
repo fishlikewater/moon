@@ -36,6 +36,20 @@
   margin-left: auto;
 }
 
+.sessions-table tr.is-flash {
+  animation: session-flash 1.2s ease;
+}
+
+@keyframes session-flash {
+  0%,
+  100% {
+    background: transparent;
+  }
+  30% {
+    background: var(--color-accent-soft);
+  }
+}
+
 .sessions-table-wrap {
   overflow-x: auto;
   background: var(--color-surface);

@@ -182,3 +182,36 @@ describe("ChatTimeline", () => {
     expect(onUserScroll).toHaveBeenCalledWith(true);
   });
 });
+
+describe("ChatTimeline 消息定位", () => {
+  it("jumpToMessageId 滚动到目标并应用高亮", () => {
+    const scroll = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      value: scroll,
+      configurable: true,
+    });
+    render(
+      <ChatTimeline
+        rows={[messageRow(1), messageRow(2), messageRow(3)]}
+        agent={AGENT}
+        activeRuns={{}}
+        runDurations={{}}
+        onInspectRun={() => {}}
+        onLayoutChange={() => {}}
+        listRef={createRef<HTMLDivElement>()}
+        onScroll={() => {}}
+        jumpToMessageId={2}
+        flashMessageId={2}
+        empty={<p>空对话</p>}
+      />,
+    );
+
+    expect(document.getElementById("message-2")?.className).toContain(
+      "is-flash",
+    );
+    expect(document.getElementById("message-1")?.className).not.toContain(
+      "is-flash",
+    );
+    expect(scroll).toHaveBeenCalled();
+  });
+});

@@ -250,6 +250,24 @@ export default function TasksPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, searchParams]);
 
+  // 命令面板搜索「任务」入口：加载完成后选中目标任务，并清理一次性参数。
+  useEffect(() => {
+    if (!loaded) {
+      return;
+    }
+    const raw = searchParams.get("taskId");
+    if (raw === null) {
+      return;
+    }
+    const id = Number(raw);
+    if (Number.isSafeInteger(id) && tasks.some((task) => task.id === id)) {
+      setSelectedTaskId(id);
+    }
+    const next = new URLSearchParams(searchParams);
+    next.delete("taskId");
+    setSearchParams(next, { replace: true });
+  }, [loaded, searchParams, tasks, setSearchParams]);
+
   const closeCreate = () => {
     if (!creating) {
       setCreateOpen(false);

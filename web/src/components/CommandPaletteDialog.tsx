@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { SearchResponse } from "@moon/shared";
 import { useNavigate } from "react-router-dom";
-import { api } from "../api/client";
+import { api, errorMessage } from "../api/client";
 import {
   buildCommandItems,
+  buildSearchItems,
   filterCommands,
   nextIndex,
+  parseHighlightedSnippet,
   type CommandAction,
   type CommandEntities,
   type CommandItem,
@@ -25,10 +28,29 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const [entities, setEntities] = useState<CommandEntities>(EMPTY_ENTITIES);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [search, setSearch] = useState<{
+    loading: boolean;
+    error: string | null;
+    response: SearchResponse | null;
+  }>({ loading: false, error: null, response: null });
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const items = useMemo(() => buildCommandItems(entities), [entities]);
-  const results = useMemo(() => filterCommands(items, query), [items, query]);
+  const results = useMemo(() => {
+    const trimmed = query.trim();
+    if (trimmed === "") {
+      return filterCommands(items, query);
+    }
+    // 任务已由服务端搜索覆盖，静态项跳过任务组，避免同一任务出现两次。
+    const searchItems =
+      search.response === null ? [] : buildSearchItems(search.response);
+    const staticItems = filterCommands(
+      items.filter((item) => item.group !== "任务"),
+      query,
+      12,
+    );
+    return [...searchItems, ...staticItems].slice(0, 12);
+  }, [items, query, search.response]);
 
   // 每次打开重置查询、焦点与滚动；关闭时还原焦点。
   useEffect(() => {
@@ -88,6 +110,42 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       disposed = true;
     };
   }, [open]);
+
+  // 输入 200ms 后检索三类实体；取消过期请求，失败只提示搜索不可用。
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const trimmed = query.trim();
+    if (trimmed === "") {
+      setSearch({ loading: false, error: null, response: null });
+      return;
+    }
+    const controller = new AbortController();
+    setSearch({ loading: true, error: null, response: null });
+    const timer = window.setTimeout(() => {
+      void api.search
+        .query(trimmed, { kind: "all", limit: 8, signal: controller.signal })
+        .then((response) => {
+          if (!controller.signal.aborted) {
+            setSearch({ loading: false, error: null, response });
+          }
+        })
+        .catch((cause: unknown) => {
+          if (!controller.signal.aborted) {
+            setSearch({
+              loading: false,
+              error: errorMessage(cause),
+              response: null,
+            });
+          }
+        });
+    }, 200);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [open, query]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -162,7 +220,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           aria-activedescendant={
             results.length > 0 ? `command-option-${activeIndex}` : undefined
           }
-          placeholder="搜索页面、房间、任务、智能体，或输入动作…"
+          placeholder="搜索消息、任务、会话、房间、智能体…"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={handleKeyDown}
@@ -188,8 +246,22 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                 onMouseEnter={() => setActiveIndex(index)}
                 onClick={() => execute(item)}
               >
-                <span className="command-option-label">{item.label}</span>
-                <span className="command-option-group">{item.group}</span>
+                {item.snippet === undefined ? (
+                  <span className="command-option-label">{item.label}</span>
+                ) : (
+                  <span className="command-option-label command-option-snippet">
+                    {parseHighlightedSnippet(item.snippet).map((part, index) =>
+                      part.match ? (
+                        <mark key={index}>{part.text}</mark>
+                      ) : (
+                        <span key={index}>{part.text}</span>
+                      ),
+                    )}
+                  </span>
+                )}
+                <span className="command-option-group">
+                  {item.detail ?? item.group}
+                </span>
               </button>
             </li>
           ))}
@@ -205,6 +277,10 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           <span>Esc 关闭</span>
           {loadError !== null && <span className="command-warning">{loadError}</span>}
           {loadError === null && loading && <span>加载中…</span>}
+          {search.loading && <span>搜索中…</span>}
+          {search.error !== null && (
+            <span className="command-warning">搜索暂不可用</span>
+          )}
         </footer>
       </div>
     </div>

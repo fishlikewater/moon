@@ -54,6 +54,9 @@ export interface RoomTimelineProps {
   onCopyLink: (message: Message) => void;
   onToggleReaction: (messageId: number, emoji: string) => void;
   onJumpToMessage: (messageId: number) => void;
+  /** 打开房间内搜索面板；面板状态由页面持有。 */
+  onOpenSearch: () => void;
+  searchOpen: boolean;
 }
 
 /** 房间消息时间线：筛选、轮次分隔、消息卡与回到最新；滚动状态由页面持有。 */
@@ -93,6 +96,8 @@ export function RoomTimeline({
   onCopyLink,
   onToggleReaction,
   onJumpToMessage,
+  onOpenSearch,
+  searchOpen,
 }: RoomTimelineProps) {
   return (
     <>
@@ -134,6 +139,15 @@ export function RoomTimeline({
         ))}
       </select>
     </label>
+    <button
+      type="button"
+      className="filter-chip room-search-toggle"
+      aria-label="搜索消息"
+      aria-expanded={searchOpen}
+      onClick={onOpenSearch}
+    >
+      搜索
+    </button>
   </div>
 
   <div

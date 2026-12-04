@@ -44,17 +44,21 @@ function session(overrides: Partial<SessionOverview> = {}): SessionOverview {
 
 function LocationProbe() {
   const location = useLocation();
-  return <div data-testid="location">{location.pathname}</div>;
+  return (
+    <div data-testid="location" data-search={location.search}>
+      {location.pathname}
+    </div>
+  );
 }
 
-function renderPage(sessions: SessionOverview[]) {
+function renderPage(sessions: SessionOverview[], entry = "/sessions") {
   vi.mocked(api.sessions.listAll).mockResolvedValue(sessions);
   vi.mocked(api.sessions.archive).mockResolvedValue(
     session({ status: "archived" }),
   );
   vi.mocked(api.sessions.remove).mockResolvedValue(undefined);
   render(
-    <MemoryRouter initialEntries={["/sessions"]}>
+    <MemoryRouter initialEntries={[entry]}>
       <SessionsPage />
       <LocationProbe />
     </MemoryRouter>,
@@ -180,5 +184,20 @@ describe("SessionsPage 右键菜单", () => {
         "/rooms/1/runs/7",
       ),
     );
+  });
+
+  it("?sessionId= 清除过滤、滚动并高亮目标行", async () => {
+    renderPage(
+      [session(), session({ id: 12, roomName: "房间 B" })],
+      "/sessions?sessionId=12",
+    );
+
+    await waitFor(() => {
+      expect(
+        document.getElementById("session-row-12")?.className,
+      ).toContain("is-flash");
+    });
+    expect(screen.getByText("房间 B")).toBeTruthy();
+    expect(screen.getByTestId("location").dataset.search).toBe("");
   });
 });

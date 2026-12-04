@@ -24,6 +24,8 @@ import RoomPage, { MessageCard, RoomQueueList } from "./RoomPage";
 const pageEnv = vi.hoisted(() => {
   const navigate = vi.fn();
   const setChrome = vi.fn();
+  const search = vi.fn();
+  let searchParams = new URLSearchParams();
   let collaborationLatest: CollaborationBatch | null = null;
   const collaborationsContinue = vi.fn();
   const collaborationsSkip = vi.fn();
@@ -228,6 +230,16 @@ const pageEnv = vi.hoisted(() => {
   return {
     navigate,
     setChrome,
+    search,
+    get searchParams() {
+      return searchParams;
+    },
+    set searchParams(value: URLSearchParams) {
+      searchParams = value;
+    },
+    setSearchParams(next: URLSearchParams) {
+      searchParams = next;
+    },
     get collaborationLatest() {
       return collaborationLatest;
     },
@@ -273,6 +285,7 @@ vi.mock("react-router-dom", async (importOriginal) => {
       ),
     useParams: () => ({ id: "1" }),
     useNavigate: () => pageEnv.navigate,
+    useSearchParams: () => [pageEnv.searchParams, pageEnv.setSearchParams],
   };
 });
 
@@ -323,6 +336,7 @@ vi.mock("../api/client", async (importOriginal) => {
         ...actual.api.agents,
         list: async () => [pageEnv.agent as Agent],
       },
+      search: { query: pageEnv.search },
       messages: {
         ...actual.api.messages,
         send: pageEnv.sendMessage,
@@ -1327,4 +1341,86 @@ describe("RoomPage 房间设置抽屉", () => {
     await waitFor(() => expect(pageEnv.removeRoom).toHaveBeenCalledWith(1));
     expect(pageEnv.navigate).toHaveBeenCalledWith("/rooms");
   }, 10_000);
+});
+
+describe("RoomPage 搜索与定位", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+    vi.unstubAllGlobals();
+    pageEnv.searchParams = new URLSearchParams();
+    pageEnv.search.mockReset();
+    window.localStorage.clear();
+  });
+
+  async function renderRoomPage() {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    render(<RoomPage />);
+    await waitFor(() =>
+      expect(document.getElementById("message-10")).not.toBeNull(),
+    );
+  }
+
+  it("?messageId= 在历史加载后定位并高亮，随后清理参数", async () => {
+    pageEnv.searchParams = new URLSearchParams("messageId=10");
+    await renderRoomPage();
+
+    await waitFor(() =>
+      expect(
+        document.getElementById("message-10")?.className,
+      ).toContain("is-flash"),
+    );
+    expect(pageEnv.searchParams.get("messageId")).toBeNull();
+  });
+
+  it("房间内搜索命中后跳转并高亮目标消息", async () => {
+    pageEnv.search.mockResolvedValue({
+      query: "部署",
+      messages: [
+        {
+          messageId: 11,
+          roomId: 1,
+          roomName: "测试房间",
+          roomType: "group",
+          senderType: "user",
+          senderName: null,
+          snippet: "先\u0001部署\u0002再验证",
+          createdAt: 2,
+        },
+      ],
+      tasks: [],
+      sessions: [],
+    });
+    await renderRoomPage();
+
+    fireEvent.click(screen.getByRole("button", { name: "搜索消息" }));
+    const input = await screen.findByRole("searchbox", {
+      name: "搜索房间消息",
+    });
+    fireEvent.change(input, { target: { value: "部署" } });
+
+    await waitFor(() =>
+      expect(pageEnv.search).toHaveBeenCalledWith(
+        "部署",
+        expect.objectContaining({ kind: "messages", roomId: 1 }),
+      ),
+    );
+    const option = await screen.findByRole("option", { name: /部署/ });
+    fireEvent.click(option);
+
+    await waitFor(() =>
+      expect(
+        document.getElementById("message-11")?.className,
+      ).toContain("is-flash"),
+    );
+    // 搜索面板保持打开，主时间线筛选未被改写。
+    expect(screen.getByRole("searchbox", { name: "搜索房间消息" })).toBeTruthy();
+  });
 });

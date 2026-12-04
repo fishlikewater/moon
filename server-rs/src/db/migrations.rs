@@ -11,7 +11,7 @@ use sqlx::{Row, SqlitePool, Transaction};
 
 use crate::error::AppResult;
 
-pub const LATEST_VERSION: i64 = 48;
+pub const LATEST_VERSION: i64 = 49;
 
 enum Step {
     /// 一段可包含多条语句的 DDL/DML。
@@ -616,6 +616,12 @@ const MIGRATIONS: &[Migration] = &[
             column: "archived_at",
             definition: "INTEGER",
         }],
+    },
+    Migration {
+        // v49：消息/任务/会话全文索引；external content 与触发器跟随写路径，
+        // 迁移末尾回填历史数据。会话索引额外带房间/智能体名，改名时重建。
+        version: 49,
+        steps: &[Step::Sql(V49_SEARCH)],
     },
 ];
 
@@ -1265,4 +1271,138 @@ CREATE TABLE IF NOT EXISTS inbox_state (
   snoozed_until INTEGER,
   updated_at INTEGER NOT NULL
 );
+"#;
+
+/// v49：FTS5 全文索引与同步触发器。
+///
+/// 消息/任务用 external content 表，触发器在 INSERT/DELETE/UPDATE 时增量
+/// 维护；会话表没有可检索正文，索引房间名、智能体名、harness 与会话 ID，
+/// 房间/智能体改名时整批重建对应会话行。迁移末尾对已有数据回填。
+const V49_SEARCH: &str = r#"
+CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+  content,
+  content='messages',
+  content_rowid='id',
+  tokenize='trigram'
+);
+
+CREATE TRIGGER IF NOT EXISTS messages_fts_ai AFTER INSERT ON messages BEGIN
+  INSERT INTO messages_fts(rowid, content) VALUES (new.id, new.content);
+END;
+
+CREATE TRIGGER IF NOT EXISTS messages_fts_ad AFTER DELETE ON messages BEGIN
+  INSERT INTO messages_fts(messages_fts, rowid, content)
+  VALUES ('delete', old.id, old.content);
+END;
+
+CREATE TRIGGER IF NOT EXISTS messages_fts_au AFTER UPDATE OF content ON messages BEGIN
+  INSERT INTO messages_fts(messages_fts, rowid, content)
+  VALUES ('delete', old.id, old.content);
+  INSERT INTO messages_fts(rowid, content) VALUES (new.id, new.content);
+END;
+
+INSERT INTO messages_fts(messages_fts) VALUES ('rebuild');
+
+CREATE VIRTUAL TABLE IF NOT EXISTS tasks_fts USING fts5(
+  title,
+  description,
+  content='tasks',
+  content_rowid='id',
+  tokenize='trigram'
+);
+
+CREATE TRIGGER IF NOT EXISTS tasks_fts_ai AFTER INSERT ON tasks BEGIN
+  INSERT INTO tasks_fts(rowid, title, description)
+  VALUES (new.id, new.title, new.description);
+END;
+
+CREATE TRIGGER IF NOT EXISTS tasks_fts_ad AFTER DELETE ON tasks BEGIN
+  INSERT INTO tasks_fts(tasks_fts, rowid, title, description)
+  VALUES ('delete', old.id, old.title, old.description);
+END;
+
+CREATE TRIGGER IF NOT EXISTS tasks_fts_au AFTER UPDATE OF title, description ON tasks BEGIN
+  INSERT INTO tasks_fts(tasks_fts, rowid, title, description)
+  VALUES ('delete', old.id, old.title, old.description);
+  INSERT INTO tasks_fts(rowid, title, description)
+  VALUES (new.id, new.title, new.description);
+END;
+
+INSERT INTO tasks_fts(tasks_fts) VALUES ('rebuild');
+
+CREATE VIRTUAL TABLE IF NOT EXISTS sessions_fts USING fts5(
+  room_name,
+  agent_name,
+  harness,
+  harness_session_id,
+  tokenize='trigram'
+);
+
+CREATE TRIGGER IF NOT EXISTS sessions_fts_ai AFTER INSERT ON agent_sessions BEGIN
+  INSERT INTO sessions_fts(rowid, room_name, agent_name, harness, harness_session_id)
+  VALUES (
+    new.id,
+    COALESCE((SELECT name FROM rooms WHERE id = new.room_id), ''),
+    COALESCE((SELECT name FROM agents WHERE id = new.agent_id), ''),
+    new.harness,
+    COALESCE(new.harness_session_id, '')
+  );
+END;
+
+CREATE TRIGGER IF NOT EXISTS sessions_fts_ad AFTER DELETE ON agent_sessions BEGIN
+  DELETE FROM sessions_fts WHERE rowid = old.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS sessions_fts_au
+AFTER UPDATE OF room_id, agent_id, harness, harness_session_id ON agent_sessions BEGIN
+  DELETE FROM sessions_fts WHERE rowid = old.id;
+  INSERT INTO sessions_fts(rowid, room_name, agent_name, harness, harness_session_id)
+  VALUES (
+    new.id,
+    COALESCE((SELECT name FROM rooms WHERE id = new.room_id), ''),
+    COALESCE((SELECT name FROM agents WHERE id = new.agent_id), ''),
+    new.harness,
+    COALESCE(new.harness_session_id, '')
+  );
+END;
+
+CREATE TRIGGER IF NOT EXISTS rooms_sessions_fts_au AFTER UPDATE OF name ON rooms BEGIN
+  DELETE FROM sessions_fts
+   WHERE rowid IN (SELECT id FROM agent_sessions WHERE room_id = new.id);
+  INSERT INTO sessions_fts(rowid, room_name, agent_name, harness, harness_session_id)
+  SELECT
+    s.id,
+    new.name,
+    COALESCE((SELECT name FROM agents WHERE id = s.agent_id), ''),
+    s.harness,
+    COALESCE(s.harness_session_id, '')
+  FROM agent_sessions AS s
+  WHERE s.room_id = new.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS agents_sessions_fts_au AFTER UPDATE OF name ON agents BEGIN
+  DELETE FROM sessions_fts
+   WHERE rowid IN (SELECT id FROM agent_sessions WHERE agent_id = new.id);
+  INSERT INTO sessions_fts(rowid, room_name, agent_name, harness, harness_session_id)
+  SELECT
+    s.id,
+    COALESCE((SELECT name FROM rooms WHERE id = s.room_id), ''),
+    new.name,
+    s.harness,
+    COALESCE(s.harness_session_id, '')
+  FROM agent_sessions AS s
+  WHERE s.agent_id = new.id;
+END;
+
+DELETE FROM sessions_fts;
+INSERT INTO sessions_fts(rowid, room_name, agent_name, harness, harness_session_id)
+SELECT
+  s.id,
+  COALESCE(r.name, ''),
+  COALESCE(a.name, ''),
+  s.harness,
+  COALESCE(s.harness_session_id, '')
+FROM agent_sessions AS s
+LEFT JOIN rooms AS r ON r.id = s.room_id
+LEFT JOIN agents AS a ON a.id = s.agent_id;
 "#;

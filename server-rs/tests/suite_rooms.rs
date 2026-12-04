@@ -58,3 +58,6 @@ mod rooms_archive;
 
 #[path = "cases/notifications_api.rs"]
 mod notifications_api;
+
+#[path = "cases/search_api.rs"]
+mod search_api;

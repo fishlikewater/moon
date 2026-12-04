@@ -41,6 +41,9 @@ async fn fresh_database_reaches_latest_version() {
         "agent_sessions",
         "app_settings",
         "message_attachments",
+        "messages_fts",
+        "tasks_fts",
+        "sessions_fts",
     ] {
         assert!(tables.contains(&table.to_string()), "missing table {table}");
     }
@@ -1337,3 +1340,155 @@ async fn v48_adds_room_archived_at() {
     assert_eq!(archived, None);
     db.close().await;
 }
+
+/// v49：FTS5 表、触发器同步、软删清空与旧库回填。
+#[tokio::test]
+async fn v49_creates_search_indexes_and_backfills_existing_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("search-fts.db");
+    let db = Db::open(&path).await.unwrap();
+
+    let tables: Vec<String> = sqlx::query("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String, _>("name"))
+        .collect();
+    for table in ["messages_fts", "tasks_fts", "sessions_fts"] {
+        assert!(tables.contains(&table.to_string()), "v49 缺少 {table}");
+    }
+
+    sqlx::raw_sql(
+        "INSERT INTO agents (id, name, persona, harness, created_at)
+         VALUES (1, '检索助手', '人设', 'fake', 1);
+         INSERT INTO rooms (id, name, workspace_dir, created_at)
+         VALUES (1, '检索房', '.', 1);
+         INSERT INTO messages (id, room_id, seq, sender_type, status, content, created_at)
+         VALUES (1, 1, 1, 'user', 'final', '部署流程说明', 1);
+         INSERT INTO tasks (id, room_id, title, description, status, created_at, updated_at)
+         VALUES (1, 1, '发布计划', '灰度与回滚', 'backlog', 1, 1);
+         INSERT INTO agent_sessions
+           (id, room_id, agent_id, harness, harness_session_id, status, storage_dir, created_at)
+         VALUES (1, 1, 1, 'zcode', 'sess_abc', 'active', 'room-1/agent-1/s-1', 1);",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+
+    let message_hits: i64 = sqlx::query_scalar(
+        r#"SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH '"部署流程"*'"#,
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(message_hits, 1, "消息插入后应立即进入 FTS 索引");
+
+    let task_hits: i64 = sqlx::query_scalar(
+        r#"SELECT COUNT(*) FROM tasks_fts WHERE tasks_fts MATCH '"灰度与回滚"*'"#,
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(task_hits, 1, "任务描述应进入 FTS 索引");
+
+    let session_hits: i64 = sqlx::query_scalar(
+        r#"SELECT COUNT(*) FROM sessions_fts WHERE sessions_fts MATCH '"检索房"*'"#,
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(session_hits, 1, "会话索引应包含房间名");
+
+    // 更新正文：旧词消失、新词出现。
+    sqlx::raw_sql("UPDATE messages SET content = '回滚步骤' WHERE id = 1;")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    let old_hits: i64 = sqlx::query_scalar(
+        r#"SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH '"部署流程"*'"#,
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    let new_hits: i64 = sqlx::query_scalar(
+        r#"SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH '"回滚步骤"*'"#,
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(old_hits, 0, "更新正文后旧词必须退出索引");
+    assert_eq!(new_hits, 1, "更新正文后新词必须进入索引");
+
+    // 房间改名：会话索引整批重建。
+    sqlx::raw_sql("UPDATE rooms SET name = '改名房' WHERE id = 1;")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    let old_room_hits: i64 = sqlx::query_scalar(
+        r#"SELECT COUNT(*) FROM sessions_fts WHERE sessions_fts MATCH '"检索房"*'"#,
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    let new_room_hits: i64 = sqlx::query_scalar(
+        r#"SELECT COUNT(*) FROM sessions_fts WHERE sessions_fts MATCH '"改名房"*'"#,
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(old_room_hits, 0, "房间改名后旧名必须退出会话索引");
+    assert_eq!(new_room_hits, 1, "房间改名后新名必须进入会话索引");
+
+    // 软删：正文清空后不再命中。
+    sqlx::raw_sql(
+        "UPDATE messages SET content = '', deleted_at = 1 WHERE id = 1;
+         INSERT INTO messages (id, room_id, seq, sender_type, status, content, created_at)
+         VALUES (2, 1, 2, 'user', 'final', '历史回填关键词', 2);",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    let deleted_hits: i64 = sqlx::query_scalar(
+        r#"SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH '"回滚步骤"*'"#,
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(deleted_hits, 0, "软删消息正文清空后不应再命中");
+
+    // 回退到 v48 并删掉 FTS 表与触发器，模拟旧库升级；重开必须重建并回填。
+    sqlx::raw_sql(
+        "DROP TRIGGER messages_fts_ai;
+         DROP TRIGGER messages_fts_ad;
+         DROP TRIGGER messages_fts_au;
+         DROP TRIGGER tasks_fts_ai;
+         DROP TRIGGER tasks_fts_ad;
+         DROP TRIGGER tasks_fts_au;
+         DROP TRIGGER sessions_fts_ai;
+         DROP TRIGGER sessions_fts_ad;
+         DROP TRIGGER sessions_fts_au;
+         DROP TRIGGER rooms_sessions_fts_au;
+         DROP TRIGGER agents_sessions_fts_au;
+         DROP TABLE messages_fts;
+         DROP TABLE tasks_fts;
+         DROP TABLE sessions_fts;
+         PRAGMA user_version = 48;",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    db.close().await;
+
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+    let backfilled: i64 = sqlx::query_scalar(
+        r#"SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH '"历史回填"*'"#,
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(backfilled, 1, "升级后必须回填旧库消息");
+    db.close().await;
+}
+

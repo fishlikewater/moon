@@ -83,6 +83,8 @@ function renderTimeline(
     onCopyLink: vi.fn(),
     onToggleReaction: vi.fn(),
     onJumpToMessage: vi.fn(),
+    onOpenSearch: vi.fn(),
+    searchOpen: false,
     ...overrides,
   };
   render(<RoomTimeline {...props} />);

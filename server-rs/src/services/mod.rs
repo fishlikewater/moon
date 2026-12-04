@@ -33,6 +33,7 @@ pub mod rooms;
 pub mod routine_scheduler;
 pub mod routines;
 pub mod run_activity;
+pub mod search;
 pub mod run_failure;
 pub mod sessions;
 pub mod settings;

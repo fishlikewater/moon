@@ -173,7 +173,7 @@ export function useRoomMessageInteractions({
       setMessageNotice("原消息不在当前筛选结果中");
       return;
     }
-    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    target.scrollIntoView?.({ behavior: "smooth", block: "center" });
     setFlashMessageId(messageId);
   }, []);
 

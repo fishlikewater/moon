@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import {
+  Link,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import type { Message, QueueJob } from "@moon/shared";
 import ApprovalCard from "../components/ApprovalCard";
 import OrphanedInteractionCard from "../components/OrphanedInteractionCard";
@@ -33,6 +38,7 @@ import {
   TrashIcon,
 } from "../features/room/roomIcons";
 import { CleanupDialog } from "../features/room/CleanupDialog";
+import { RoomSearchPanel } from "../features/room/RoomSearchPanel";
 import { RoomSettingsDrawer } from "../features/room/RoomSettingsDrawer";
 import { RoomSidebar } from "../features/room/RoomSidebar";
 import { RoomTimeline } from "../features/room/RoomTimeline";
@@ -65,6 +71,8 @@ export default function RoomPage() {
   const [error, setError] = useState<string | null>(null);
   const [sessionPanelOpen, setSessionPanelOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
   const [editingQueueJobId, setEditingQueueJobId] = useState<number | null>(
     null,
   );
@@ -300,6 +308,7 @@ export default function RoomPage() {
     setEditingQueueJobId(null);
     setQueueEditSaving(false);
     setComposerResetToken((token) => token + 1);
+    setSearchOpen(false);
     resetFilters();
   }, [
     roomId,
@@ -308,6 +317,36 @@ export default function RoomPage() {
     resetInteractions,
     resetDiscussionState,
     resetFilters,
+  ]);
+
+  // 命令面板/外部链接定位：页面与历史都就绪后跳转一次，并清理一次性参数。
+  useEffect(() => {
+    if (loading || historyLoading) {
+      return;
+    }
+    const raw = searchParams.get("messageId");
+    if (raw === null) {
+      return;
+    }
+    const id = Number(raw);
+    if (Number.isSafeInteger(id)) {
+      if (messages.some((message) => message.id === id)) {
+        jumpToMessage(id);
+      } else {
+        setMessageNotice("该消息不在当前视图（可能已被筛选或清理）");
+      }
+    }
+    const next = new URLSearchParams(searchParams);
+    next.delete("messageId");
+    setSearchParams(next, { replace: true });
+  }, [
+    loading,
+    historyLoading,
+    messages,
+    searchParams,
+    setSearchParams,
+    jumpToMessage,
+    setMessageNotice,
   ]);
 
   const composer = useRoomComposer({
@@ -494,6 +533,14 @@ export default function RoomPage() {
             </p>
           )}
 
+      {searchOpen && (
+        <RoomSearchPanel
+          roomId={roomId}
+          onJump={jumpToMessage}
+          onClose={() => setSearchOpen(false)}
+        />
+      )}
+
       <div className="chat-shell">
         <div className="chat-panel">
           <RoomTimeline
@@ -532,6 +579,8 @@ export default function RoomPage() {
             onCopyLink={copyMessageLink}
             onToggleReaction={toggleReaction}
             onJumpToMessage={jumpToMessage}
+            onOpenSearch={() => setSearchOpen(true)}
+            searchOpen={searchOpen}
           />
 
           <ApprovalCard

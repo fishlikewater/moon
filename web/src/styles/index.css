@@ -41,6 +41,7 @@
 @import "./pages/session-panel.css";
 @import "./pages/settings.css";
 @import "./components/command-palette.css";
+@import "./components/room-search.css";
 @import "./components/attachments.css";
 @import "./components/chat.css";
 @import "./components/acp-registry.css";

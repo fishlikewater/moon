@@ -50,6 +50,9 @@ export interface DirectChatViewProps {
   onUseSuggestion: (text: string) => void;
   onDismissSuggestion: () => void;
   onInspectRun: (runId: number) => void;
+  /** 命令面板/搜索跳转：定位并高亮指定消息。 */
+  jumpToMessageId?: number | null;
+  flashMessageId?: number | null;
   empty: ReactNode;
 }
 
@@ -73,6 +76,8 @@ export function DirectChatView({
   onUseSuggestion,
   onDismissSuggestion,
   onInspectRun,
+  jumpToMessageId,
+  flashMessageId,
   empty,
 }: DirectChatViewProps) {
   return (
@@ -159,6 +164,8 @@ export function DirectChatView({
                 onScroll={scroll.onScroll}
                 onGeometryChange={scroll.onGeometryChange}
                 onUserScroll={scroll.onUserScroll}
+                jumpToMessageId={jumpToMessageId}
+                flashMessageId={flashMessageId}
                 empty={empty}
               />
 

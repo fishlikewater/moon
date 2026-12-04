@@ -18,6 +18,7 @@ pub mod orchestration;
 pub mod remote;
 pub mod rooms;
 pub mod runs;
+pub mod search;
 pub mod sessions;
 pub mod settings;
 pub mod skills;

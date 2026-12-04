@@ -1,5 +1,11 @@
-import { memo, useCallback, useEffect, useMemo } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import type { Agent, Message } from "@moon/shared";
 import { AgentAvatar } from "../components/AgentAvatar";
 import { sideChatDraft } from "../components/composerHistory";
@@ -120,6 +126,9 @@ export default function DirectChatPage() {
   const roomId = parseRoomId(rawRoomId);
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [jumpToMessageId, setJumpToMessageId] = useState<number | null>(null);
+  const [flashMessageId, setFlashMessageId] = useState<number | null>(null);
 
   const { room, setRoom, agent, loading, error, setError } =
     useDirectRoomLoader(roomId);
@@ -185,6 +194,36 @@ export default function DirectChatPage() {
     (runId: number) => navigate(`/rooms/${roomId}/runs/${runId}`),
     [navigate, roomId],
   );
+
+  // 命令面板/搜索跳转：历史加载后定位并高亮一次，随后清理参数。
+  useEffect(() => {
+    if (chat.historyLoading) {
+      return;
+    }
+    const raw = searchParams.get("messageId");
+    if (raw === null) {
+      return;
+    }
+    const id = Number(raw);
+    if (Number.isSafeInteger(id)) {
+      setJumpToMessageId(id);
+      setFlashMessageId(id);
+    }
+    const next = new URLSearchParams(searchParams);
+    next.delete("messageId");
+    setSearchParams(next, { replace: true });
+  }, [chat.historyLoading, searchParams, setSearchParams]);
+
+  useEffect(() => {
+    if (flashMessageId === null) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setFlashMessageId(null);
+      setJumpToMessageId(null);
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [flashMessageId]);
 
   /** 点击建议：填入草稿、聚焦输入框并关闭建议条。 */
   const applySuggestion = (text: string) => {
@@ -281,6 +320,8 @@ export default function DirectChatPage() {
       onUseSuggestion={applySuggestion}
       onDismissSuggestion={chat.dismissSuggestion}
       onInspectRun={inspectRun}
+      jumpToMessageId={jumpToMessageId}
+      flashMessageId={flashMessageId}
       empty={<DirectEmptyState agent={agent} />}
     />
   );

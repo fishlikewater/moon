@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import type { SessionOverview } from "@moon/shared";
 import { api, errorMessage } from "../api/client";
 import { ContextMenu, useContextMenu } from "../components/ContextMenu";
@@ -42,6 +42,8 @@ export default function SessionsPage() {
   const [pendingId, setPendingId] = useState<number | null>(null);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<SessionStatusFilter>("all");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [flashSessionId, setFlashSessionId] = useState<number | null>(null);
 
   const load = useCallback(async (): Promise<void> => {
     try {
@@ -63,6 +65,42 @@ export default function SessionsPage() {
     () => filterSessions(sessions, { query, status }),
     [sessions, query, status],
   );
+
+  // 命令面板搜索「会话」入口：清除过滤、滚动到行并短暂高亮。
+  useEffect(() => {
+    if (loading) {
+      return;
+    }
+    const raw = searchParams.get("sessionId");
+    if (raw === null) {
+      return;
+    }
+    const id = Number(raw);
+    const target = Number.isSafeInteger(id)
+      ? sessions.find((session) => session.id === id)
+      : undefined;
+    if (target !== undefined) {
+      setQuery("");
+      setStatus("all");
+      setFlashSessionId(target.id);
+      window.requestAnimationFrame(() => {
+        document
+          .getElementById(`session-row-${target.id}`)
+          ?.scrollIntoView?.({ block: "center" });
+      });
+    }
+    const next = new URLSearchParams(searchParams);
+    next.delete("sessionId");
+    setSearchParams(next, { replace: true });
+  }, [loading, searchParams, sessions, setSearchParams]);
+
+  useEffect(() => {
+    if (flashSessionId === null) {
+      return;
+    }
+    const timer = window.setTimeout(() => setFlashSessionId(null), 1200);
+    return () => window.clearTimeout(timer);
+  }, [flashSessionId]);
 
   const archive = async (session: SessionOverview): Promise<void> => {
     if (
@@ -246,6 +284,10 @@ export default function SessionsPage() {
                 return (
                   <tr
                     key={session.id}
+                    id={`session-row-${session.id}`}
+                    className={
+                      flashSessionId === session.id ? "is-flash" : undefined
+                    }
                     aria-haspopup="menu"
                     onContextMenu={(event) => {
                       if (rowMenu.openAt(event)) {

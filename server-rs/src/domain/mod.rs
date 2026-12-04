@@ -21,6 +21,7 @@ pub mod room;
 pub mod routine;
 pub mod run;
 pub mod run_event;
+pub mod search;
 pub mod session;
 pub mod settings;
 pub mod suggestion;

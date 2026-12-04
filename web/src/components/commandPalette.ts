@@ -1,6 +1,17 @@
-/** 命令面板的纯逻辑：命令项构建、过滤排序与键盘索引。 */
+/** 命令面板的纯逻辑：命令项构建、搜索命中、过滤排序与键盘索引。 */
 
-export type CommandGroup = "页面" | "房间" | "任务" | "智能体" | "动作";
+import type {
+  SearchKind,
+  SearchResponse,
+} from "@moon/shared";
+
+export type CommandGroup =
+  | "搜索"
+  | "页面"
+  | "房间"
+  | "任务"
+  | "智能体"
+  | "动作";
 
 export type CommandAction = "new-room" | "new-agent" | "new-task" | "settings";
 
@@ -13,6 +24,100 @@ export interface CommandItem {
   /** 导航目标；动作项与 to 二选一。 */
   to?: string;
   action?: CommandAction;
+  /** 服务端片段，命中区间用 \u0001/\u0002 标记。 */
+  snippet?: string;
+  /** 右侧详情（房间名 · 时间）；缺省时展示分组名。 */
+  detail?: string;
+  searchKind?: SearchKind;
+}
+
+/** 片段的一段：`match` 为 true 时高亮渲染。 */
+export interface SnippetPart {
+  text: string;
+  match: boolean;
+}
+
+/** 把服务端片段拆成可渲染文本；未配对标记按普通文本处理。 */
+export function parseHighlightedSnippet(snippet: string): SnippetPart[] {
+  const parts: SnippetPart[] = [];
+  let buffer = "";
+  let matching = false;
+  const flush = () => {
+    if (buffer !== "") {
+      parts.push({ text: buffer, match: matching });
+      buffer = "";
+    }
+  };
+  for (const char of snippet) {
+    if (char === "\u0001") {
+      flush();
+      matching = true;
+    } else if (char === "\u0002") {
+      flush();
+      matching = false;
+    } else {
+      buffer += char;
+    }
+  }
+  flush();
+  return parts;
+}
+
+/** 去除命中标记，用于无障碍标签与纯文本回退。 */
+export function stripSnippetMarkers(snippet: string): string {
+  return snippet.replace(/[\u0001\u0002]/g, "");
+}
+
+/** 搜索结果右侧时间：当年显示 MM-DD HH:mm，跨年补年份。 */
+export function formatSearchTime(ms: number, now: Date = new Date()): string {
+  const at = new Date(ms);
+  if (Number.isNaN(at.getTime())) {
+    return "";
+  }
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const date = `${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
+  const time = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
+  return at.getFullYear() === now.getFullYear()
+    ? `${date} ${time}`
+    : `${at.getFullYear()}-${date} ${time}`;
+}
+
+/** 服务端搜索命中 → 命令面板项；消息按房间类型选择普通房间或直聊路由。 */
+export function buildSearchItems(response: SearchResponse): CommandItem[] {
+  const messages: CommandItem[] = response.messages.map((hit) => ({
+    id: `search-message-${hit.messageId}`,
+    label: stripSnippetMarkers(hit.snippet) || hit.roomName,
+    group: "搜索",
+    keywords: `message 消息 ${hit.roomName}`,
+    snippet: hit.snippet,
+    detail: `${hit.roomName} · ${formatSearchTime(hit.createdAt)}`,
+    searchKind: "messages",
+    to:
+      hit.roomType === "direct"
+        ? `/chat/room/${hit.roomId}?messageId=${hit.messageId}`
+        : `/rooms/${hit.roomId}?messageId=${hit.messageId}`,
+  }));
+  const tasks: CommandItem[] = response.tasks.map((hit) => ({
+    id: `search-task-${hit.taskId}`,
+    label: hit.title,
+    group: "搜索",
+    keywords: `task 任务 ${hit.roomName}`,
+    snippet: hit.snippet,
+    detail: `${hit.roomName} · ${formatSearchTime(hit.updatedAt)}`,
+    searchKind: "tasks",
+    to: `/tasks?taskId=${hit.taskId}`,
+  }));
+  const sessions: CommandItem[] = response.sessions.map((hit) => ({
+    id: `search-session-${hit.sessionId}`,
+    label: `${hit.agentName} · ${hit.harness}`,
+    group: "搜索",
+    keywords: `session 会话 ${hit.roomName} ${hit.agentName} ${hit.harness}`,
+    snippet: hit.snippet,
+    detail: `${hit.roomName} · ${formatSearchTime(hit.lastUsedAt ?? hit.createdAt)}`,
+    searchKind: "sessions",
+    to: `/sessions?sessionId=${hit.sessionId}`,
+  }));
+  return [...messages, ...tasks, ...sessions];
 }
 
 export interface CommandEntities {
@@ -22,6 +127,7 @@ export interface CommandEntities {
 }
 
 const GROUP_ORDER: readonly CommandGroup[] = [
+  "搜索",
   "动作",
   "页面",
   "房间",
