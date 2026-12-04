@@ -168,6 +168,8 @@ describe("AgentBuilderPage 聊天区", () => {
     expect(apiMock.builderChat).toHaveBeenCalledWith({
       messages: [{ role: "user", content: SUGGESTIONS[0] }],
       assistantModelConfig: null,
+      assistantHarness: "zcode",
+      assistantCustomHarnessId: null,
     });
   });
 
@@ -256,10 +258,9 @@ describe("AgentBuilderPage 草稿区", () => {
     apiMock.providersList.mockResolvedValue([provider()]);
     renderPage();
 
-    const harnessSelect = screen
-      .getAllByRole("combobox")
-      .find((element) => (element as HTMLSelectElement).value === "zcode");
-    expect(harnessSelect).toBeDefined();
+    const harnessSelect = screen.getByRole("combobox", {
+      name: "选择智能体 harness",
+    });
 
     fireEvent.change(harnessSelect as HTMLSelectElement, {
       target: { value: "acp" },
@@ -267,11 +268,41 @@ describe("AgentBuilderPage 草稿区", () => {
 
     expect(await screen.findByText("自定义 ACP agent")).toBeTruthy();
     expect(screen.getByText("模型供应商（可选）")).toBeTruthy();
-    expect(
-      await screen.findByRole("option", { name: "Claude ACP（claude）" }),
-    ).toBeTruthy();
-    expect(
-      await screen.findByRole("option", { name: "Claude Pro（Anthropic 兼容）" }),
-    ).toBeTruthy();
+    const agentOption = await screen.findByRole("option", {
+      name: "Claude ACP（claude）",
+    });
+    expect((agentOption as HTMLOptionElement).value).toBe("5");
+    const providerOption = await screen.findByRole("option", {
+      name: "Claude Pro（Anthropic 兼容）",
+    });
+    expect((providerOption as HTMLOptionElement).value).toBe("7");
+  });
+
+  it("助手 harness 切到 ACP 后可选择 ACP agent 与供应商", async () => {
+    apiMock.customList.mockResolvedValue([customHarness()]);
+    apiMock.providersList.mockResolvedValue([provider()]);
+    renderPage();
+
+    const assistantHarness = screen.getByRole("combobox", {
+      name: "选择助手 harness",
+    }) as HTMLSelectElement;
+    fireEvent.change(assistantHarness, { target: { value: "acp" } });
+
+    expect(await screen.findByText("自定义 ACP agent")).toBeTruthy();
+    const agentSelect = screen.getByRole("combobox", {
+      name: "选择助手 ACP agent",
+    }) as HTMLSelectElement;
+    const agentOption = await screen.findByRole("option", {
+      name: "Claude ACP（claude）",
+    });
+    expect((agentOption as HTMLOptionElement).value).toBe("5");
+    fireEvent.change(agentSelect, { target: { value: "5" } });
+    expect(agentSelect.value).toBe("5");
+
+    screen.getByRole("combobox", { name: "选择助手模型供应商" });
+    const providerOption = await screen.findByRole("option", {
+      name: "Claude Pro（Anthropic 兼容）",
+    });
+    expect((providerOption as HTMLOptionElement).value).toBe("7");
   });
 });

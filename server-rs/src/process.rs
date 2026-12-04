@@ -327,27 +327,39 @@ fn unix_extra_paths() -> Vec<PathBuf> {
     ];
     if let Some(home) = std::env::var_os("HOME") {
         let home = PathBuf::from(home);
-        dirs.push(home.join(".local").join("bin"));
-        dirs.push(home.join(".cargo").join("bin"));
+        for relative in [
+            ".local/bin",
+            ".cargo/bin",
+            ".bun/bin",
+            ".volta/bin",
+            ".npm-global/bin",
+            ".local/share/pnpm",
+        ] {
+            dirs.push(relative.split('/').fold(home.clone(), |path, segment| path.join(segment)));
+        }
     }
     dirs
 }
 
+/// shell 输出标记：rc 脚本可能打印提示或加载日志，只取标记之间的 PATH。
+#[cfg(any(unix, test))]
+const SHELL_PATH_BEGIN: &str = "__MOON_PATH_BEGIN__";
+#[cfg(any(unix, test))]
+const SHELL_PATH_END: &str = "__MOON_PATH_END__";
+
 /// 读取登录 shell 导出的 PATH；2 秒超时，失败静默。
 ///
 /// 直接 `output()` 在 rc 脚本卡住时会拖住启动，因此轮询 `try_wait`
-/// 并按超时终止。只接受单行、非空、含路径分隔符的结果。
+/// 并按超时终止。
 #[cfg(unix)]
-fn login_shell_path() -> Option<String> {
+fn read_shell_path(shell: &str, flag: &str) -> Option<String> {
     use std::io::Read;
     use std::time::{Duration, Instant};
 
-    let shell = std::env::var("SHELL").ok()?;
-    if shell.trim().is_empty() {
-        return None;
-    }
-    let mut child = std::process::Command::new(&shell)
-        .args(["-lc", "printf %s \"$PATH\""])
+    let script = format!("printf '{SHELL_PATH_BEGIN}%s{SHELL_PATH_END}' \"$PATH\"");
+    let mut child = std::process::Command::new(shell)
+        .arg(flag)
+        .arg(&script)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
@@ -370,12 +382,75 @@ fn login_shell_path() -> Option<String> {
 
     let mut output = String::new();
     child.stdout.take()?.read_to_string(&mut output).ok()?;
-    let trimmed = output.trim();
-    if trimmed.is_empty() || trimmed.contains('\n') || !trimmed.contains('/') {
-        None
-    } else {
-        Some(trimmed.to_string())
+    parse_shell_path_output(&output)
+}
+
+/// 提取标记之间的 PATH；缺失标记或非法内容返回 `None`。
+#[cfg(any(unix, test))]
+fn parse_shell_path_output(output: &str) -> Option<String> {
+    let begin = output.find(SHELL_PATH_BEGIN)?;
+    let rest = &output[begin + SHELL_PATH_BEGIN.len()..];
+    let end = rest.find(SHELL_PATH_END)?;
+    let value = rest[..end].trim();
+    (!value.is_empty() && value.contains('/')).then(|| value.to_string())
+}
+
+/// PATH 中是否已有给定命令文件；只检查文件存在，不执行命令。
+#[cfg(any(unix, test))]
+fn path_has_command(value: &str, names: &[&str]) -> bool {
+    std::env::split_paths(value).any(|directory| {
+        names
+            .iter()
+            .any(|name| directory.join(name).is_file())
+    })
+}
+
+/// 合并多次 shell 读取结果：按出现顺序去重。
+#[cfg(any(unix, test))]
+fn merge_shell_paths(values: impl IntoIterator<Item = Option<String>>) -> Option<String> {
+    let mut ordered: Vec<PathBuf> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for value in values.into_iter().flatten() {
+        for directory in std::env::split_paths(&value) {
+            let key = normalize_path_key(&directory);
+            if !key.is_empty() && !seen.contains(&key) {
+                seen.push(key);
+                ordered.push(directory);
+            }
+        }
     }
+    if ordered.is_empty() {
+        return None;
+    }
+    std::env::join_paths(ordered)
+        .ok()
+        .map(|value| value.to_string_lossy().into_owned())
+}
+
+/// 读取登录 shell PATH：`-lc` 缺 node/npx 时再读 `-ilc`，覆盖 nvm/volta
+/// 等写在交互 rc 中的目录。
+#[cfg(unix)]
+fn login_shell_path() -> Option<String> {
+    let shell = std::env::var("SHELL").ok()?;
+    if shell.trim().is_empty() {
+        return None;
+    }
+    login_shell_path_with(|flag| read_shell_path(&shell, flag))
+}
+
+/// 注入式编排：测试用假读取器覆盖真实 shell。
+#[cfg(any(unix, test))]
+fn login_shell_path_with(mut read: impl FnMut(&str) -> Option<String>) -> Option<String> {
+    let login = read("-lc");
+    let needs_interactive = login
+        .as_deref()
+        .is_none_or(|path| !path_has_command(path, &["node", "npx"]));
+    let interactive = if needs_interactive {
+        read("-ilc")
+    } else {
+        None
+    };
+    merge_shell_paths([login, interactive])
 }
 
 #[cfg(test)]
@@ -428,6 +503,142 @@ mod tests {
         assert!(dirs.contains(&PathBuf::from("/opt/homebrew/bin")));
         assert!(dirs.contains(&PathBuf::from("/usr/local/bin")));
         assert!(dirs.contains(&PathBuf::from("/usr/bin")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_extra_paths_include_package_manager_bins() {
+        let dirs = unix_extra_paths();
+        for expected in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
+            assert!(
+                dirs.contains(&PathBuf::from(expected)),
+                "缺少 {expected}：{dirs:?}"
+            );
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            let home = PathBuf::from(home);
+            for relative in [
+                ".local/bin",
+                ".cargo/bin",
+                ".bun/bin",
+                ".volta/bin",
+                ".npm-global/bin",
+                ".local/share/pnpm",
+            ] {
+                let expected = relative
+                    .split('/')
+                    .fold(home.clone(), |path, segment| path.join(segment));
+                assert!(dirs.contains(&expected), "缺少 {expected:?}：{dirs:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn parse_shell_path_output_ignores_rc_noise() {
+        let output =
+            "welcome to zsh\n__MOON_PATH_BEGIN__/usr/local/bin:/usr/bin__MOON_PATH_END__\n";
+        assert_eq!(
+            parse_shell_path_output(output).as_deref(),
+            Some("/usr/local/bin:/usr/bin")
+        );
+        assert_eq!(parse_shell_path_output("no markers"), None);
+        assert_eq!(
+            parse_shell_path_output("__MOON_PATH_BEGIN____MOON_PATH_END__"),
+            None
+        );
+    }
+
+    #[test]
+    fn path_has_command_detects_node_and_npx() {
+        let dir = std::env::temp_dir().join(format!("moon-path-command-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("node"), b"stub").unwrap();
+        let value = dir.to_string_lossy().into_owned();
+        assert!(path_has_command(&value, &["node"]));
+        assert!(!path_has_command(&value, &["npx"]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn login_shell_path_falls_back_to_interactive_shell() {
+        let root = std::env::temp_dir().join(format!("moon-login-fallback-{}", std::process::id()));
+        let login_dir = root.join("login");
+        let interactive_dir = root.join("interactive");
+        std::fs::create_dir_all(&login_dir).unwrap();
+        std::fs::create_dir_all(&interactive_dir).unwrap();
+        let login = login_dir.to_string_lossy().into_owned();
+        let interactive = interactive_dir.to_string_lossy().into_owned();
+
+        let mut calls = Vec::new();
+        let merged = login_shell_path_with(|flag| {
+            calls.push(flag.to_string());
+            match flag {
+                "-lc" => Some(login.clone()),
+                "-ilc" => Some(interactive.clone()),
+                _ => None,
+            }
+        })
+        .expect("两次读取应合并出 PATH");
+
+        assert_eq!(calls, vec!["-lc".to_string(), "-ilc".to_string()]);
+        let dirs: Vec<String> = std::env::split_paths(&merged)
+            .map(|dir| dir.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(dirs, vec![login, interactive]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn login_shell_path_merges_without_duplicates() {
+        let root = std::env::temp_dir().join(format!("moon-login-merge-{}", std::process::id()));
+        let first = root.join("first");
+        let second = root.join("second");
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::create_dir_all(&second).unwrap();
+        let first = first.to_string_lossy().into_owned();
+        let second = second.to_string_lossy().into_owned();
+        let login = std::env::join_paths([first.as_str(), second.as_str()])
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let interactive = std::env::join_paths([second.as_str(), first.as_str()])
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+
+        let merged = login_shell_path_with(|flag| match flag {
+            "-lc" => Some(login.clone()),
+            "-ilc" => Some(interactive.clone()),
+            _ => None,
+        })
+        .expect("两个 shell 结果应合并出 PATH");
+
+        let dirs: Vec<String> = std::env::split_paths(&merged)
+            .map(|dir| dir.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(dirs, vec![first, second]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn login_shell_path_skips_interactive_when_node_present() {
+        let dir = std::env::temp_dir().join(format!("moon-login-node-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("node"), b"stub").unwrap();
+        let value = dir.to_string_lossy().into_owned();
+
+        let mut calls = Vec::new();
+        let merged = login_shell_path_with(|flag| {
+            calls.push(flag.to_string());
+            Some(value.clone())
+        })
+        .expect("登录 shell 结果应可用");
+
+        assert_eq!(calls, vec!["-lc".to_string()]);
+        assert_eq!(merged, value);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// 生产代码必须经 `process::command` 创建子进程；测试模块允许直接构造。

@@ -11,6 +11,7 @@ function payload(): AcpRegistryPayload {
         version: "1.0.0",
         summary: "",
         npx: { package: "demo@1.0.0", args: [] },
+        platformBinary: null,
         windowsBinary: null,
       },
     ],

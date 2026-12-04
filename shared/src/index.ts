@@ -88,6 +88,10 @@ export interface AgentBuilderChatRequest {
   messages: AgentBuilderMessage[];
   /** 助手自身使用的模型配置；省略或 null 表示使用 harness 默认模型。 */
   assistantModelConfig?: ModelConfig | null;
+  /** 驱动创建助手的 harness；省略按 zcode，只支持 zcode/codex/acp。 */
+  assistantHarness?: HarnessKind;
+  /** assistantHarness 为 acp 时必填：注册表条目 id。 */
+  assistantCustomHarnessId?: number | null;
 }
 
 /** 创建助手单轮运行的元数据；不落库，只随响应展示。 */

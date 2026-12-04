@@ -23,6 +23,7 @@ function agent(overrides: Partial<AcpRegistryAgent>): AcpRegistryAgent {
     version: "1.0.0",
     summary: "",
     npx: null,
+    platformBinary: null,
     windowsBinary: null,
     ...overrides,
   };
@@ -147,6 +148,34 @@ describe("acpRegistryCatalog", () => {
     );
     expect(linux.command).toBe("");
     expect(linux.notice).toContain("暂未提供本平台预设");
+  });
+
+  it("registry 预设：当前平台二进制优先于 Windows 二进制", () => {
+    const agentWithBoth = agent({
+      id: "opencode",
+      name: "OpenCode",
+      version: "2.2.6",
+      platformBinary: { cmd: "./opencode-mac", args: ["acp"] },
+      windowsBinary: { cmd: "./opencode.exe", args: ["acp"] },
+    });
+
+    expect(registryPresetValues(agentWithBoth, "Macintosh")).toEqual({
+      name: "OpenCode",
+      command: "opencode-mac",
+      argsText: "acp",
+      notice: null,
+    });
+    // Windows 后端只返回 windows-x86_64 作为 platformBinary；旧字段仍兼容。
+    expect(
+      registryPresetValues(
+        agent({
+          id: "win-only",
+          name: "WinOnly",
+          windowsBinary: { cmd: "./win.exe", args: [] },
+        }),
+        "Windows NT 10.0",
+      ).command,
+    ).toBe("win");
   });
 
   it("条目版本状态：可更新 / 已是最新 / 未锁版本 / 未知包 / 非 npx", () => {

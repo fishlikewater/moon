@@ -38,38 +38,67 @@ pub struct ResolvedCodexCommand {
 }
 
 /// 安装目录下的候选文件名（App Paths 给出的目录内按序尝试）。
+#[cfg(windows)]
 const CODEX_RELATIVE_PATHS: &[&str] = &["codex.exe"];
+#[cfg(not(windows))]
+const CODEX_RELATIVE_PATHS: &[&str] = &["codex"];
 /// PATH 上的 codex CLI 命令名。
 const CODEX_PATH_NAMES: &[&str] = &["codex"];
 
-/// 定位 codex：显式配置 → App Paths → PATH → 厂商默认安装位置。
+/// 定位 codex：显式配置 → Windows App Paths → PATH → 平台默认安装位置。
 pub fn locate_codex_program(configured_bin: Option<&str>) -> super::locate::LocatedProgram {
     let explicit = normalize_bin(configured_bin)
         .or_else(|| normalize_bin(std::env::var("MOON_CODEX_BIN").ok().as_deref()));
-    let vendor_defaults: Vec<PathBuf> = vendor_default_codex_bin().into_iter().collect();
+    let vendor_defaults = codex_vendor_defaults();
     super::locate::locate_program(&super::locate::LocateRequest {
         explicit: explicit.as_deref(),
         protocol: None,
         uninstall_prefix: None,
-        app_paths_exe: Some("codex.exe"),
+        app_paths_exe: cfg!(windows).then_some("codex.exe"),
         directory_candidates: CODEX_RELATIVE_PATHS,
         path_names: CODEX_PATH_NAMES,
         vendor_defaults: &vendor_defaults,
     })
 }
 
-/// 厂商固定布局：`%LOCALAPPDATA%\OpenAI\Codex\bin\codex.exe`；仅作为最后兜底。
-fn vendor_default_codex_bin() -> Option<PathBuf> {
-    let local_app_data = std::env::var("LOCALAPPDATA")
-        .ok()
-        .filter(|value| !value.trim().is_empty())?;
-    Some(
-        Path::new(&local_app_data)
-            .join("OpenAI")
-            .join("Codex")
-            .join("bin")
-            .join("codex.exe"),
-    )
+fn codex_vendor_defaults() -> Vec<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let local_app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    codex_vendor_candidates(home.as_deref(), local_app_data.as_deref())
+}
+
+/// 平台默认安装位置：Windows 用厂商布局；macOS/Linux 检查固定 bin 目录，
+/// 不枚举 nvm/fnm 版本目录（由登录 shell PATH 合并覆盖）。
+fn codex_vendor_candidates(
+    home: Option<&Path>,
+    local_app_data: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    #[cfg(windows)]
+    {
+        let _ = home;
+        if let Some(base) = local_app_data {
+            candidates.push(
+                base.join("OpenAI")
+                    .join("Codex")
+                    .join("bin")
+                    .join("codex.exe"),
+            );
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = local_app_data;
+        for directory in ["/opt/homebrew/bin", "/usr/local/bin"] {
+            candidates.push(PathBuf::from(directory).join("codex"));
+        }
+        if let Some(home) = home {
+            for relative in [".local/bin", ".bun/bin", ".volta/bin", ".npm-global/bin"] {
+                candidates.push(home.join(relative).join("codex"));
+            }
+        }
+    }
+    candidates
 }
 
 /// 解析 codex 可执行文件（脚本时自动选择 node 作为 runner）。
@@ -673,4 +702,73 @@ async fn terminate(child: &mut tokio::process::Child) {
     // 与 ACP/app-server 共用进程树终止：Unix 按进程组，Windows 按树。
     crate::process::terminate_tree(child).await;
     let _ = child.wait().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn normalized(path: &Path) -> String {
+        path.to_string_lossy().replace('\\', "/")
+    }
+
+    #[test]
+    fn vendor_candidates_cover_platform_layouts() {
+        let candidates = codex_vendor_candidates(
+            Some(Path::new("/Users/moon")),
+            Some(Path::new("C:\\Users\\Moon\\AppData\\Local")),
+        );
+        let shown: Vec<String> = candidates.iter().map(|path| normalized(path)).collect();
+
+        #[cfg(windows)]
+        assert_eq!(
+            shown,
+            vec!["C:/Users/Moon/AppData/Local/OpenAI/Codex/bin/codex.exe".to_string()]
+        );
+        #[cfg(not(windows))]
+        for expected in [
+            "/opt/homebrew/bin/codex",
+            "/usr/local/bin/codex",
+            "/Users/moon/.local/bin/codex",
+            "/Users/moon/.bun/bin/codex",
+            "/Users/moon/.volta/bin/codex",
+            "/Users/moon/.npm-global/bin/codex",
+        ] {
+            assert!(
+                shown.iter().any(|path| path == expected),
+                "缺少 {expected}：{shown:?}"
+            );
+        }
+    }
+
+    /// PATH/显式命中时厂商候选不会被消费，其余情况必须出现在 searched 中，
+    /// 否则 `locate_codex_program` 的平台默认位置被摘掉也不会被发现。
+    #[cfg(not(windows))]
+    #[test]
+    fn unix_locate_consumes_vendor_candidates() {
+        use crate::adapters::locate::LocateSource;
+
+        let located = locate_codex_program(None);
+        if matches!(located.source, LocateSource::Configured | LocateSource::Path) {
+            return;
+        }
+        if located.source == LocateSource::VendorDefault {
+            assert_eq!(
+                located.searched.last(),
+                Some(&format!("vendor_default:{}", located.program))
+            );
+            return;
+        }
+
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let local_app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+        for candidate in codex_vendor_candidates(home.as_deref(), local_app_data.as_deref()) {
+            let entry = format!("vendor_default:{}", candidate.display());
+            assert!(
+                located.searched.contains(&entry),
+                "缺少厂商候选 {entry}：{:?}",
+                located.searched
+            );
+        }
+    }
 }

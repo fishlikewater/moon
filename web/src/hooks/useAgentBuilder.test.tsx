@@ -175,6 +175,8 @@ describe("useAgentBuilder send", () => {
         providerId: "openai",
         reasoningLevel: "high",
       },
+      assistantHarness: "zcode",
+      assistantCustomHarnessId: null,
     });
     expect(result.current.conversation).toHaveLength(2);
     expect(result.current.conversation[0]).toEqual({
@@ -728,6 +730,96 @@ describe("useAgentBuilder changeAssistantModel", () => {
       JSON.parse(
         window.localStorage.getItem(ASSISTANT_STORAGE_KEY) ?? "null",
       ),
-    ).toEqual({ modelKey: "", reasoningLevel: "" });
+    ).toEqual({
+      modelKey: "",
+      reasoningLevel: "",
+      harness: "zcode",
+      customHarnessId: "",
+      apiProviderId: "",
+    });
+  });
+
+  it("切换助手 harness 会重载对应目录并随请求提交", async () => {
+    const codexCatalog = catalog([modelOption({ key: "codex:gpt-5" })]);
+    codexCatalog.harness = "codex";
+    apiMock.harnessModels.mockImplementation((harness: string) =>
+      Promise.resolve(harness === "codex" ? codexCatalog : catalog()),
+    );
+
+    const { result } = renderHook(() => useAgentBuilder());
+    await waitForLoads(result);
+    expect(apiMock.harnessModels).toHaveBeenCalledWith("zcode");
+
+    act(() => result.current.changeAssistantHarness("codex"));
+    await waitFor(() => {
+      expect(apiMock.harnessModels).toHaveBeenCalledWith("codex");
+      expect(result.current.assistantCatalog?.harness).toBe("codex");
+    });
+
+    apiMock.builderChat.mockResolvedValue({
+      reply: "已整理",
+      draft: null,
+      notes: [],
+      run: {
+        status: "completed",
+        model: null,
+        durationMs: 1,
+        tokenCount: null,
+        toolCallCount: null,
+        contextSize: null,
+      },
+    });
+    await act(async () => {
+      await result.current.send("做一个评审员");
+    });
+
+    expect(apiMock.builderChat).toHaveBeenCalledWith(
+      expect.objectContaining({
+        assistantHarness: "codex",
+        assistantCustomHarnessId: null,
+      }),
+    );
+  });
+
+  it("ACP 助手不加载模型目录并提交注册表条目与供应商", async () => {
+    apiMock.customList.mockResolvedValue([customHarness({ id: 5 })]);
+    const { result } = renderHook(() => useAgentBuilder());
+    await waitForLoads(result);
+
+    act(() => result.current.changeAssistantHarness("acp"));
+    await waitFor(() => {
+      expect(result.current.assistantHarness).toBe("acp");
+      expect(result.current.assistantCatalog).toBeNull();
+    });
+    expect(apiMock.harnessModels).not.toHaveBeenCalledWith("acp");
+
+    act(() => result.current.changeAssistantCustomHarness("5"));
+    act(() => result.current.changeAssistantApiProvider("7"));
+    expect(result.current.assistantModelConfig).toEqual({ apiProviderId: 7 });
+
+    apiMock.builderChat.mockResolvedValue({
+      reply: "已整理",
+      draft: null,
+      notes: [],
+      run: {
+        status: "completed",
+        model: null,
+        durationMs: 1,
+        tokenCount: null,
+        toolCallCount: null,
+        contextSize: null,
+      },
+    });
+    await act(async () => {
+      await result.current.send("做一个评审员");
+    });
+
+    expect(apiMock.builderChat).toHaveBeenCalledWith(
+      expect.objectContaining({
+        assistantHarness: "acp",
+        assistantCustomHarnessId: 5,
+        assistantModelConfig: { apiProviderId: 7 },
+      }),
+    );
   });
 });

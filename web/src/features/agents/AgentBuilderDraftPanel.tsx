@@ -30,6 +30,12 @@ export function AgentBuilderDraftPanel({
     assistantModel,
     assistantCatalogLoading,
     assistantCatalogError,
+    assistantHarness,
+    changeAssistantHarness,
+    assistantCustomHarnessId,
+    changeAssistantCustomHarness,
+    assistantApiProviderId,
+    changeAssistantApiProvider,
     customHarnesses,
     providers,
     draftProviderOptions,
@@ -68,50 +74,119 @@ export function AgentBuilderDraftPanel({
         </div>
         <div className="builder-assistant-config">
           <label className="field builder-config-field">
-            <span className="field-label">模型</span>
+            <span className="field-label">harness</span>
             <select
-              value={assistantModelKey}
-              onChange={(event) => changeAssistantModel(event.target.value)}
-              disabled={assistantCatalogLoading}
+              value={assistantHarness}
+              aria-label="选择助手 harness"
+              onChange={(event) =>
+                changeAssistantHarness(event.target.value)
+              }
             >
-              <option value="">ZCode 默认模型</option>
-              {assistantGroups.map((group) => (
-                <optgroup key={group.providerId} label={group.providerName}>
-                  {group.models.map((option) => (
-                    <option key={option.key} value={option.key}>
-                      {option.modelId}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
+              <option value="zcode">zcode</option>
+              <option value="codex">codex</option>
+              <option value="acp">ACP</option>
             </select>
-            {assistantCatalogError !== null && (
-              <span className="field-error" role="alert">
-                {assistantCatalogError}
-              </span>
-            )}
           </label>
 
-          <label className="field builder-config-field">
-            <span className="field-label">思考等级</span>
-            <select
-              value={assistantReasoningLevel}
-              onChange={(event) =>
-                setAssistantReasoningLevel(event.target.value)
-              }
-              disabled={
-                assistantModel === null ||
-                assistantReasoningLevels.length === 0
-              }
-            >
-              <option value="">模型默认</option>
-              {assistantReasoningLevels.map((level) => (
-                <option key={level} value={level}>
-                  {level}
-                </option>
-              ))}
-            </select>
-          </label>
+          {assistantHarness === "acp" ? (
+            <>
+              <label className="field builder-config-field">
+                <span className="field-label">自定义 ACP agent</span>
+                <select
+                  value={assistantCustomHarnessId}
+                  onChange={(event) =>
+                    changeAssistantCustomHarness(event.target.value)
+                  }
+                  aria-label="选择助手 ACP agent"
+                >
+                  <option value="">选择已注册的 ACP agent…</option>
+                  {customHarnesses.map((item) => (
+                    <option key={item.id} value={String(item.id)}>
+                      {item.name}（{item.command}）
+                    </option>
+                  ))}
+                </select>
+                {customHarnesses.length === 0 && (
+                  <span className="field-hint">
+                    注册表为空：请前往 <Link to="/harnesses">Harness 页面</Link>{" "}
+                    注册。
+                  </span>
+                )}
+              </label>
+
+              <label className="field builder-config-field">
+                <span className="field-label">模型供应商（可选）</span>
+                <select
+                  value={assistantApiProviderId}
+                  onChange={(event) =>
+                    changeAssistantApiProvider(event.target.value)
+                  }
+                  aria-label="选择助手模型供应商"
+                >
+                  <option value="">不绑定供应商…</option>
+                  {providers
+                    .filter((provider) => provider.enabled)
+                    .map((item) => (
+                      <option key={item.id} value={String(item.id)}>
+                        {item.name}（
+                        {item.protocol === "anthropic"
+                          ? "Anthropic 兼容"
+                          : "OpenAI 兼容"}
+                        ）
+                      </option>
+                    ))}
+                </select>
+              </label>
+            </>
+          ) : (
+            <>
+              <label className="field builder-config-field">
+                <span className="field-label">模型</span>
+                <select
+                  value={assistantModelKey}
+                  onChange={(event) => changeAssistantModel(event.target.value)}
+                  disabled={assistantCatalogLoading}
+                >
+                  <option value="">{assistantHarness} 默认模型</option>
+                  {assistantGroups.map((group) => (
+                    <optgroup key={group.providerId} label={group.providerName}>
+                      {group.models.map((option) => (
+                        <option key={option.key} value={option.key}>
+                          {option.modelId}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+                {assistantCatalogError !== null && (
+                  <span className="field-error" role="alert">
+                    {assistantCatalogError}
+                  </span>
+                )}
+              </label>
+
+              <label className="field builder-config-field">
+                <span className="field-label">思考等级</span>
+                <select
+                  value={assistantReasoningLevel}
+                  onChange={(event) =>
+                    setAssistantReasoningLevel(event.target.value)
+                  }
+                  disabled={
+                    assistantModel === null ||
+                    assistantReasoningLevels.length === 0
+                  }
+                >
+                  <option value="">模型默认</option>
+                  {assistantReasoningLevels.map((level) => (
+                    <option key={level} value={level}>
+                      {level}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </>
+          )}
         </div>
       </div>
 
@@ -170,6 +245,7 @@ export function AgentBuilderDraftPanel({
           <span className="field-label">harness</span>
           <select
             value={draft.harness}
+            aria-label="选择智能体 harness"
             onChange={(event) =>
               changeDraftHarness(event.target.value as HarnessKind)
             }

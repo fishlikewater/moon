@@ -79,7 +79,11 @@ export function AcpHarnessFormModal({
       .filter((agent) => agent.npx !== null)
       .sort(byName);
     const binaries = registry.payload.agents
-      .filter((agent) => agent.npx === null && agent.windowsBinary !== null)
+      .filter(
+        (agent) =>
+          agent.npx === null &&
+          (agent.platformBinary !== null || agent.windowsBinary !== null),
+      )
       .sort(byName);
     return [...npx, ...binaries];
   }, [registry]);

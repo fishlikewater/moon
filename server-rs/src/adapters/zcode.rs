@@ -193,21 +193,72 @@ pub struct ResolvedZcodeCommand {
     pub searched: Vec<String>,
 }
 
-/// 定位 zcode 脚本或 CLI：显式配置 → 协议处理器 → 卸载注册表 → App Paths → PATH。
+/// 定位 zcode 脚本或 CLI：显式配置 → Windows 安装器元数据 → PATH → 厂商默认。
 ///
-/// 不做目录猜测：安装器写入的注册表元数据优先，最后才回退到 PATH。
+/// macOS 没有注册表来源，厂商默认是 `/Applications/ZCode.app` 与
+/// `~/Applications/ZCode.app` 内的固定脚本路径。
 pub fn locate_zcode_program(configured_bin: Option<&str>) -> super::locate::LocatedProgram {
     let explicit = normalize_bin(configured_bin)
-        .or_else(|| normalize_bin(std::env::var("MOON_ZCODE_BIN").ok().as_deref()));
+        .or_else(|| normalize_bin(std::env::var("MOON_ZCODE_BIN").ok().as_deref()))
+        .map(expand_app_bundle);
+    let vendor_defaults = zcode_vendor_defaults();
     super::locate::locate_program(&super::locate::LocateRequest {
         explicit: explicit.as_deref(),
-        protocol: Some("zcode"),
-        uninstall_prefix: Some("ZCode"),
-        app_paths_exe: Some("ZCode.exe"),
+        protocol: cfg!(windows).then_some("zcode"),
+        uninstall_prefix: cfg!(windows).then_some("ZCode"),
+        app_paths_exe: cfg!(windows).then_some("ZCode.exe"),
         directory_candidates: ZCODE_SCRIPT_RELATIVE_PATHS,
         path_names: ZCODE_PATH_NAMES,
-        vendor_defaults: &[],
+        vendor_defaults: &vendor_defaults,
     })
+}
+
+/// macOS 用户可能在设置里直接填 `ZCode.app` 目录；展开为 bundle 内的固定脚本。
+fn expand_app_bundle(value: String) -> String {
+    if value.to_ascii_lowercase().ends_with(".app") {
+        let script = Path::new(&value)
+            .join("Contents")
+            .join("Resources")
+            .join("glm")
+            .join("zcode.cjs");
+        if script.is_file() {
+            return script.to_string_lossy().into_owned();
+        }
+    }
+    value
+}
+
+/// macOS 厂商默认脚本；其它平台没有固定路径。
+fn zcode_vendor_defaults() -> Vec<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        macos_bundle_candidates(home.as_deref())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Vec::new()
+    }
+}
+
+/// ZCode.app 的固定 CLI 脚本位置；与 Windows 安装目录的
+/// `resources/glm/zcode.cjs` 对称。只检查固定路径，不枚举目录。
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn macos_bundle_candidates(home: Option<&Path>) -> Vec<PathBuf> {
+    let mut roots = vec![PathBuf::from("/Applications")];
+    if let Some(home) = home {
+        roots.push(home.join("Applications"));
+    }
+    roots
+        .into_iter()
+        .map(|root| {
+            root.join("ZCode.app")
+                .join("Contents")
+                .join("Resources")
+                .join("glm")
+                .join("zcode.cjs")
+        })
+        .collect()
 }
 
 /// 解析 zcode 可执行文件（脚本时自动选择 node / ZCode.exe 作为 runner）。
@@ -229,7 +280,7 @@ fn command_for(bin: &str) -> ResolvedZcodeCommand {
         if runner
             .rsplit(['/', '\\'])
             .next()
-            .is_some_and(|name| name.eq_ignore_ascii_case("zcode.exe"))
+            .is_some_and(is_electron_runner)
         {
             env.push(("ELECTRON_RUN_AS_NODE".to_string(), "1".to_string()));
         }
@@ -248,10 +299,22 @@ fn command_for(bin: &str) -> ResolvedZcodeCommand {
     }
 }
 
+/// Electron 主程序文件名：Windows `ZCode.exe`，macOS `ZCode`（无扩展名）。
+fn is_electron_runner(name: &str) -> bool {
+    matches!(name.to_ascii_lowercase().as_str(), "zcode.exe" | "zcode")
+}
+
 fn derive_zcode_exe(bin: &str) -> Option<String> {
     let root = Path::new(bin).parent()?.parent()?.parent()?;
-    let candidate = root.join("ZCode.exe");
-    candidate.is_file().then(|| candidate.to_string_lossy().into_owned())
+    let windows = root.join("ZCode.exe");
+    if windows.is_file() {
+        return Some(windows.to_string_lossy().into_owned());
+    }
+    // macOS：.../ZCode.app/Contents/Resources/glm/zcode.cjs 的 runner 在
+    // Contents/MacOS/<bundle 名>。
+    let app_name = root.parent()?.file_stem()?;
+    let macos = root.join("MacOS").join(app_name);
+    macos.is_file().then(|| macos.to_string_lossy().into_owned())
 }
 
 /// 把房间权限模式映射为 zcode `--mode`；未传时保持 CLI 默认（yolo）。
@@ -782,7 +845,11 @@ async fn terminate(child: &mut tokio::process::Child) {
 
 #[cfg(test)]
 mod tests {
-    use super::spawn_error_message;
+    use super::*;
+
+    fn normalized(path: &Path) -> String {
+        path.to_string_lossy().replace('\\', "/")
+    }
 
     #[test]
     fn spawn_failure_lists_attempted_sources() {
@@ -809,5 +876,140 @@ mod tests {
         let message = spawn_error_message(&error, "zcode", &[]);
         assert!(message.contains("没有权限执行 zcode"), "{message}");
         assert!(!message.contains("已尝试"), "{message}");
+    }
+
+    #[test]
+    fn macos_bundle_candidates_build_fixed_paths() {
+        let candidates = macos_bundle_candidates(Some(Path::new("/Users/moon")));
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(
+            normalized(&candidates[0]),
+            "/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs"
+        );
+        assert_eq!(
+            normalized(&candidates[1]),
+            "/Users/moon/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs"
+        );
+    }
+
+    /// macOS 上 bundle 候选必须进入 locate 的 searched；PATH 已命中时跳过。
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_locate_consumes_bundle_candidates() {
+        use crate::adapters::locate::LocateSource;
+
+        let located = locate_zcode_program(None);
+        if matches!(located.source, LocateSource::Configured | LocateSource::Path) {
+            return;
+        }
+        if located.source == LocateSource::VendorDefault {
+            assert_eq!(
+                located.searched.last(),
+                Some(&format!("vendor_default:{}", located.program))
+            );
+            return;
+        }
+
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        for candidate in macos_bundle_candidates(home.as_deref()) {
+            let entry = format!("vendor_default:{}", candidate.display());
+            assert!(
+                located.searched.contains(&entry),
+                "缺少 bundle 候选 {entry}：{:?}",
+                located.searched
+            );
+        }
+    }
+
+    #[test]
+    fn configured_app_bundle_expands_to_bundled_script() {
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = dir.path().join("ZCode.app");
+        let script = bundle.join("Contents/Resources/glm/zcode.cjs");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::write(&script, b"stub").unwrap();
+
+        assert_eq!(
+            normalized(Path::new(&expand_app_bundle(
+                bundle.to_string_lossy().into_owned()
+            ))),
+            normalized(&script)
+        );
+
+        let plain = dir.path().join("plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        let plain_value = plain.to_string_lossy().into_owned();
+        assert_eq!(expand_app_bundle(plain_value.clone()), plain_value);
+    }
+
+    #[test]
+    fn derive_runner_prefers_windows_exe_then_macos_bundle() {
+        let windows = tempfile::tempdir().unwrap();
+        let windows_script = windows.path().join("ZCode/resources/glm/zcode.cjs");
+        std::fs::create_dir_all(windows_script.parent().unwrap()).unwrap();
+        std::fs::write(&windows_script, b"stub").unwrap();
+        let windows_exe = windows.path().join("ZCode/ZCode.exe");
+        std::fs::write(&windows_exe, b"stub").unwrap();
+        assert_eq!(
+            derive_zcode_exe(&windows_script.to_string_lossy())
+                .map(|value| normalized(Path::new(&value))),
+            Some(normalized(&windows_exe))
+        );
+
+        let macos = tempfile::tempdir().unwrap();
+        let macos_script = macos
+            .path()
+            .join("ZCode.app/Contents/Resources/glm/zcode.cjs");
+        std::fs::create_dir_all(macos_script.parent().unwrap()).unwrap();
+        std::fs::write(&macos_script, b"stub").unwrap();
+        let macos_runner = macos.path().join("ZCode.app/Contents/MacOS/ZCode");
+        std::fs::create_dir_all(macos_runner.parent().unwrap()).unwrap();
+        std::fs::write(&macos_runner, b"stub").unwrap();
+        assert_eq!(
+            derive_zcode_exe(&macos_script.to_string_lossy())
+                .map(|value| normalized(Path::new(&value))),
+            Some(normalized(&macos_runner))
+        );
+    }
+
+    #[test]
+    fn bundled_script_selects_macos_electron_runner() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir
+            .path()
+            .join("ZCode.app/Contents/Resources/glm/zcode.cjs");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::write(&script, b"stub").unwrap();
+        let runner = dir.path().join("ZCode.app/Contents/MacOS/ZCode");
+        std::fs::create_dir_all(runner.parent().unwrap()).unwrap();
+        std::fs::write(&runner, b"stub").unwrap();
+
+        let previous = std::env::var_os("MOON_ZCODE_NODE_BIN");
+        std::env::remove_var("MOON_ZCODE_NODE_BIN");
+        let resolved = command_for(&script.to_string_lossy());
+        if let Some(previous) = previous {
+            std::env::set_var("MOON_ZCODE_NODE_BIN", previous);
+        }
+
+        assert_eq!(Path::new(&resolved.command), runner);
+        assert_eq!(
+            resolved.args_prefix,
+            vec![script.to_string_lossy().into_owned()]
+        );
+        assert!(
+            resolved
+                .env
+                .iter()
+                .any(|(key, value)| key == "ELECTRON_RUN_AS_NODE" && value == "1"),
+            "macOS Electron runner 必须注入 ELECTRON_RUN_AS_NODE：{:?}",
+            resolved.env
+        );
+    }
+
+    #[test]
+    fn electron_runner_is_recognized_on_both_platforms() {
+        assert!(is_electron_runner("ZCode.exe"));
+        assert!(is_electron_runner("ZCode"));
+        assert!(!is_electron_runner("node"));
     }
 }

@@ -122,6 +122,30 @@ impl AcpRegistryService {
 }
 
 fn parse_registry_text(text: &str, fetched_at: i64) -> Result<AcpRegistryPayload, String> {
+    parse_registry_text_with_platform(text, fetched_at, current_platform_binary_key())
+}
+
+/// 当前平台对应的 registry 二进制键；未知平台不预填二进制。
+fn current_platform_binary_key() -> Option<&'static str> {
+    platform_binary_key_for(std::env::consts::OS, std::env::consts::ARCH)
+}
+
+fn platform_binary_key_for(os: &str, arch: &str) -> Option<&'static str> {
+    Some(match (os, arch) {
+        ("windows", "x86_64") => "windows-x86_64",
+        ("macos", "aarch64") => "darwin-aarch64",
+        ("macos", "x86_64") => "darwin-x86_64",
+        ("linux", "x86_64") => "linux-x86_64",
+        ("linux", "aarch64") => "linux-aarch64",
+        _ => return None,
+    })
+}
+
+fn parse_registry_text_with_platform(
+    text: &str,
+    fetched_at: i64,
+    platform_key: Option<&str>,
+) -> Result<AcpRegistryPayload, String> {
     let raw: RawRegistry =
         serde_json::from_str(text).map_err(|error| format!("registry JSON 解析失败：{error}"))?;
     let agents: Vec<AcpRegistryAgent> = raw
@@ -135,6 +159,7 @@ fn parse_registry_text(text: &str, fetched_at: i64) -> Result<AcpRegistryPayload
                 version,
                 description,
                 npx,
+                platform_binary,
                 windows_binary,
                 distribution,
             } = agent;
@@ -145,6 +170,14 @@ fn parse_registry_text(text: &str, fetched_at: i64) -> Result<AcpRegistryPayload
                     .and_then(|d| d.binary.as_ref())
                     .and_then(|binary| binary.get("windows-x86_64").cloned())
             });
+            let platform_binary = platform_binary.or_else(|| {
+                platform_key.and_then(|key| {
+                    distribution
+                        .as_ref()
+                        .and_then(|d| d.binary.as_ref())
+                        .and_then(|binary| binary.get(key).cloned())
+                })
+            });
             AcpRegistryAgent {
                 name: if name.is_empty() { id.clone() } else { name },
                 id,
@@ -153,6 +186,10 @@ fn parse_registry_text(text: &str, fetched_at: i64) -> Result<AcpRegistryPayload
                 npx: npx.map(|npx| AcpRegistryNpx {
                     package: npx.package,
                     args: npx.args,
+                }),
+                platform_binary: platform_binary.map(|binary| AcpRegistryBinary {
+                    cmd: binary.cmd,
+                    args: binary.args,
                 }),
                 windows_binary: windows_binary.map(|binary| AcpRegistryBinary {
                     cmd: binary.cmd,
@@ -190,6 +227,8 @@ struct RawAgent {
     description: String,
     #[serde(default)]
     npx: Option<RawNpx>,
+    #[serde(default)]
+    platform_binary: Option<RawBinary>,
     #[serde(default)]
     windows_binary: Option<RawBinary>,
     #[serde(default)]
@@ -304,6 +343,54 @@ mod tests {
         assert_eq!(agent.summary, "D");
         assert_eq!(agent.npx.as_ref().unwrap().package, "demo@1.0.0");
         assert_eq!(agent.windows_binary.as_ref().unwrap().cmd, "./demo.exe");
+    }
+
+    #[test]
+    fn platform_binary_key_covers_supported_targets() {
+        assert_eq!(
+            platform_binary_key_for("windows", "x86_64"),
+            Some("windows-x86_64")
+        );
+        assert_eq!(
+            platform_binary_key_for("macos", "aarch64"),
+            Some("darwin-aarch64")
+        );
+        assert_eq!(
+            platform_binary_key_for("macos", "x86_64"),
+            Some("darwin-x86_64")
+        );
+        assert_eq!(
+            platform_binary_key_for("linux", "x86_64"),
+            Some("linux-x86_64")
+        );
+        assert_eq!(
+            platform_binary_key_for("linux", "aarch64"),
+            Some("linux-aarch64")
+        );
+        assert_eq!(platform_binary_key_for("freebsd", "x86_64"), None);
+    }
+
+    #[test]
+    fn platform_binary_selects_current_platform_key() {
+        let text = r#"{"agents":[{"id":"demo","name":"Demo","version":"1.0.0","distribution":{"binary":{"windows-x86_64":{"cmd":"./demo.exe","args":["serve"]},"darwin-aarch64":{"cmd":"./demo-mac","args":["acp"]}}}}]}"#;
+        let payload = parse_registry_text_with_platform(text, 0, Some("darwin-aarch64"))
+            .expect("raw 形状必须可解析");
+        let agent = &payload.agents[0];
+        assert_eq!(agent.platform_binary.as_ref().unwrap().cmd, "./demo-mac");
+        assert_eq!(
+            agent.platform_binary.as_ref().unwrap().args,
+            vec!["acp".to_string()]
+        );
+        assert_eq!(agent.windows_binary.as_ref().unwrap().cmd, "./demo.exe");
+    }
+
+    #[test]
+    fn platform_binary_absent_leaves_field_empty() {
+        let text = r#"{"agents":[{"id":"demo","name":"Demo","version":"1.0.0","distribution":{"binary":{"windows-x86_64":{"cmd":"./demo.exe"}}}}]}"#;
+        let payload = parse_registry_text_with_platform(text, 0, Some("darwin-aarch64"))
+            .expect("raw 形状必须可解析");
+        assert!(payload.agents[0].platform_binary.is_none());
+        assert!(payload.agents[0].windows_binary.is_some());
     }
 
     #[tokio::test]

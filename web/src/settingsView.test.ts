@@ -262,7 +262,7 @@ describe("binarySourceLabel", () => {
   it("映射已知来源并原样返回未知来源", () => {
     expect(binarySourceLabel("configured")).toBe("手动指定");
     expect(binarySourceLabel("protocol")).toBe("URL 协议处理器");
-    expect(binarySourceLabel("vendor_default")).toBe("厂商默认位置");
+    expect(binarySourceLabel("vendor_default")).toBe("默认安装位置");
     expect(binarySourceLabel("fallback")).toBe("自动检测失败");
     expect(binarySourceLabel("something-new")).toBe("something-new");
   });

@@ -343,6 +343,7 @@ impl AppState {
         let agent_builder_service =
             Arc::new(AgentBuilderService::new(AgentBuilderServiceOptions {
                 agents: agent_store.clone(),
+                custom_harnesses: custom_harness_store.clone(),
                 adapter_factory,
                 workspace_dir: storage_root.join("agent-builder"),
                 catalog_reader: None,

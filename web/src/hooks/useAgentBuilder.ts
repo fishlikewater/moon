@@ -91,6 +91,12 @@ const LAST_CREATED_STORAGE_KEY = "moon.agentBuilder.lastCreated";
 interface SavedAssistantModel {
   modelKey: string;
   reasoningLevel: string;
+  /** 助手驱动 harness；旧数据没有该字段。 */
+  harness?: HarnessKind;
+  /** acp 助手的注册表条目；旧数据没有该字段。 */
+  customHarnessId?: string;
+  /** acp 助手绑定的模型供应商；旧数据没有该字段。 */
+  apiProviderId?: string;
 }
 
 interface SavedDraftModel {
@@ -197,6 +203,21 @@ export function useAgentBuilder() {
   const [assistantCatalogError, setAssistantCatalogError] = useState<
     string | null
   >(null);
+  const [assistantHarness, setAssistantHarness] = useState<HarnessKind>(
+    () =>
+      readStored<SavedAssistantModel>(ASSISTANT_STORAGE_KEY)?.harness ??
+      "zcode",
+  );
+  const [assistantCustomHarnessId, setAssistantCustomHarnessId] = useState(
+    () =>
+      readStored<SavedAssistantModel>(ASSISTANT_STORAGE_KEY)
+        ?.customHarnessId ?? "",
+  );
+  const [assistantApiProviderId, setAssistantApiProviderId] = useState(
+    () =>
+      readStored<SavedAssistantModel>(ASSISTANT_STORAGE_KEY)?.apiProviderId ??
+      "",
+  );
   const [assistantModelKey, setAssistantModelKey] = useState(
     () =>
       readStored<SavedAssistantModel>(ASSISTANT_STORAGE_KEY)?.modelKey ?? "",
@@ -239,11 +260,20 @@ export function useAgentBuilder() {
 
   useEffect(() => {
     let cancelled = false;
-    setAssistantCatalogLoading(true);
     setAssistantCatalogError(null);
 
+    // ACP 没有全局模型目录：模型由所选 agent 决定，不发目录请求。
+    if (assistantHarness === "acp") {
+      setAssistantCatalog(null);
+      setAssistantCatalogLoading(false);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    setAssistantCatalogLoading(true);
     void api.harnesses
-      .models("zcode")
+      .models(assistantHarness)
       .then((catalog) => {
         if (!cancelled) {
           setAssistantCatalog(catalog);
@@ -263,7 +293,7 @@ export function useAgentBuilder() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [assistantHarness]);
 
   // 模型供应商注册表用于 acp harness 的供应商下拉；失败降级为空列表，
   // 提交时由服务端校验兜底。
@@ -342,13 +372,22 @@ export function useAgentBuilder() {
     };
   }, [draft.harness]);
 
-  // 记住上次助手模型与思考等级；目录刷新后失效的选项自动清空。
+  // 记住上次助手 harness、模型与思考等级；目录刷新后失效的选项自动清空。
   useEffect(() => {
     writeStored(ASSISTANT_STORAGE_KEY, {
       modelKey: assistantModelKey,
       reasoningLevel: assistantReasoningLevel,
+      harness: assistantHarness,
+      customHarnessId: assistantCustomHarnessId,
+      apiProviderId: assistantApiProviderId,
     });
-  }, [assistantModelKey, assistantReasoningLevel]);
+  }, [
+    assistantModelKey,
+    assistantReasoningLevel,
+    assistantHarness,
+    assistantCustomHarnessId,
+    assistantApiProviderId,
+  ]);
 
   useEffect(() => {
     if (assistantCatalog === null || assistantModelKey === "") {
@@ -382,6 +421,11 @@ export function useAgentBuilder() {
         ) ?? null);
   const assistantReasoningLevels = assistantModel?.reasoningLevels ?? [];
   const assistantModelConfig = useMemo<ModelConfig | null>(() => {
+    if (assistantHarness === "acp") {
+      return assistantApiProviderId === ""
+        ? null
+        : { apiProviderId: Number(assistantApiProviderId) };
+    }
     if (assistantModel === null) {
       return null;
     }
@@ -392,7 +436,12 @@ export function useAgentBuilder() {
         ? {}
         : { reasoningLevel: assistantReasoningLevel }),
     };
-  }, [assistantModel, assistantReasoningLevel]);
+  }, [
+    assistantHarness,
+    assistantApiProviderId,
+    assistantModel,
+    assistantReasoningLevel,
+  ]);
 
   const selectedDraftCustomHarness =
     draft.customHarnessId === ""
@@ -615,6 +664,11 @@ export function useAgentBuilder() {
           content,
         })),
         assistantModelConfig,
+        assistantHarness,
+        assistantCustomHarnessId:
+          assistantHarness === "acp" && assistantCustomHarnessId !== ""
+            ? Number(assistantCustomHarnessId)
+            : null,
       });
       setConversation([
         ...nextConversation,
@@ -667,6 +721,28 @@ export function useAgentBuilder() {
       setAssistantModelKey(value);
       setAssistantReasoningLevel("");
     }
+  };
+
+  const changeAssistantHarness = (value: string): void => {
+    const harness = value as HarnessKind;
+    if (harness === assistantHarness) {
+      return;
+    }
+    setAssistantHarness(harness);
+    setAssistantModelKey("");
+    setAssistantReasoningLevel("");
+    if (harness !== "acp") {
+      setAssistantCustomHarnessId("");
+      setAssistantApiProviderId("");
+    }
+  };
+
+  const changeAssistantCustomHarness = (value: string): void => {
+    setAssistantCustomHarnessId(value);
+  };
+
+  const changeAssistantApiProvider = (value: string): void => {
+    setAssistantApiProviderId(value);
   };
 
   const changeDraftHarness = (harness: HarnessKind): void => {
@@ -818,6 +894,12 @@ export function useAgentBuilder() {
     assistantCatalog,
     assistantCatalogLoading,
     assistantCatalogError,
+    assistantHarness,
+    assistantCustomHarnessId,
+    assistantApiProviderId,
+    changeAssistantHarness,
+    changeAssistantCustomHarness,
+    changeAssistantApiProvider,
     assistantModelKey,
     setAssistantModelKey,
     assistantReasoningLevel,

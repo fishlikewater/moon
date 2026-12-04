@@ -267,7 +267,7 @@ const BINARY_SOURCE_LABELS: Record<HarnessBinarySource, string> = {
   uninstall: "卸载注册表",
   app_paths: "App Paths",
   path: "PATH",
-  vendor_default: "厂商默认位置",
+  vendor_default: "默认安装位置",
   fallback: "自动检测失败",
 };
 

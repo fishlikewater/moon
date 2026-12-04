@@ -175,6 +175,7 @@ fn locate_with(registry: &dyn RegistryReader, request: &LocateRequest<'_>) -> Lo
 
     for path in request.vendor_defaults {
         searched.push(format!("vendor_default:{}", path.display()));
+        // 厂商默认可能是脚本（如 ZCode.app 内的 zcode.cjs），只要求文件存在。
         if path.is_file() {
             return LocatedProgram {
                 program: path.to_string_lossy().into_owned(),
@@ -267,16 +268,35 @@ fn resolve_in_path(registry: &dyn RegistryReader, name: &str) -> Option<String> 
 /// 在单个目录内查找命令：先精确名，再按 PATHEXT 顺序补全。
 pub fn match_path_entry(dir: &Path, name: &str, extensions: &[String]) -> Option<PathBuf> {
     let direct = dir.join(name);
-    if direct.is_file() {
+    if is_executable_file(&direct) {
         return Some(direct);
     }
     for extension in extensions {
         let candidate = dir.join(format!("{name}{extension}"));
-        if candidate.is_file() {
+        if is_executable_file(&candidate) {
             return Some(candidate);
         }
     }
     None
+}
+
+/// Unix 上只接受可执行文件；Windows 的「可执行」由扩展名与 Shell 决定，
+/// `is_file` 即可（与既有注册表/PATH 语义一致）。
+fn is_executable_file(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata()
+            .map(|metadata| metadata.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
 }
 
 /// 按平台切分 PATH：Windows 用 `;`，其他平台按系统路径分隔符（进程 PATH）。
@@ -555,8 +575,31 @@ mod tests {
             let path = dir.path().join(file);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, b"stub").unwrap();
+            // Unix 的 PATH 匹配要求可执行位；夹具统一置为 0755。
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
         }
         dir
+    }
+
+    #[test]
+    fn executable_check_rejects_non_executable_on_unix() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tool");
+        std::fs::write(&path, b"stub").unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert!(!is_executable_file(&path), "默认文件权限不应视为可执行");
+            assert!(match_path_entry(dir.path(), "tool", &[]).is_none());
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert!(is_executable_file(&path));
+        assert!(match_path_entry(dir.path(), "tool", &[]).is_some());
     }
 
     #[test]

@@ -359,6 +359,8 @@ pub struct AcpRegistryAgent {
     pub summary: String,
     /// npx 分发：包名（含锁定版本）与附加参数。
     pub npx: Option<AcpRegistryNpx>,
+    /// 当前平台二进制分发（按 `std::env::consts` 选择）。
+    pub platform_binary: Option<AcpRegistryBinary>,
     /// windows-x86_64 二进制分发（供「需本机安装」类预设展示）。
     pub windows_binary: Option<AcpRegistryBinary>,
 }

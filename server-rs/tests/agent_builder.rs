@@ -8,17 +8,18 @@ use std::sync::{Arc, Mutex};
 use axum::http::StatusCode;
 use common::{post, setup_with_adapter};
 use moon_server::adapters::{AdapterFactory, EventStream, HarnessAdapter};
-use moon_server::domain::agent::{Agent, ModelConfig};
+use moon_server::domain::agent::{Agent, HarnessKind, ModelConfig};
 use moon_server::domain::harness::{HarnessModelCatalog, HarnessModelOption};
 use moon_server::domain::run_event::{RunEvent, RunInput};
 use moon_server::services::agent_builder::{
-    build_agent_builder_prompt, extract_agent_draft_block, resolve_agent_draft,
+    build_agent_builder_prompt, extract_agent_draft_block, parse_assistant_custom_harness_id,
+    parse_assistant_harness, resolve_agent_draft, CatalogPair,
 };
 use serde_json::{json, Value};
 
 fn catalog() -> HarnessModelCatalog {
     HarnessModelCatalog {
-        harness: moon_server::domain::agent::HarnessKind::Zcode,
+        harness: HarnessKind::Zcode,
         available: true,
         models: vec![HarnessModelOption {
             key: "[\"prov-a\",\"model-1\"]".to_string(),
@@ -34,6 +35,29 @@ fn catalog() -> HarnessModelCatalog {
 
 fn names(values: &[&str]) -> HashSet<String> {
     values.iter().map(|value| (*value).to_string()).collect()
+}
+
+fn codex_catalog() -> HarnessModelCatalog {
+    HarnessModelCatalog {
+        harness: HarnessKind::Codex,
+        available: true,
+        models: vec![HarnessModelOption {
+            key: "[\"codex-prov\",\"codex-model-9\"]".to_string(),
+            provider_id: "codex-prov".to_string(),
+            provider_name: "CodexAlpha".to_string(),
+            model_id: "codex-model-9".to_string(),
+            reasoning_levels: vec!["low".to_string()],
+            default_reasoning_level: Some("low".to_string()),
+        }],
+        message: None,
+    }
+}
+
+fn catalogs() -> CatalogPair {
+    CatalogPair {
+        zcode: catalog(),
+        codex: codex_catalog(),
+    }
 }
 
 #[test]
@@ -62,7 +86,7 @@ fn draft_block_extraction_uses_last_block_and_strips_all() {
 
 #[test]
 fn draft_resolution_validates_model_provider_and_reasoning() {
-    let catalog = catalog();
+    let catalogs = catalogs();
 
     let resolved = resolve_agent_draft(
         &serde_json::from_value(json!({
@@ -73,7 +97,7 @@ fn draft_resolution_validates_model_provider_and_reasoning() {
             "reasoningLevel": "high"
         }))
         .unwrap(),
-        &catalog,
+        &catalogs,
         &names(&[]),
     );
     assert!(resolved.notes.is_empty());
@@ -90,7 +114,7 @@ fn draft_resolution_validates_model_provider_and_reasoning() {
             "model": "not-in-catalog"
         }))
         .unwrap(),
-        &catalog,
+        &catalogs,
         &names(&[]),
     );
     assert!(unknown.draft.model_config.is_none());
@@ -105,7 +129,7 @@ fn draft_resolution_validates_model_provider_and_reasoning() {
             "reasoningLevel": "max"
         }))
         .unwrap(),
-        &catalog,
+        &catalogs,
         &names(&[]),
     );
     let config = unsupported_level.draft.model_config.unwrap();
@@ -124,7 +148,7 @@ fn draft_resolution_validates_model_provider_and_reasoning() {
             "providerId": "prov-other"
         }))
         .unwrap(),
-        &catalog,
+        &catalogs,
         &names(&[]),
     );
     let config = provider_mismatch.draft.model_config.unwrap();
@@ -141,7 +165,7 @@ fn draft_resolution_validates_model_provider_and_reasoning() {
             "harness": "zcode"
         }))
         .unwrap(),
-        &catalog,
+        &catalogs,
         &names(&["已有"]),
     );
     assert!(duplicate.notes.iter().any(|note| note.contains("已存在")));
@@ -153,7 +177,7 @@ fn draft_resolution_validates_model_provider_and_reasoning() {
             "harness": "unknown-harness"
         }))
         .unwrap(),
-        &catalog,
+        &catalogs,
         &names(&[]),
     );
     assert_eq!(
@@ -169,7 +193,7 @@ fn draft_resolution_validates_model_provider_and_reasoning() {
             "harness": "kimi-code"
         }))
         .unwrap(),
-        &catalog,
+        &catalogs,
         &names(&[]),
     );
     assert!(kimi
@@ -188,7 +212,7 @@ fn draft_harness_accepts_acp_and_all_supported_kinds() {
                 "harness": requested
             }))
             .unwrap(),
-            &catalog(),
+            &catalogs(),
             &names(&[]),
         );
         assert_eq!(
@@ -214,7 +238,7 @@ fn draft_acp_model_is_not_validated_against_zcode_catalog() {
             "reasoningLevel": "high"
         }))
         .unwrap(),
-        &catalog(),
+        &catalogs(),
         &names(&[]),
     );
     assert_eq!(
@@ -236,6 +260,90 @@ fn draft_acp_model_is_not_validated_against_zcode_catalog() {
 }
 
 #[test]
+fn draft_codex_harness_uses_codex_catalog() {
+    let resolved = resolve_agent_draft(
+        &serde_json::from_value(json!({
+            "name": "codex 助手",
+            "persona": "p",
+            "harness": "codex",
+            "model": "codex-model-9",
+            "reasoningLevel": "low"
+        }))
+        .unwrap(),
+        &catalogs(),
+        &names(&[]),
+    );
+    assert!(resolved.notes.is_empty(), "{:?}", resolved.notes);
+    let config = resolved.draft.model_config.unwrap();
+    assert_eq!(config["model"], "codex-model-9");
+    assert_eq!(config["providerId"], "codex-prov");
+    assert_eq!(config["reasoningLevel"], "low");
+
+    // zcode 目录不参与 codex 草稿校验：zcode 的 model-1 不能命中。
+    let wrong_catalog = resolve_agent_draft(
+        &serde_json::from_value(json!({
+            "name": "x",
+            "persona": "p",
+            "harness": "codex",
+            "model": "model-1"
+        }))
+        .unwrap(),
+        &catalogs(),
+        &names(&[]),
+    );
+    assert!(wrong_catalog.draft.model_config.is_none());
+    assert!(wrong_catalog
+        .notes
+        .iter()
+        .any(|note| note.contains("不在 codex 模型目录中")));
+}
+
+#[test]
+fn assistant_harness_parsing_defaults_and_rejects_unsupported() {
+    assert_eq!(parse_assistant_harness(None).unwrap(), HarnessKind::Zcode);
+    assert_eq!(
+        parse_assistant_harness(Some(&json!("codex"))).unwrap(),
+        HarnessKind::Codex
+    );
+    assert_eq!(
+        parse_assistant_harness(Some(&json!("acp"))).unwrap(),
+        HarnessKind::Acp
+    );
+    for unsupported in ["kimi-code", "fake", "unknown"] {
+        assert!(
+            parse_assistant_harness(Some(&json!(unsupported))).is_err(),
+            "{unsupported} 不应被接受"
+        );
+    }
+    assert_eq!(
+        parse_assistant_harness(Some(&json!(null))).unwrap(),
+        HarnessKind::Zcode
+    );
+    for invalid in [json!(42), json!(true), json!({})] {
+        assert!(
+            parse_assistant_harness(Some(&invalid)).is_err(),
+            "{invalid} 类型错误不应被当作缺省"
+        );
+    }
+
+    assert_eq!(parse_assistant_custom_harness_id(None).unwrap(), None);
+    assert_eq!(
+        parse_assistant_custom_harness_id(Some(&json!(3))).unwrap(),
+        Some(3)
+    );
+    assert_eq!(
+        parse_assistant_custom_harness_id(Some(&json!("4"))).unwrap(),
+        Some(4)
+    );
+    assert_eq!(
+        parse_assistant_custom_harness_id(Some(&json!(""))).unwrap(),
+        None
+    );
+    assert!(parse_assistant_custom_harness_id(Some(&json!(0))).is_err());
+    assert!(parse_assistant_custom_harness_id(Some(&json!("abc"))).is_err());
+}
+
+#[test]
 fn prompt_includes_conversation_names_and_safe_model_fields() {
     let messages = vec![
         moon_server::domain::agent_builder::AgentBuilderMessage {
@@ -252,7 +360,7 @@ fn prompt_includes_conversation_names_and_safe_model_fields() {
         },
     ];
     let existing: Vec<String> = names(&["主持人"]).into_iter().collect();
-    let prompt = build_agent_builder_prompt(&messages, &catalog(), &existing);
+    let prompt = build_agent_builder_prompt(&messages, &catalogs(), &existing);
     assert!(prompt.contains("用户：做个审查助手"));
     assert!(prompt.contains("助手：好的。"));
     assert!(prompt.contains("用户：再加一点测试能力"));
@@ -262,6 +370,8 @@ fn prompt_includes_conversation_names_and_safe_model_fields() {
     assert!(prompt.contains("上一版草稿："));
     assert!(prompt.contains("zcode/codex/kimi-code/fake/acp"));
     assert!(prompt.contains("harness 为 acp 时 model 留空"));
+    assert!(prompt.contains("codex 模型目录"));
+    assert!(prompt.contains("CodexAlpha / codex-prov / codex-model-9"));
     assert!(!prompt.contains("sk-"));
 }
 
@@ -399,6 +509,11 @@ async fn chat_route_returns_validated_draft_and_maps_failures() {
         json!({"messages": [{"role": "user", "content": ""}]}),
         json!({"messages": "bad"}),
         json!({"messages": [{"role": "user", "content": "x"}], "assistantModelConfig": "bad"}),
+        json!({"messages": [{"role": "user", "content": "x"}], "assistantHarness": "kimi-code"}),
+        json!({"messages": [{"role": "user", "content": "x"}], "assistantHarness": 42}),
+        json!({"messages": [{"role": "user", "content": "x"}], "assistantHarness": true}),
+        json!({"messages": [{"role": "user", "content": "x"}], "assistantHarness": "acp"}),
+        json!({"messages": [{"role": "user", "content": "x"}], "assistantHarness": "acp", "assistantCustomHarnessId": 99999}),
     ] {
         let invalid = post(&app, "/api/agent-builder/chat", body).await;
         assert_eq!(invalid.status, StatusCode::BAD_REQUEST, "{:?}", invalid.body);
@@ -432,4 +547,62 @@ async fn chat_route_returns_validated_draft_and_maps_failures() {
     );
 
     std::env::remove_var("ZCODE_PERSONAL_PROVIDER_CONFIG_FILE");
+}
+
+#[tokio::test]
+async fn assistant_harness_drives_codex_and_acp_agents() {
+    let runs = Arc::new(Mutex::new(Vec::new()));
+    let launched: Arc<Mutex<Vec<(HarnessKind, Option<i64>)>>> = Arc::new(Mutex::new(Vec::new()));
+    let factory: AdapterFactory = {
+        let runs = runs.clone();
+        let launched = launched.clone();
+        Arc::new(move |agent: &Agent| {
+            launched
+                .lock()
+                .unwrap()
+                .push((agent.harness, agent.custom_harness_id));
+            Ok(Arc::new(CaptureAdapter { runs: runs.clone() }) as Arc<dyn HarnessAdapter>)
+        })
+    };
+    let app = setup_with_adapter(Some(factory)).await;
+
+    let codex = post(
+        &app,
+        "/api/agent-builder/chat",
+        json!({
+            "messages": [{"role": "user", "content": "需要一个 codex 助手"}],
+            "assistantHarness": "codex"
+        }),
+    )
+    .await;
+    assert_eq!(codex.status, StatusCode::OK, "{:?}", codex.body);
+    assert_eq!(
+        launched.lock().unwrap().last(),
+        Some(&(HarnessKind::Codex, None))
+    );
+
+    let created = post(
+        &app,
+        "/api/custom-harnesses",
+        json!({"name": "builder-acp", "command": "claude", "args": []}),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    let custom_id = created.body["id"].as_i64().unwrap();
+
+    let acp = post(
+        &app,
+        "/api/agent-builder/chat",
+        json!({
+            "messages": [{"role": "user", "content": "需要一个 ACP 助手"}],
+            "assistantHarness": "acp",
+            "assistantCustomHarnessId": custom_id
+        }),
+    )
+    .await;
+    assert_eq!(acp.status, StatusCode::OK, "{:?}", acp.body);
+    assert_eq!(
+        launched.lock().unwrap().last(),
+        Some(&(HarnessKind::Acp, Some(custom_id)))
+    );
 }

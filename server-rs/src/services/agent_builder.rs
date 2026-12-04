@@ -1,7 +1,7 @@
 //! 智能体创建助手。
 //!
 //! 职责边界：
-//! - 内置助手不落库，只借用 zcode harness 生成对话回复；
+//! - 内置助手不落库，按请求选择 zcode/codex/acp harness 生成对话回复；
 //! - 模型输出先视为不可信文本，只有 `moon-agent-draft` 代码块通过解析与
 //!   模型目录校验后才会成为草稿；
 //! - 本服务只读 agent 名称与模型目录，不写库、不广播、不记录提示词或配置。
@@ -27,10 +27,18 @@ use crate::services::harness_models::get_harness_model_catalog;
 use crate::services::moderator::{scan_fence_blocks, strip_blocks};
 use crate::services::require_body;
 use crate::services::settings::SettingsService;
-use crate::store::AgentStore;
+use crate::store::{AgentStore, CustomHarnessStore};
 
 pub const AGENT_BUILDER_NAME: &str = "智能体创建助手";
-pub const AGENT_BUILDER_HARNESS: HarnessKind = HarnessKind::Zcode;
+/// 旧客户端不传 `assistantHarness` 时的默认驱动。
+pub const DEFAULT_AGENT_BUILDER_HARNESS: HarnessKind = HarnessKind::Zcode;
+
+/// 创建助手可创建的两种内置 harness 模型目录；ACP 没有全局目录。
+#[derive(Debug, Clone)]
+pub struct CatalogPair {
+    pub zcode: HarnessModelCatalog,
+    pub codex: HarnessModelCatalog,
+}
 
 /// 单次请求允许携带的对话上限；固定值，不做可配置化。
 const MAX_MESSAGES: usize = 24;
@@ -45,6 +53,8 @@ pub type CatalogReader = Arc<dyn Fn(HarnessKind) -> HarnessModelCatalog + Send +
 
 pub struct AgentBuilderServiceOptions {
     pub agents: AgentStore,
+    /// ACP 驱动时校验注册表条目存在；不读取其运行状态。
+    pub custom_harnesses: CustomHarnessStore,
     pub adapter_factory: AdapterFactory,
     /// harness 运行目录；生产位于 userData 下。
     pub workspace_dir: PathBuf,
@@ -56,6 +66,7 @@ pub struct AgentBuilderServiceOptions {
 
 pub struct AgentBuilderService {
     agents: AgentStore,
+    custom_harnesses: CustomHarnessStore,
     adapter_factory: AdapterFactory,
     workspace_dir: PathBuf,
     catalog_reader: CatalogReader,
@@ -81,6 +92,7 @@ impl AgentBuilderService {
     pub fn new(options: AgentBuilderServiceOptions) -> Self {
         Self {
             agents: options.agents,
+            custom_harnesses: options.custom_harnesses,
             adapter_factory: options.adapter_factory,
             workspace_dir: options.workspace_dir,
             catalog_reader: options
@@ -94,8 +106,27 @@ impl AgentBuilderService {
         let body = require_body(input)?;
         let messages = parse_messages(body.get("messages"))?;
         let assistant_model_config = parse_model_config(body.get("assistantModelConfig"))?;
+        let assistant_harness = parse_assistant_harness(body.get("assistantHarness"))?;
+        let assistant_custom_harness_id =
+            parse_assistant_custom_harness_id(body.get("assistantCustomHarnessId"))?;
 
-        let catalog = (self.catalog_reader)(AGENT_BUILDER_HARNESS);
+        if assistant_harness == HarnessKind::Acp {
+            let id = assistant_custom_harness_id.ok_or_else(|| {
+                AppError::validation(
+                    "assistantCustomHarnessId 为必填：请选择已注册的 ACP agent",
+                )
+            })?;
+            if self.custom_harnesses.get_by_id(id).await?.is_none() {
+                return Err(AppError::validation(format!(
+                    "assistantCustomHarnessId 对应的 ACP agent 不存在：{id}"
+                )));
+            }
+        }
+
+        let catalogs = CatalogPair {
+            zcode: (self.catalog_reader)(HarnessKind::Zcode),
+            codex: (self.catalog_reader)(HarnessKind::Codex),
+        };
         let mut existing_names = Vec::new();
         let mut existing_name_set = HashSet::new();
         for agent in self.agents.list().await? {
@@ -103,7 +134,7 @@ impl AgentBuilderService {
                 existing_names.push(agent.name);
             }
         }
-        let prompt = build_agent_builder_prompt(&messages, &catalog, &existing_names);
+        let prompt = build_agent_builder_prompt(&messages, &catalogs, &existing_names);
 
         // harness 需要真实目录；只在真正运行时创建，避免测试或只读启动产生副作用。
         std::fs::create_dir_all(&self.workspace_dir).map_err(|error| {
@@ -118,10 +149,14 @@ impl AgentBuilderService {
             id: 0,
             name: AGENT_BUILDER_NAME.to_string(),
             persona: BUILDER_PERSONA.to_string(),
-            harness: AGENT_BUILDER_HARNESS,
+            harness: assistant_harness,
             model_config: assistant_model_config.clone(),
             builtin_role: None,
-            custom_harness_id: None,
+            custom_harness_id: if assistant_harness == HarnessKind::Acp {
+                assistant_custom_harness_id
+            } else {
+                None
+            },
             workspace_dir: None,
             skills: None,
             status: AgentStatus::Active,
@@ -138,7 +173,7 @@ impl AgentBuilderService {
         }
 
         let draft = extracted.raw.as_ref().map(|raw| {
-            let resolved = resolve_agent_draft(raw, &catalog, &existing_name_set);
+            let resolved = resolve_agent_draft(raw, &catalogs, &existing_name_set);
             notes.extend(resolved.notes);
             resolved.draft
         });
@@ -329,6 +364,55 @@ fn parse_model_config(value: Option<&Value>) -> AppResult<Option<ModelConfig>> {
     }
 }
 
+/// 解析驱动创建助手的 harness：缺省 zcode；只允许不依赖额外注册的内置
+/// harness 与需要注册表条目的 ACP。
+pub fn parse_assistant_harness(value: Option<&Value>) -> AppResult<HarnessKind> {
+    let raw = match value {
+        None | Some(Value::Null) => None,
+        Some(Value::String(text)) => {
+            let trimmed = text.trim();
+            (!trimmed.is_empty()).then_some(trimmed)
+        }
+        Some(_) => {
+            return Err(AppError::validation(
+                "assistantHarness 必须是字符串或 null",
+            ))
+        }
+    };
+    match raw {
+        None => Ok(DEFAULT_AGENT_BUILDER_HARNESS),
+        Some("zcode") => Ok(HarnessKind::Zcode),
+        Some("codex") => Ok(HarnessKind::Codex),
+        Some("acp") => Ok(HarnessKind::Acp),
+        Some(other) => Err(AppError::validation(format!(
+            "assistantHarness「{other}」不受支持：只允许 zcode/codex/acp"
+        ))),
+    }
+}
+
+/// `assistantCustomHarnessId`：接受数字或数字字符串；空串视为未提供。
+pub fn parse_assistant_custom_harness_id(value: Option<&Value>) -> AppResult<Option<i64>> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(number)) => number
+            .as_i64()
+            .filter(|id| *id > 0)
+            .map(Some)
+            .ok_or_else(|| AppError::validation("assistantCustomHarnessId 必须是正整数")),
+        Some(Value::String(text)) if text.trim().is_empty() => Ok(None),
+        Some(Value::String(text)) => text
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .filter(|id| *id > 0)
+            .map(Some)
+            .ok_or_else(|| AppError::validation("assistantCustomHarnessId 必须是正整数")),
+        Some(_) => Err(AppError::validation(
+            "assistantCustomHarnessId 必须是正整数",
+        )),
+    }
+}
+
 /// 提取回复中的草稿块。
 ///
 /// 草稿块协议固定为：
@@ -387,7 +471,7 @@ fn strip_draft_blocks(text: &str) -> String {
 /// acp 没有全局模型目录，模型原样保留、由创建时选择的注册表条目决定。
 pub fn resolve_agent_draft(
     raw: &Map<String, Value>,
-    catalog: &HarnessModelCatalog,
+    catalogs: &CatalogPair,
     existing_names: &HashSet<String>,
 ) -> AgentDraftResolution {
     let mut notes = Vec::new();
@@ -398,7 +482,7 @@ pub fn resolve_agent_draft(
         .iter()
         .copied()
         .find(|kind| kind.as_str() == requested_harness)
-        .unwrap_or(AGENT_BUILDER_HARNESS);
+        .unwrap_or(DEFAULT_AGENT_BUILDER_HARNESS);
 
     if !requested_harness.is_empty() && harness.as_str() != requested_harness {
         notes.push(format!(
@@ -460,6 +544,14 @@ pub fn resolve_agent_draft(
             notes,
         };
     }
+
+    // 草稿的目标 harness 决定校验目录：codex 用 codex 目录；kimi-code/fake
+    // 仍按 zcode 目录校验，保持旧行为。
+    let catalog = if harness == HarnessKind::Codex {
+        &catalogs.codex
+    } else {
+        &catalogs.zcode
+    };
 
     if !model.is_empty() {
         if !catalog.available || catalog.models.is_empty() {
@@ -563,7 +655,7 @@ pub fn resolve_agent_draft(
 /// 只拼入模型目录中的安全字段与现有名称，不读取 API key、baseUrl 或完整配置。
 pub fn build_agent_builder_prompt(
     messages: &[AgentBuilderMessage],
-    catalog: &HarnessModelCatalog,
+    catalogs: &CatalogPair,
     existing_names: &[String],
 ) -> String {
     let names = if existing_names.is_empty() {
@@ -577,28 +669,8 @@ pub fn build_agent_builder_prompt(
             .join("、")
     };
 
-    let model_lines = if catalog.available && !catalog.models.is_empty() {
-        catalog
-            .models
-            .iter()
-            .map(|model| {
-                let levels = if model.reasoning_levels.is_empty() {
-                    "未声明".to_string()
-                } else {
-                    model.reasoning_levels.join(", ")
-                };
-                format!(
-                    "- {} / {} / {} / 思考等级：{}",
-                    model.provider_name, model.provider_id, model.model_id, levels
-                )
-            })
-            .collect()
-    } else {
-        vec![format!(
-            "（当前无法读取 zcode 模型目录：{}）",
-            catalog.message.as_deref().unwrap_or("未知原因")
-        )]
-    };
+    let zcode_lines = catalog_lines(&catalogs.zcode, "zcode");
+    let codex_lines = catalog_lines(&catalogs.codex, "codex");
 
     let transcript = messages
         .iter()
@@ -637,14 +709,16 @@ pub fn build_agent_builder_prompt(
         "```".to_string(),
         "4. name 是 2-8 个汉字或英文短名；persona 写清职责、擅长领域、工作方式与输出偏好，80-300 字。".to_string(),
         "5. harness 只能从 zcode/codex/kimi-code/fake/acp 中选择，默认 zcode。".to_string(),
-        "6. model 与 reasoningLevel 只能从下方模型目录中选择；harness 为 acp 时 model 留空（由创建时选择的注册表 agent 决定）；拿不准就留空字符串，禁止编造。".to_string(),
+        "6. model 与 reasoningLevel 只能从草稿 harness 对应的模型目录中选择；harness 为 acp 时 model 留空（由创建时选择的注册表 agent 决定）；拿不准就留空字符串，禁止编造。".to_string(),
         "7. 即使用户还在补充信息，也要输出当前最佳草稿；未知字符串字段留空。".to_string(),
         String::new(),
         format!("现有智能体名称（新名称不能重复）：{names}"),
         "可用 harness：zcode/codex（可运行）、kimi-code（仅创建，运行适配器未实现）、fake（仅测试）、acp（需在创建时选择已注册的 ACP agent，模型由该 agent 决定）。".to_string(),
         "zcode 模型目录（provider 名称 / providerId / modelId / 思考等级）：".to_string(),
     ];
-    lines.extend(model_lines);
+    lines.extend(zcode_lines);
+    lines.push("codex 模型目录（provider 名称 / providerId / modelId / 思考等级）：".to_string());
+    lines.extend(codex_lines);
     lines.push(String::new());
     lines.push(match previous_draft {
         None => "上一版草稿：（暂无）".to_string(),
@@ -656,6 +730,32 @@ pub fn build_agent_builder_prompt(
     lines.push(String::new());
     lines.push("请回复用户，并在回复末尾输出最新完整草稿块。".to_string());
     lines.join("\n")
+}
+
+/// 单个 harness 的模型目录段落；不可用时给出降级原因。
+fn catalog_lines(catalog: &HarnessModelCatalog, label: &str) -> Vec<String> {
+    if catalog.available && !catalog.models.is_empty() {
+        catalog
+            .models
+            .iter()
+            .map(|model| {
+                let levels = if model.reasoning_levels.is_empty() {
+                    "未声明".to_string()
+                } else {
+                    model.reasoning_levels.join(", ")
+                };
+                format!(
+                    "- {} / {} / {} / 思考等级：{}",
+                    model.provider_name, model.provider_id, model.model_id, levels
+                )
+            })
+            .collect()
+    } else {
+        vec![format!(
+            "（当前无法读取 {label} 模型目录：{}）",
+            catalog.message.as_deref().unwrap_or("未知原因")
+        )]
+    }
 }
 
 fn read_string(value: Option<&Value>) -> String {

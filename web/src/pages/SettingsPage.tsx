@@ -444,8 +444,7 @@ export default function SettingsPage() {
               Harness 可执行文件
             </h2>
             <p className="settings-note">
-              留空表示自动检测：读取安装器注册的 URL 协议、卸载信息、App
-              Paths 与 PATH，不扫描固定安装目录。保存后自动刷新检测结果。
+              留空表示自动检测：Windows 读取安装注册表与 PATH；macOS/Linux 探测固定安装位置与 PATH，不扫描磁盘。保存后自动刷新检测结果。
             </p>
             <div className="form-grid">
               <label className="field">
@@ -453,7 +452,7 @@ export default function SettingsPage() {
                 <input
                   type="text"
                   value={draft.zcodeBinPath}
-                  placeholder="留空自动检测，可填 ZCode.exe 或 zcode.cjs"
+                  placeholder="留空自动检测，可填 ZCode 可执行文件或 zcode.cjs"
                   spellCheck={false}
                   autoComplete="off"
                   onChange={(event) => update("zcodeBinPath", event.target.value)}
@@ -463,7 +462,7 @@ export default function SettingsPage() {
                   <span className="field-error">{errors.zcodeBinPath}</span>
                 ) : (
                   <span className="field-hint">
-                    指向安装目录的 ZCode.exe，或其中的 resources/glm/zcode.cjs。
+                    Windows 指向 ZCode.exe 或 resources/glm/zcode.cjs；macOS 指向 ZCode.app 或 Contents/Resources/glm/zcode.cjs。
                   </span>
                 )}
               </label>
@@ -472,7 +471,7 @@ export default function SettingsPage() {
                 <input
                   type="text"
                   value={draft.codexBinPath}
-                  placeholder="留空自动检测，可填 codex.exe"
+                  placeholder="留空自动检测，可填 codex 可执行文件"
                   spellCheck={false}
                   autoComplete="off"
                   onChange={(event) => update("codexBinPath", event.target.value)}

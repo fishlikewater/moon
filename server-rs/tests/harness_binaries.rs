@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use axum::http::StatusCode;
 use serde_json::json;
 
+use moon_server::adapters::locate::{locate_program, LocateRequest, LocateSource};
 use moon_server::adapters::{AdapterFactory, EventStream, HarnessAdapter};
 use moon_server::domain::agent::{Agent, HarnessKind};
 use moon_server::domain::run_event::{RunEvent, RunInput};
@@ -190,4 +191,68 @@ async fn configured_override_reaches_harness_run_input() {
         .as_ref()
         .expect("覆盖路径应写入运行配置");
     assert_eq!(config["zcodeBin"], r"D:\custom\zcode.cjs");
+}
+
+#[test]
+fn vendor_defaults_are_consumed_as_fallback_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("zcode.cjs");
+    std::fs::write(&script, b"// fake").unwrap();
+    let defaults = vec![script.clone()];
+
+    let located = locate_program(&LocateRequest {
+        explicit: None,
+        protocol: None,
+        uninstall_prefix: None,
+        app_paths_exe: None,
+        directory_candidates: &[],
+        path_names: &[],
+        vendor_defaults: &defaults,
+    });
+
+    assert_eq!(located.source, LocateSource::VendorDefault);
+    assert_eq!(located.program, script.to_string_lossy());
+    assert_eq!(
+        located.searched,
+        vec![format!("vendor_default:{}", script.display())]
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_locate_reports_registry_sources() {
+    let zcode = moon_server::adapters::zcode::locate_zcode_program(None);
+    assert!(
+        zcode.searched.iter().any(|item| item.starts_with("protocol:")
+            || item.starts_with("uninstall:")
+            || item.starts_with("app_paths:")),
+        "Windows 应尝试注册表来源：{:?}",
+        zcode.searched
+    );
+
+    let codex = moon_server::adapters::codex::locate_codex_program(None);
+    assert!(
+        codex
+            .searched
+            .iter()
+            .any(|item| item.starts_with("app_paths:")),
+        "codex 应尝试 App Paths：{:?}",
+        codex.searched
+    );
+}
+
+#[cfg(not(windows))]
+#[test]
+fn unix_locate_does_not_report_windows_sources() {
+    for (label, searched) in [
+        ("zcode", moon_server::adapters::zcode::locate_zcode_program(None).searched),
+        ("codex", moon_server::adapters::codex::locate_codex_program(None).searched),
+    ] {
+        assert!(
+            !searched.iter().any(|item| item.starts_with("protocol:")
+                || item.starts_with("uninstall:")
+                || item.starts_with("app_paths:")),
+            "{label} 不应尝试 Windows 来源：{searched:?}"
+        );
+    }
 }

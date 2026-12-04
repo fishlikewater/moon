@@ -11,6 +11,8 @@ export interface AcpRegistryAgent {
   summary: string;
   /** npx 分发：包名（含 `@version` 锁定）与附加参数。 */
   npx: AcpRegistryNpx | null;
+  /** 当前平台二进制分发；非 Windows 优先使用。 */
+  platformBinary: AcpRegistryBinary | null;
   /** windows-x86_64 二进制分发；供「需本机安装」类预设展示。 */
   windowsBinary: AcpRegistryBinary | null;
 }
@@ -317,11 +319,13 @@ export function registryPresetValues(
       notice: null,
     };
   }
-  if (agent.windowsBinary !== null && isWindows) {
+  const platformBinary =
+    agent.platformBinary ?? (isWindows ? agent.windowsBinary : null);
+  if (platformBinary !== null) {
     return {
       name: agent.name,
-      command: resolveBinaryCommand(agent.windowsBinary),
-      argsText: agent.windowsBinary.args.join("\n"),
+      command: resolveBinaryCommand(platformBinary),
+      argsText: platformBinary.args.join("\n"),
       notice: null,
     };
   }

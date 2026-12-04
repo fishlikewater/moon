@@ -42,6 +42,7 @@ function readyRegistry(): AcpRegistryState {
         version: "0.103.0",
         summary: "Anthropic Claude Code",
         npx: { package: "@agentclientprotocol/claude-agent-acp@0.103.0", args: [] },
+        platformBinary: null,
         windowsBinary: null,
       },
       {
@@ -50,7 +51,17 @@ function readyRegistry(): AcpRegistryState {
         version: "2.2.6",
         summary: "",
         npx: null,
+        platformBinary: null,
         windowsBinary: { cmd: "./opencode.exe", args: ["acp"] },
+      },
+      {
+        id: "goose",
+        name: "Goose",
+        version: "1.1.0",
+        summary: "",
+        npx: null,
+        platformBinary: { cmd: "./goose", args: ["acp"] },
+        windowsBinary: null,
       },
     ],
     source: "network",
@@ -85,6 +96,20 @@ describe("AcpHarnessFormModal 静态渲染", () => {
     expect(html).toContain("v0.103.0");
     expect(html).toContain("需本机安装");
     expect(html).toContain('aria-label="搜索 ACP 注册表预设"');
+  });
+
+  it("registry 预设包含仅提供当前平台二进制的条目", () => {
+    const html = renderToStaticMarkup(
+      <AcpHarnessFormModal
+        item={null}
+        registry={readyRegistry()}
+        onClose={() => {}}
+        onSaved={() => {}}
+      />,
+    );
+
+    expect(html).toContain("Goose");
+    expect(html).toContain("需本机安装");
   });
 
   it("编辑：标题带条目名，参数与环境变量按行回填", () => {
