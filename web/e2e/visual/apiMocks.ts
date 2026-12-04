@@ -54,6 +54,15 @@ function resolveMock(
       return params.get("kind") === "direct"
         ? FIXTURES.directRooms
         : FIXTURES.groupRooms;
+    case "GET /api/rooms/overview":
+      return [];
+    case "GET /api/inbox/counts":
+      return { needsYou: 0, running: 0, snoozed: 0, done: 0 };
+    case "GET /api/notifications":
+      return {
+        items: [],
+        latestAt: Number(params.get("since") ?? 0),
+      };
     case "GET /api/agents":
       return FIXTURES.agents;
     case "GET /api/api-providers":
@@ -108,6 +117,14 @@ function resolveMock(
       return FIXTURES.tasks;
     case "GET /api/rooms/1/orchestration":
       return FIXTURES.orchestration;
+    case "GET /api/rooms/1/interactions":
+    case "GET /api/rooms/20/interactions":
+      return [];
+    case "GET /api/rooms/1/read-state":
+    case "GET /api/rooms/20/read-state":
+    case "PATCH /api/rooms/1/read-state":
+    case "PATCH /api/rooms/20/read-state":
+      return { lastReadSeq: 0, lastReadMessageId: 0, unreadCount: 0 };
     default:
       return undefined;
   }

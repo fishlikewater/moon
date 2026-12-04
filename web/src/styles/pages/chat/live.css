@@ -280,7 +280,7 @@
   flex-direction: column;
   gap: 14px;
   min-height: 0;
-  padding: 8px 6px;
+  padding: 8px clamp(6px, 1.5%, 28px);
   overflow-y: auto;
   scroll-padding-bottom: var(--space-3);
 }

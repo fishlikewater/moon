@@ -302,3 +302,23 @@
   }
 }
 
+.settings-width {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--color-text);
+  font-size: 14px;
+}
+
+.settings-width input[type="range"] {
+  flex: 1;
+  min-width: 120px;
+  accent-color: var(--color-primary);
+}
+
+.settings-width-value {
+  min-width: 3.2em;
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}

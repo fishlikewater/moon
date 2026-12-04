@@ -20,6 +20,7 @@ import PairingPage from "./pages/PairingPage";
 import UnauthorizedRedirect from "./components/UnauthorizedRedirect";
 import { isDesktopShell } from "./desktopShell";
 import { useTheme } from "./useTheme";
+import { useContentWidth } from "./useContentWidth";
 import AgentBuilderPage from "./pages/AgentBuilderPage";
 import HarnessesPage from "./pages/HarnessesPage";
 import InboxPage from "./pages/InboxPage";
@@ -636,6 +637,8 @@ function AppShell() {
  * 服务端状态由各页面通过 API client 自行获取，不在此处提升为全局状态。
  */
 export default function App() {
+  // 挂载即应用本机内容宽度偏好；标准列与宽屏比例由根元素变量承载。
+  useContentWidth();
   return (
     <BrowserRouter>
       <UnauthorizedRedirect />

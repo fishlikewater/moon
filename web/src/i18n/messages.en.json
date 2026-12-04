@@ -1450,5 +1450,11 @@
   "运行失败": "Run failed",
   "桌面系统通知": "Desktop notifications",
   "关闭通知": "Dismiss notification",
-  "运行结束、失败或需要你处理时提示；桌面端可同时发送系统通知。关闭后只影响提示，不影响收件箱与房间状态。": "Get notified when a run finishes, fails, or needs you; the desktop app can also send system notifications. Turning these off only affects reminders, not the inbox or room state."
+  "运行结束、失败或需要你处理时提示；桌面端可同时发送系统通知。关闭后只影响提示，不影响收件箱与房间状态。": "Get notified when a run finishes, fails, or needs you; the desktop app can also send system notifications. Turning these off only affects reminders, not the inbox or room state.",
+  "标准": "Standard",
+  "宽屏": "Wide",
+  "内容宽度": "Content width",
+  "内容宽度保存在本机浏览器；宽屏按比例展开，窄屏保持单列。": "Content width is saved in this browser; wide screens expand proportionally, narrow screens stay single-column.",
+  "内容宽度比例": "Content width ratio",
+  "恢复标准列": "Reset to standard column"
 }

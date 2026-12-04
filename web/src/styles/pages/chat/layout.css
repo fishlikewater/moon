@@ -47,7 +47,8 @@
 
 .room-main .chat-panel,
 .direct-main .chat-panel {
-  max-width: none;
+  max-width: var(--content-width-max, 960px);
+  margin-inline: auto;
 }
 
 /* 右侧竖排操作：位于聊天面板外的右侧空白，不遮挡消息。 */
@@ -143,3 +144,11 @@
   box-shadow: var(--shadow-card);
 }
 
+
+/* 窄屏单列：内容宽度偏好只作用于宽屏，手机宽度始终铺满。 */
+@media (max-width: 768px) {
+  .room-main .chat-panel,
+  .direct-main .chat-panel {
+    max-width: none;
+  }
+}

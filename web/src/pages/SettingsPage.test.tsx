@@ -290,3 +290,57 @@ describe("SettingsPage 界面语言", () => {
     ).toBe("false");
   });
 });
+
+describe("SettingsPage 内容宽度", () => {
+  beforeEach(() => {
+    window.localStorage.removeItem("moon-content-width");
+    document.documentElement.style.removeProperty("--content-width-max");
+  });
+
+  function contentWidthMax(): string {
+    return document.documentElement.style.getPropertyValue("--content-width-max");
+  }
+
+  it("默认标准列，切到宽屏显示滑杆并持久化", async () => {
+    renderPage();
+
+    const standard = await screen.findByRole("button", { name: "标准" });
+    expect(standard.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByLabelText("内容宽度比例")).toBeNull();
+    expect(contentWidthMax()).toBe("960px");
+
+    fireEvent.click(screen.getByRole("button", { name: "宽屏" }));
+    const slider = screen.getByLabelText("内容宽度比例") as HTMLInputElement;
+    expect(slider.value).toBe("70");
+    expect(contentWidthMax()).toBe("clamp(960px, 70%, 1680px)");
+
+    fireEvent.change(slider, { target: { value: "80" } });
+    expect(contentWidthMax()).toBe("clamp(960px, 80%, 1680px)");
+    expect(
+      JSON.parse(window.localStorage.getItem("moon-content-width") ?? "null"),
+    ).toEqual({ mode: "wide", ratio: 0.8 });
+  });
+
+  it("恢复标准列清除宽屏比例", async () => {
+    window.localStorage.setItem(
+      "moon-content-width",
+      JSON.stringify({ mode: "wide", ratio: 0.8 }),
+    );
+    renderPage();
+
+    const slider = (await screen.findByLabelText(
+      "内容宽度比例",
+    )) as HTMLInputElement;
+    expect(slider.value).toBe("80");
+
+    fireEvent.click(screen.getByRole("button", { name: "恢复标准列" }));
+    expect(
+      screen.getByRole("button", { name: "标准" }).getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(screen.queryByLabelText("内容宽度比例")).toBeNull();
+    expect(contentWidthMax()).toBe("960px");
+    expect(
+      JSON.parse(window.localStorage.getItem("moon-content-width") ?? "null"),
+    ).toEqual({ mode: "standard", ratio: 0.7 });
+  });
+});

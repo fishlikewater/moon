@@ -30,6 +30,7 @@ import {
   writeThemePreference,
   type ThemePreference,
 } from "../useTheme";
+import { useContentWidth } from "../useContentWidth";
 import { SETTINGS_CHANGED_EVENT } from "../useNotifications";
 
 const PERMISSION_OPTIONS: ReadonlyArray<{
@@ -71,6 +72,7 @@ export default function SettingsPage() {
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [themePreference, setThemePreference] =
     useState<ThemePreference>(initialThemePreference);
+  const contentWidth = useContentWidth();
   const [binaries, setBinaries] = useState<{
     zcode: HarnessBinaryStatus;
     codex: HarnessBinaryStatus;
@@ -295,6 +297,55 @@ export default function SettingsPage() {
                   {option.label}
                 </button>
               ))}
+            </div>
+            <p className="settings-note">
+              内容宽度保存在本机浏览器；宽屏按比例展开，窄屏保持单列。
+            </p>
+            <div className="settings-segmented" role="group" aria-label="内容宽度">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                aria-pressed={contentWidth.preference.mode === "standard"}
+                onClick={() => contentWidth.setMode("standard")}
+              >
+                标准
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                aria-pressed={contentWidth.preference.mode === "wide"}
+                onClick={() => contentWidth.setMode("wide")}
+              >
+                宽屏
+              </button>
+            </div>
+            {contentWidth.preference.mode === "wide" ? (
+              <label className="settings-width">
+                <span>内容宽度比例</span>
+                <input
+                  type="range"
+                  min={50}
+                  max={100}
+                  step={5}
+                  value={Math.round(contentWidth.preference.ratio * 100)}
+                  aria-label="内容宽度比例"
+                  onChange={(event) =>
+                    contentWidth.setRatio(Number(event.target.value) / 100)
+                  }
+                />
+                <span className="settings-width-value">
+                  {Math.round(contentWidth.preference.ratio * 100)}%
+                </span>
+              </label>
+            ) : null}
+            <div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={contentWidth.reset}
+              >
+                恢复标准列
+              </button>
             </div>
           </section>
 
