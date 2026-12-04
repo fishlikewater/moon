@@ -1492,3 +1492,98 @@ async fn v49_creates_search_indexes_and_backfills_existing_data() {
     db.close().await;
 }
 
+
+/// v50：运行活动表、主键、过期索引与运行级联删除。
+#[tokio::test]
+async fn v50_creates_run_activities_with_cascade() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("run-activities.db");
+    let db = Db::open(&path).await.unwrap();
+
+    let tables: Vec<String> = sqlx::query("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String, _>("name"))
+        .collect();
+    assert!(
+        tables.contains(&"run_activities".to_string()),
+        "v50 缺少 run_activities：{tables:?}"
+    );
+
+    let indexes: Vec<String> =
+        sqlx::query("SELECT name FROM sqlite_master WHERE type = 'index'")
+            .fetch_all(db.pool())
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.get::<String, _>("name"))
+            .collect();
+    assert!(
+        indexes
+            .iter()
+            .any(|name| name == "idx_run_activities_at"),
+        "v50 缺少 idx_run_activities_at：{indexes:?}"
+    );
+
+    let primary_key: Vec<String> = sqlx::query("PRAGMA table_info(run_activities)")
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+        .iter()
+        .filter(|row| row.get::<i64, _>("pk") > 0)
+        .map(|row| row.get::<String, _>("name"))
+        .collect();
+    assert_eq!(
+        primary_key,
+        vec!["run_id".to_string(), "seq".to_string()],
+        "run_activities 主键必须是 (run_id, seq)"
+    );
+
+    sqlx::raw_sql(
+        "INSERT INTO agents (id, name, persona, harness, created_at)
+         VALUES (1, '活动助手', '人设', 'fake', 1);
+         INSERT INTO rooms (id, name, workspace_dir, created_at)
+         VALUES (1, '活动房', '.', 1);
+         INSERT INTO agent_runs (id, room_id, agent_id, status, prompt, created_at)
+         VALUES (1, 1, 1, 'running', '提示', 1);
+         INSERT INTO run_activities (run_id, seq, kind, title, detail, at)
+         VALUES (1, 1, 'tool', '调用 shell', 'cargo test', 10);",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+
+    sqlx::query("DELETE FROM agent_runs WHERE id = 1")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    let remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM run_activities")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(remaining, 0, "删除运行必须级联删除活动");
+
+    // 回退到 v49 并删表，模拟旧库升级；重开必须恢复表。
+    sqlx::raw_sql(
+        "DROP INDEX idx_run_activities_at;
+         DROP TABLE run_activities;
+         PRAGMA user_version = 49;",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    db.close().await;
+
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+    let restored: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'run_activities'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(restored, 1, "升级后必须重建 run_activities");
+    db.close().await;
+}

@@ -1,15 +1,18 @@
-//! 运行活动注册表。
+//! 运行活动注册表与持久化辅助。
 //!
-//! 只保存在进程内：运行期间供实时广播、运行结束后供「最近运行」回看。
-//! 不写数据库；进程重启后活动为空，运行本身仍可从 `agent_runs` 读取。
+//! 内存注册表负责 `seq` 递增与运行期实时快照；持久化由 `RunActivityStore`
+//! 在广播前完成，进程重启后运行详情仍可回看。旧活动按保留期清理。
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use serde_json::Value;
 
 use crate::domain::now_ms;
 use crate::domain::run::{RunActivity, RunActivityKind};
+use crate::error::AppResult;
+use crate::store::RunActivityStore;
 
 /// 单个运行保留的活动条数上限；超出时丢弃最旧条目。
 pub const RUN_ACTIVITY_LIMIT: usize = 300;
@@ -17,6 +20,8 @@ pub const RUN_ACTIVITY_LIMIT: usize = 300;
 pub const RUN_ACTIVITY_DETAIL_LIMIT: usize = 800;
 /// 注册表最多保留的运行数。
 pub const RUN_ACTIVITY_RUN_LIMIT: usize = 200;
+/// 活动保留期：早于 30 天的活动由启动与周期清理删除。
+pub const RUN_ACTIVITY_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
 const RUN_ACTIVITY_TITLE_LIMIT: usize = 120;
 const TOOL_PAYLOAD_LIMIT: usize = 400;
@@ -110,6 +115,42 @@ impl RunActivityRegistry {
             .activities
             .len()
     }
+}
+
+/// 把数据库快照与内存快照按 `seq` 合并；内存值优先，运行中可读到最新条目。
+pub fn merge_activities(
+    persisted: Vec<RunActivity>,
+    live: Vec<RunActivity>,
+) -> Vec<RunActivity> {
+    let mut by_seq: BTreeMap<i64, RunActivity> = persisted
+        .into_iter()
+        .map(|activity| (activity.seq, activity))
+        .collect();
+    for activity in live {
+        by_seq.insert(activity.seq, activity);
+    }
+    by_seq.into_values().collect()
+}
+
+/// 删除早于保留期的活动；返回删除行数。
+pub async fn prune_expired(store: &RunActivityStore) -> AppResult<u64> {
+    store
+        .prune_before(now_ms() - RUN_ACTIVITY_RETENTION_MS)
+        .await
+}
+
+/// 生产启动循环：按固定周期清理过期活动，与调度循环共用首轮延迟语义。
+pub fn spawn_prune_loop(store: RunActivityStore, period: Duration) {
+    crate::services::task_scheduler::spawn_periodic(period, move || {
+        let store = store.clone();
+        async move {
+            match prune_expired(&store).await {
+                Ok(0) => {}
+                Ok(deleted) => tracing::info!(deleted, "run activities pruned"),
+                Err(error) => tracing::warn!(%error, "run activity prune failed"),
+            }
+        }
+    });
 }
 
 /// 把工具输入压缩成一行可读摘要；返回值已截断。
@@ -222,5 +263,29 @@ mod tests {
         assert_eq!(second.seq, 2);
         assert_eq!(registry.list(1).len(), 2);
         assert_eq!(registry.list(2).len(), 0);
+    }
+
+    fn activity(seq: i64, title: &str) -> RunActivity {
+        RunActivity {
+            run_id: 1,
+            seq,
+            kind: RunActivityKind::Status,
+            title: title.to_string(),
+            detail: None,
+            at: seq * 10,
+        }
+    }
+
+    #[test]
+    fn merge_prefers_live_and_orders_by_seq() {
+        let merged = merge_activities(
+            vec![activity(2, "旧"), activity(1, "第一条")],
+            vec![activity(2, "最新"), activity(3, "第三条")],
+        );
+        assert_eq!(
+            merged.iter().map(|item| item.seq).collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+        assert_eq!(merged[1].title, "最新");
     }
 }

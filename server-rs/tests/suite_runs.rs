@@ -17,6 +17,9 @@ mod run_timeout_setting;
 #[path = "cases/runs_changes.rs"]
 mod runs_changes;
 
+#[path = "cases/run_activities.rs"]
+mod run_activities;
+
 #[path = "cases/remote_access.rs"]
 mod remote_access;
 

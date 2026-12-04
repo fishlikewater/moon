@@ -217,9 +217,20 @@ impl RunActivityKind {
             Self::Status => "status",
         }
     }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "reasoning" => Some(Self::Reasoning),
+            "tool" => Some(Self::Tool),
+            "usage" => Some(Self::Usage),
+            "approval" => Some(Self::Approval),
+            "status" => Some(Self::Status),
+            _ => None,
+        }
+    }
 }
 
-/// 一次 harness 运行期间的一条可展示活动；不落库。
+/// 一次 harness 运行期间的一条可展示活动；运行期间广播前落库，重启后仍可回看。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunActivity {

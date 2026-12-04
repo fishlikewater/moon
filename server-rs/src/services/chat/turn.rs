@@ -184,26 +184,6 @@ impl ChatService {
         }];
         let mut switched = false;
 
-        let flush_reasoning = |buffer: &mut String| {
-            let text = buffer.trim();
-            if text.is_empty() {
-                buffer.clear();
-                return;
-            }
-            let detail = text.to_string();
-            buffer.clear();
-            let activity = self.activity.record(
-                run.id,
-                RunActivityKind::Reasoning,
-                "思考",
-                Some(&detail),
-            );
-            self.broadcast(room_id, RoomEvent::RunActivity {
-                room_id,
-                activity,
-            });
-        };
-
         // 检查点在首次成功创建适配器时确定工作区，流结束后仍要用同一路径。
         let mut checkpoint_workspace: Option<std::path::PathBuf> = None;
         let mut checkpoint_before: Option<String> = None;
@@ -354,11 +334,13 @@ impl ChatService {
                         if let RunEvent::Reasoning(text) = event {
                             reasoning_buffer.push_str(&text);
                             if reasoning_buffer.chars().count() >= REASONING_CHUNK_CHARS {
-                                flush_reasoning(&mut reasoning_buffer);
+                                self.flush_reasoning(room_id, run.id, &mut reasoning_buffer)
+                                    .await;
                             }
                             continue;
                         }
-                        flush_reasoning(&mut reasoning_buffer);
+                        self.flush_reasoning(room_id, run.id, &mut reasoning_buffer)
+                            .await;
 
                         match event {
                             RunEvent::TextDelta(text) => {
@@ -452,7 +434,8 @@ impl ChatService {
                                     RunActivityKind::Tool,
                                     &format!("调用 {name}"),
                                     summarize_tool_payload(&input).as_deref(),
-                                );
+                                )
+                                .await;
                             }
                             RunEvent::ToolEnd {
                                 tool_call_id,
@@ -477,7 +460,8 @@ impl ChatService {
                                     RunActivityKind::Tool,
                                     &title,
                                     summarize_tool_payload(&Value::String(detail)).as_deref(),
-                                );
+                                )
+                                .await;
                             }
                             RunEvent::Usage {
                                 token_count,
@@ -502,7 +486,8 @@ impl ChatService {
                                         RunActivityKind::Usage,
                                         "本轮用量",
                                         Some(&summary),
-                                    );
+                                    )
+                                    .await;
                                 }
                             }
                             RunEvent::Status(text) => {
@@ -512,7 +497,8 @@ impl ChatService {
                                     RunActivityKind::Status,
                                     "阶段提示",
                                     Some(&text),
-                                );
+                                )
+                                .await;
                             }
                             RunEvent::Session(harness_session_id) => {
                                 // 会话 ID 在运行中途才能确定；失败运行也保留会话记录。
@@ -553,7 +539,8 @@ impl ChatService {
                                     RunActivityKind::Approval,
                                     &request.title,
                                     request.detail.as_deref(),
-                                );
+                                )
+                                .await;
                                 pending_interactions.insert(request.id.clone(), request.clone());
                                 self.broadcast(room_id, RoomEvent::InteractionRequested {
                                     room_id,
@@ -575,7 +562,8 @@ impl ChatService {
                                     RunActivityKind::Approval,
                                     "审批结果",
                                     Some(&label),
-                                );
+                                )
+                                .await;
                                 self.broadcast(room_id, RoomEvent::InteractionResolved {
                                     room_id,
                                     run_id: run.id,
@@ -650,7 +638,8 @@ impl ChatService {
                     "切换到模型 {}",
                     next_model_id.as_deref().unwrap_or("未配置")
                 )),
-            );
+            )
+            .await;
             attempt_config = Some(next);
             switched = true;
             // 候选从干净状态开始：不拼接主模型的部分输出或推理。
@@ -667,7 +656,8 @@ impl ChatService {
         }
 
         // 流结束时把最后一段推理落定，不丢弃已产生的活动。
-        flush_reasoning(&mut reasoning_buffer);
+        self.flush_reasoning(room_id, run.id, &mut reasoning_buffer)
+            .await;
 
         // 最终回复只取最后一段：阶段已作为 progress 落定，不能重复拼接。
         let final_hint = final_text.filter(|text| !text.trim().is_empty());
@@ -1122,6 +1112,23 @@ impl ChatService {
             None => None,
         };
         (model_id, model_price_micros)
+    }
+
+    /// 推理片段收束时落一条「思考」活动；空文本只清空缓冲。
+    async fn flush_reasoning(&self, room_id: i64, run_id: i64, buffer: &mut String) {
+        let detail = buffer.trim().to_string();
+        buffer.clear();
+        if detail.is_empty() {
+            return;
+        }
+        self.record_activity(
+            room_id,
+            run_id,
+            RunActivityKind::Reasoning,
+            "思考",
+            Some(&detail),
+        )
+        .await;
     }
 }
 

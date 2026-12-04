@@ -61,6 +61,7 @@ use crate::services::room_history::{RoomBusyFn, RoomHistoryOptions, RoomHistoryS
 use crate::services::rooms::RoomService;
 use crate::services::routine_scheduler::RoutineScheduler;
 use crate::services::routines::RoutineService;
+use crate::services::run_activity::{prune_expired, spawn_prune_loop};
 use crate::services::sessions::SessionService;
 use crate::services::settings::SettingsService;
 use crate::services::task_scheduler::{spawn_loop, TaskScheduler};
@@ -74,8 +75,8 @@ use crate::static_web::StaticAssets;
 use crate::store::{
     AgentStore, ApiProviderStore, AttachmentStore, CollaborationStore, CustomHarnessStore,
     DiscussionStore, InboxStateStore, InteractionStore, MessageStore, ModelPriceStore,
-    NotificationStore, QueueStore, ReadStateStore, RemoteDeviceStore, RoomStore, RunStore,
-    RoutineStore, SearchStore, SessionStore,
+    NotificationStore, QueueStore, ReadStateStore, RemoteDeviceStore, RoomStore,
+    RunActivityStore, RunStore, RoutineStore, SearchStore, SessionStore,
     SettingsStore, TaskStore, WebhookStore, WorkflowStore, WorkflowTriggerStore,
 };
 use crate::ws::RoomSocketHub;
@@ -175,6 +176,13 @@ impl AppState {
         let message_store = MessageStore::new(db.clone());
         let read_state_store = ReadStateStore::new(db.clone());
         let run_store = RunStore::new(db.clone());
+        let run_activity_store = RunActivityStore::new(db.clone());
+        // 启动清理：只删过期活动，失败不阻断启动。
+        match prune_expired(&run_activity_store).await {
+            Ok(0) => {}
+            Ok(deleted) => tracing::info!(deleted, "run activities pruned at startup"),
+            Err(error) => tracing::warn!(%error, "run activity startup prune failed"),
+        }
         let model_price_store = ModelPriceStore::new(db.clone());
         let usage_service = Arc::new(crate::services::usage::UsageService::new(
             db.clone(),
@@ -298,6 +306,7 @@ impl AppState {
             model_prices: model_price_store.clone(),
             suggestions: Some(suggestions.clone()),
             agent_profiles: agent_profile_service.clone(),
+            run_activity_store: run_activity_store.clone(),
         }));
 
         let routine_store = RoutineStore::new(db.clone());
@@ -439,6 +448,11 @@ impl AppState {
         crate::services::routine_scheduler::spawn_routine_loop(
             routine_scheduler.clone(),
             std::time::Duration::from_secs(15),
+        );
+        // 运行活动保留期清理：首轮已在上方执行，循环按 6 小时周期兜底。
+        spawn_prune_loop(
+            run_activity_store,
+            std::time::Duration::from_secs(6 * 60 * 60),
         );
 
         Ok(Self {

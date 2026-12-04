@@ -1,0 +1,204 @@
+//! 运行活动持久化：重启后运行详情仍可回看。
+
+use std::sync::{Arc, Mutex};
+
+use axum::http::StatusCode;
+use crate::common::{
+    create_agent, create_room, get, post, setup_with_adapter, wait_for_runs, TestApp,
+};
+use moon_server::adapters::{AdapterFactory, EventStream, HarnessAdapter};
+use moon_server::db::Db;
+use moon_server::domain::agent::{Agent, HarnessKind};
+use moon_server::domain::run_event::{RunEvent, RunInput};
+use moon_server::{build_app, AppState, AppStateOptions};
+use serde_json::{json, Value};
+
+struct RecordingAdapter {
+    events: Vec<RunEvent>,
+    inputs: Arc<Mutex<Vec<RunInput>>>,
+}
+
+impl HarnessAdapter for RecordingAdapter {
+    fn kind(&self) -> HarnessKind {
+        HarnessKind::Fake
+    }
+
+    fn run(&self, input: RunInput) -> EventStream {
+        self.inputs.lock().unwrap().push(input);
+        Box::pin(tokio_stream::iter(
+            self.events
+                .clone()
+                .into_iter()
+                .map(Ok::<_, moon_server::error::AppError>),
+        ))
+    }
+}
+
+fn flow_factory(events: Vec<RunEvent>) -> (AdapterFactory, Arc<Mutex<Vec<RunInput>>>) {
+    let inputs = Arc::new(Mutex::new(Vec::new()));
+    let captured = inputs.clone();
+    let factory: AdapterFactory = Arc::new(move |_agent: &Agent| {
+        Ok(Arc::new(RecordingAdapter {
+            events: events.clone(),
+            inputs: captured.clone(),
+        }))
+    });
+    (factory, inputs)
+}
+
+fn activity_field<'a>(activity: &'a Value, key: &str) -> &'a Value {
+    activity.get(key).unwrap_or(&Value::Null)
+}
+
+#[tokio::test]
+async fn run_detail_survives_restart() {
+    let (factory, _inputs) = flow_factory(vec![
+        RunEvent::Status("准备执行".to_string()),
+        RunEvent::ToolStart {
+            tool_call_id: "t1".to_string(),
+            name: "shell".to_string(),
+            input: json!({ "command": "cargo test" }),
+        },
+        RunEvent::ToolEnd {
+            tool_call_id: Some("t1".to_string()),
+            name: Some("shell".to_string()),
+            ok: true,
+            detail: "ok".to_string(),
+        },
+        RunEvent::Final("完成".to_string()),
+    ]);
+    let app = setup_with_adapter(Some(factory)).await;
+    let agent = create_agent(&app, "持久成员").await;
+    let agent_id = agent["id"].as_i64().unwrap();
+    let room = create_room(&app, "持久房间", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+
+    let response = post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@持久成员 开始" }),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::ACCEPTED, "{:?}", response.body);
+    let runs = wait_for_runs(&app, room_id, 1).await;
+    let run_id = runs[0]["id"].as_i64().unwrap();
+
+    let first = get(&app, &format!("/api/rooms/{room_id}/runs/{run_id}")).await;
+    assert_eq!(first.status, StatusCode::OK);
+    let first_activities = first.body["activities"].as_array().unwrap().clone();
+    assert!(
+        first_activities.iter().any(|item| item["kind"] == "tool"),
+        "首次详情应包含工具活动：{first_activities:?}"
+    );
+    assert!(
+        first_activities.iter().any(|item| item["kind"] == "status"),
+        "首次详情应包含阶段活动：{first_activities:?}"
+    );
+
+    // 模拟进程重启：释放旧装配，保留同一数据库文件与临时目录。
+    let TestApp { router, state, dir } = app;
+    drop(router);
+    drop(state);
+
+    let db = Db::open(dir.path().join("moon.db")).await.unwrap();
+    let state = AppState::new_with_options(
+        db,
+        dir.path().join("sessions"),
+        AppStateOptions::default(),
+    )
+    .await
+    .unwrap();
+    let restarted = TestApp {
+        router: build_app(state.clone()),
+        state,
+        dir,
+    };
+
+    let second = get(
+        &restarted,
+        &format!("/api/rooms/{room_id}/runs/{run_id}"),
+    )
+    .await;
+    assert_eq!(second.status, StatusCode::OK);
+    let second_activities = second.body["activities"].as_array().unwrap();
+    assert_eq!(
+        second_activities.len(),
+        first_activities.len(),
+        "重启后活动数量不应减少：{second_activities:?}"
+    );
+    for (persisted, live) in first_activities.iter().zip(second_activities) {
+        assert_eq!(
+            activity_field(persisted, "seq"),
+            activity_field(live, "seq"),
+            "重启后 seq 顺序必须一致"
+        );
+        assert_eq!(activity_field(persisted, "kind"), activity_field(live, "kind"));
+        assert_eq!(activity_field(persisted, "title"), activity_field(live, "title"));
+    }
+}
+
+#[tokio::test]
+async fn activities_are_capped_at_limit() {
+    let events: Vec<RunEvent> = (1..=301)
+        .map(|index| RunEvent::Status(format!("步骤 {index}")))
+        .chain(std::iter::once(RunEvent::Final("完成".to_string())))
+        .collect();
+    let (factory, _inputs) = flow_factory(events);
+    let app = setup_with_adapter(Some(factory)).await;
+    let agent = create_agent(&app, "限额成员").await;
+    let agent_id = agent["id"].as_i64().unwrap();
+    let room = create_room(&app, "限额房间", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+
+    post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@限额成员 开始" }),
+    )
+    .await;
+    let runs = wait_for_runs(&app, room_id, 1).await;
+    let run_id = runs[0]["id"].as_i64().unwrap();
+
+    let detail = get(&app, &format!("/api/rooms/{room_id}/runs/{run_id}")).await;
+    let activities = detail.body["activities"].as_array().unwrap();
+    assert_eq!(activities.len(), 300, "单次运行最多保留 300 条");
+    assert_eq!(activities[0]["seq"], 2, "超过上限时丢弃最旧条目");
+    assert_eq!(activities[299]["seq"], 301);
+}
+
+#[tokio::test]
+async fn startup_prune_removes_expired_activities() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("prune.db");
+    let db = Db::open(&path).await.unwrap();
+    let now = moon_server::domain::now_ms();
+    let expired = now - 31 * 24 * 60 * 60 * 1000;
+    sqlx::raw_sql(&format!(
+        "INSERT INTO agents (id, name, persona, harness, created_at)
+         VALUES (1, '旧成员', '人设', 'fake', 1);
+         INSERT INTO rooms (id, name, workspace_dir, created_at)
+         VALUES (1, '旧房', '.', 1);
+         INSERT INTO agent_runs (id, room_id, agent_id, status, prompt, created_at)
+         VALUES (1, 1, 1, 'succeeded', '提示', 1);
+         INSERT INTO run_activities (run_id, seq, kind, title, detail, at)
+         VALUES (1, 1, 'tool', '过期活动', NULL, {expired}),
+                (1, 2, 'tool', '保留活动', NULL, {now});"
+    ))
+    .execute(db.pool())
+    .await
+    .unwrap();
+    db.close().await;
+
+    let state = AppState::new_with_options(
+        Db::open(&path).await.unwrap(),
+        dir.path().join("sessions"),
+        AppStateOptions::default(),
+    )
+    .await
+    .unwrap();
+    let rows: Vec<(i64, i64)> = sqlx::query_as("SELECT seq, at FROM run_activities ORDER BY seq")
+        .fetch_all(state.db.pool())
+        .await
+        .unwrap();
+    assert_eq!(rows, vec![(2, now)], "启动清理只删除保留期外的活动");
+}

@@ -1432,7 +1432,7 @@ export type RunActivityKind = "reasoning" | "tool" | "usage" | "approval" | "sta
 /**
  * 一次 harness 运行期间的一条可展示活动。
  *
- * 只用于实时可观测与最近运行回看；不落库，进程重启后即失效。
+ * 运行期间广播前落库，进程重启后仍可从运行详情回看。
  * `seq` 在单个运行内从 1 递增，前端据此去重与排序。
  */
 export interface RunActivity {
@@ -1488,7 +1488,7 @@ export type TimelineEntry =
 /** `GET /api/rooms/:id/runs/:runId` 响应。 */
 export interface RunDetailResponse {
   run: AgentRun;
-  /** 按 `seq` 升序；无活动或进程已重启时为空数组。 */
+  /** 按 `seq` 升序；无活动时为空数组。 */
   activities: RunActivity[];
   /** 该运行产生的阶段总结与最终回复，按 seq 升序；旧运行可能为空。 */
   messages: Message[];

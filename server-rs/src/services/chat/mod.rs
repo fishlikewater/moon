@@ -79,7 +79,8 @@ use crate::services::moderator::{
 };
 use crate::services::orchestrator::OrchestratorEngine;
 use crate::services::run_activity::{
-    format_usage_summary, summarize_tool_payload, RunActivityRegistry,
+    format_usage_summary, merge_activities, summarize_tool_payload, RunActivityRegistry,
+    RUN_ACTIVITY_LIMIT,
 };
 use crate::services::sessions::SessionService;
 use crate::services::settings::SettingsService;
@@ -92,7 +93,7 @@ use crate::store::collaborations::{
 };
 use crate::store::messages::{AppendMessageInput, UpdateMessageDiscussionInput, UpdateMessageInput};
 use crate::store::queue::PersistedQueueJob;
-use crate::store::{AgentStore, MessageStore, RoomStore, RunStore};
+use crate::store::{AgentStore, MessageStore, RoomStore, RunActivityStore, RunStore};
 
 /// 流式占位消息落库节流间隔。
 const STREAM_FLUSH_INTERVAL_MS: u64 = 60;
@@ -254,6 +255,8 @@ pub struct ChatServiceOptions {
     pub suggestions: Option<Arc<crate::services::suggestions::SuggestionService>>,
     /// 智能体工作方法与长期记忆。
     pub agent_profiles: Arc<AgentProfileService>,
+    /// 运行活动持久化；写入失败只告警，不影响运行。
+    pub run_activity_store: RunActivityStore,
 }
 
 #[derive(Clone)]
@@ -275,6 +278,7 @@ pub struct ChatService {
     suggestions: Option<Arc<crate::services::suggestions::SuggestionService>>,
     agent_profiles: Arc<AgentProfileService>,
     activity: Arc<RunActivityRegistry>,
+    run_activity_store: RunActivityStore,
     /// 运行中运行的取消标志；运行结束由 RAII guard 移除。
     cancellations: Arc<Mutex<HashMap<i64, Arc<AtomicBool>>>>,
     /// 用户消息发言批次；键为触发的用户消息 id。
@@ -323,6 +327,7 @@ impl ChatService {
             suggestions: options.suggestions,
             agent_profiles: options.agent_profiles,
             activity: Arc::new(RunActivityRegistry::default()),
+            run_activity_store: options.run_activity_store,
             cancellations: Arc::new(Mutex::new(HashMap::new())),
             speech_batches: Arc::new(Mutex::new(HashMap::new())),
             discussion_service: Arc::new(RwLock::new(None)),
@@ -525,7 +530,10 @@ impl ChatService {
             return Err(AppError::not_found(format!("运行不存在：{run_id}")));
         }
         Ok(RunDetailResponse {
-            activities: self.activity.list(run_id),
+            activities: merge_activities(
+                self.run_activity_store.list(run_id).await?,
+                self.activity.list(run_id),
+            ),
             messages: self.messages.list_by_run(run_id).await?,
             run,
         })
@@ -854,7 +862,8 @@ impl ChatService {
         (self.broadcast)(room_id, &event);
     }
 
-    fn record_activity(
+    /// 记录活动：内存分配 `seq` 后先落库再广播；落库失败只告警，不阻断运行。
+    async fn record_activity(
         &self,
         room_id: i64,
         run_id: i64,
@@ -863,6 +872,19 @@ impl ChatService {
         detail: Option<&str>,
     ) {
         let activity = self.activity.record(run_id, kind, title, detail);
+        if let Err(error) = self
+            .run_activity_store
+            .append(&activity, RUN_ACTIVITY_LIMIT as i64)
+            .await
+        {
+            tracing::warn!(
+                room_id,
+                run_id,
+                seq = activity.seq,
+                error = %error,
+                "run activity persist failed"
+            );
+        }
         self.broadcast(room_id, RoomEvent::RunActivity {
             room_id,
             activity,

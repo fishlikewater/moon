@@ -11,7 +11,7 @@ use sqlx::{Row, SqlitePool, Transaction};
 
 use crate::error::AppResult;
 
-pub const LATEST_VERSION: i64 = 49;
+pub const LATEST_VERSION: i64 = 50;
 
 enum Step {
     /// 一段可包含多条语句的 DDL/DML。
@@ -622,6 +622,11 @@ const MIGRATIONS: &[Migration] = &[
         // 迁移末尾回填历史数据。会话索引额外带房间/智能体名，改名时重建。
         version: 49,
         steps: &[Step::Sql(V49_SEARCH)],
+    },
+    Migration {
+        // v50：运行活动持久化；广播前落库，重启后运行详情仍可回看。
+        version: 50,
+        steps: &[Step::Sql(V50_RUN_ACTIVITIES)],
     },
 ];
 
@@ -1405,4 +1410,22 @@ SELECT
 FROM agent_sessions AS s
 LEFT JOIN rooms AS r ON r.id = s.room_id
 LEFT JOIN agents AS a ON a.id = s.agent_id;
+"#;
+
+/// v50：运行活动持久化。
+///
+/// `(run_id, seq)` 是主键：同一运行内 `seq` 由内存注册表递增，重复写入时覆盖；
+/// 运行删除级联清空活动，`at` 索引服务保留期清理。
+const V50_RUN_ACTIVITIES: &str = r#"
+CREATE TABLE IF NOT EXISTS run_activities (
+  run_id INTEGER NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  detail TEXT,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (run_id, seq)
+);
+
+CREATE INDEX IF NOT EXISTS idx_run_activities_at ON run_activities (at);
 "#;
