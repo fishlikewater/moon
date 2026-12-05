@@ -20,8 +20,9 @@ const stylesDir = path.dirname(fileURLToPath(import.meta.url));
 // A4-3 新增收件箱页面样式，基线随之更新。
 // A4-5 added toast styles; baseline updated.
 // A4-6 新增房间搜索样式与命令面板片段样式，基线随之更新。
+// V5-2 新增附件预览浮层与预览入口样式，基线随之更新。
 const baselineSha256 =
-  "261625d1c1ac27da18d7c17267ac16bb212929065f74a70f98cc9bc5c165f639";
+  "9f46f629be0ca4f7cf078faa4ddc1c7d6af01156e5bfa789c8f8b408c1280c1a";
 
 function normalize(value: string): string {
   return value.replace(/\r\n/g, "\n");

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   downloadAuthorized,
   useAuthorizedObjectUrl,
+  useAuthorizedText,
 } from "./useAuthorizedResource";
 
 vi.mock("../api/client", () => {
@@ -53,8 +54,10 @@ describe("useAuthorizedObjectUrl", () => {
       useAuthorizedObjectUrl("/api/attachments/1"),
     );
 
+    expect(result.current.loading).toBe(true);
     await waitFor(() => expect(result.current.url).toBe("blob:one"));
     expect(result.current.failed).toBe(false);
+    expect(result.current.loading).toBe(false);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith("/api/attachments/1");
   });
@@ -67,11 +70,31 @@ describe("useAuthorizedObjectUrl", () => {
     );
     await waitFor(() => expect(unauthorized.result.current.failed).toBe(true));
     expect(unauthorized.result.current.url).toBeNull();
+    expect(unauthorized.result.current.loading).toBe(false);
 
     fetchMock.mockRejectedValueOnce(new Error("网络错误"));
     const offline = renderHook(() => useAuthorizedObjectUrl("/api/attachments/3"));
     await waitFor(() => expect(offline.result.current.failed).toBe(true));
     expect(offline.result.current.url).toBeNull();
+  });
+
+  it("retry 重新请求并清除失败状态", async () => {
+    createObjectURL.mockReturnValue("blob:retry");
+    fetchMock
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(blobResponse());
+
+    const { result } = renderHook(() =>
+      useAuthorizedObjectUrl("/api/attachments/4"),
+    );
+
+    await waitFor(() => expect(result.current.failed).toBe(true));
+    act(() => {
+      result.current.retry();
+    });
+    await waitFor(() => expect(result.current.url).toBe("blob:retry"));
+    expect(result.current.failed).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("地址变化与卸载时撤销旧对象地址", async () => {
@@ -95,6 +118,53 @@ describe("useAuthorizedObjectUrl", () => {
     unmount();
     expect(revokeObjectURL).toHaveBeenCalledTimes(2);
     expect(revokeObjectURL).toHaveBeenLastCalledWith("blob:two");
+  });
+});
+
+describe("useAuthorizedText", () => {
+  it("成功时返回文本并结束载入", async () => {
+    fetchMock.mockResolvedValue(
+      new Response("第一行\n第二行", { status: 200 }),
+    );
+
+    const { result } = renderHook(() =>
+      useAuthorizedText("/api/attachments/5"),
+    );
+
+    expect(result.current.loading).toBe(true);
+    await waitFor(() => expect(result.current.text).toBe("第一行\n第二行"));
+    expect(result.current.failed).toBe(false);
+    expect(result.current.loading).toBe(false);
+    expect(fetchMock).toHaveBeenCalledWith("/api/attachments/5");
+  });
+
+  it("非 2xx 时 failed 为真且没有文本", async () => {
+    fetchMock.mockResolvedValue(new Response("missing", { status: 404 }));
+
+    const { result } = renderHook(() =>
+      useAuthorizedText("/api/attachments/6"),
+    );
+
+    await waitFor(() => expect(result.current.failed).toBe(true));
+    expect(result.current.text).toBeNull();
+    expect(result.current.loading).toBe(false);
+  });
+
+  it("retry 重新请求并返回文本", async () => {
+    fetchMock
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(new Response("恢复了", { status: 200 }));
+
+    const { result } = renderHook(() =>
+      useAuthorizedText("/api/attachments/7"),
+    );
+
+    await waitFor(() => expect(result.current.failed).toBe(true));
+    act(() => {
+      result.current.retry();
+    });
+    await waitFor(() => expect(result.current.text).toBe("恢复了"));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
 

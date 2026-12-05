@@ -1,22 +1,26 @@
 import { Fragment, useState } from "react";
 import type { MessageAttachment } from "@moon/shared";
 import { api } from "../../api/client";
-import {
-  formatFileSize,
-  isImageAttachment,
-} from "../../components/attachmentView";
+import { formatFileSize } from "../../components/attachmentView";
 import {
   downloadAuthorized,
   useAuthorizedObjectUrl,
 } from "../../hooks/useAuthorizedResource";
+import { AttachmentPreview } from "./AttachmentPreview";
+import { previewKindOf } from "./attachmentPreviewModel";
 
-/** 单个附件：图片先经带令牌请求取回，其余给可聚焦的下载链接。 */
+/** 单个附件：图片缩略图与文本/PDF 预览入口，其余给可聚焦的下载链接。 */
 function AuthorizedAttachment({
   attachment,
+  index,
+  onPreview,
 }: {
   attachment: MessageAttachment;
+  index: number;
+  onPreview: (index: number) => void;
 }) {
-  const isImage = isImageAttachment(attachment.mimeType);
+  const kind = previewKindOf(attachment.mimeType);
+  const isImage = kind === "image";
   const href = api.attachments.url(attachment.id);
   const image = useAuthorizedObjectUrl(isImage ? href : null);
   const [decodeFailed, setDecodeFailed] = useState(false);
@@ -62,12 +66,14 @@ function AuthorizedAttachment({
       return image.failed || decodeFailed ? downloadLink : null;
     }
     return (
-      <a
+      <button
+        type="button"
         className="msg-attachment-image"
-        href={image.url}
-        target="_blank"
-        rel="noreferrer"
         title={`${attachment.name}（${formatFileSize(attachment.size)}）`}
+        aria-label="预览附件"
+        onClick={() => {
+          onPreview(index);
+        }}
       >
         <img
           src={image.url}
@@ -75,27 +81,61 @@ function AuthorizedAttachment({
           loading="lazy"
           onError={() => setDecodeFailed(true)}
         />
-      </a>
+      </button>
     );
   }
 
-  return downloadLink;
+  return (
+    <span className="msg-attachment-item">
+      {downloadLink}
+      {kind !== "unsupported" && (
+        <button
+          type="button"
+          className="msg-attachment-preview"
+          aria-label="预览附件"
+          onClick={() => {
+            onPreview(index);
+          }}
+        >
+          预览
+        </button>
+      )}
+    </span>
+  );
 }
 
-/** 消息附件：图片给缩略预览，其余给下载链接。 */
+/** 消息附件：缩略图与预览入口，失败退回下载。 */
 export function MessageAttachments({
   attachments,
 }: {
   attachments: readonly MessageAttachment[];
 }) {
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+
   if (attachments.length === 0) {
     return null;
   }
+
   return (
-    <div className="msg-attachments" aria-label="附件">
-      {attachments.map((attachment) => (
-        <AuthorizedAttachment key={attachment.id} attachment={attachment} />
-      ))}
-    </div>
+    <Fragment>
+      <div className="msg-attachments" aria-label="附件">
+        {attachments.map((attachment, index) => (
+          <AuthorizedAttachment
+            key={attachment.id}
+            attachment={attachment}
+            index={index}
+            onPreview={setPreviewIndex}
+          />
+        ))}
+      </div>
+      <AttachmentPreview
+        attachments={attachments}
+        index={previewIndex ?? -1}
+        onIndexChange={setPreviewIndex}
+        onClose={() => {
+          setPreviewIndex(null);
+        }}
+      />
+    </Fragment>
   );
 }
