@@ -65,6 +65,7 @@ use crate::services::context_compaction::{
     CONTEXT_MAX_MESSAGES,
 };
 use crate::services::discussion::DiscussionService;
+use crate::services::files;
 use crate::services::interactions::InteractionHub;
 use crate::services::message_artifacts::{
     archive_path, compact_message_line, context_messages, digest_line_chars,
@@ -568,6 +569,46 @@ impl ChatService {
             }),
             Err(error) => Ok(RunChanges::unavailable(error.message)),
         }
+    }
+
+    /// 读取该运行新增或修改且仍存在的文件；只读，不暴露任意工作区路径。
+    pub async fn read_run_output(
+        &self,
+        raw_room_id: &str,
+        raw_run_id: &str,
+        relative_path: &str,
+    ) -> AppResult<files::DownloadedFile> {
+        files::validate_relative_path(relative_path)?;
+        let run = self.require_run(raw_room_id, raw_run_id).await?;
+        if run.status == RunStatus::Running {
+            return Err(AppError::constraint("运行进行中，暂不能读取产出"));
+        }
+        let (Some(before), Some(after)) = (
+            run.checkpoint_before.clone(),
+            run.checkpoint_after.clone(),
+        ) else {
+            return Err(AppError::not_found("该运行没有检查点"));
+        };
+        let workspace = match self.run_checkpoint_workspace(&run).await {
+            Ok(workspace) => workspace,
+            Err(error) => return Err(AppError::not_found(error.message)),
+        };
+        // diff 路径相对 Git 仓库根；房间/成员工作区可能是仓库子目录。
+        let Some(repo_root) = self.checkpoints.repo_root(&workspace).await else {
+            return Err(AppError::not_found("运行工作区不是 Git 仓库"));
+        };
+        let changed = self
+            .checkpoints
+            .diff(&repo_root, &before, &after)
+            .await
+            .map_err(|error| AppError::not_found(error.message))?;
+        if !changed
+            .iter()
+            .any(|file| file.path == relative_path && matches!(file.status.as_str(), "A" | "M"))
+        {
+            return Err(AppError::not_found("文件不在本次运行产出中"));
+        }
+        files::read_relative_file(&repo_root, relative_path).await
     }
 
     /// 把工作区回退到运行前快照；只动文件，不改对话与运行记录。

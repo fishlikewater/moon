@@ -4,8 +4,11 @@ use std::collections::HashMap;
 
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
+use axum::http::{header, HeaderMap, HeaderValue};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::domain::interaction::{
@@ -52,6 +55,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/rooms/{id}/runs/{run_id}/changes",
             get(get_run_changes),
+        )
+        .route(
+            "/api/rooms/{id}/runs/{run_id}/outputs/download",
+            get(download_run_output),
         )
         .route(
             "/api/rooms/{id}/runs/{run_id}/revert",
@@ -108,6 +115,42 @@ async fn get_run_changes(
     Path((id, run_id)): Path<(String, String)>,
 ) -> AppResult<Json<RunChanges>> {
     Ok(Json(state.chat.get_run_changes(&id, &run_id).await?))
+}
+
+#[derive(Debug, Deserialize)]
+struct RunOutputQuery {
+    path: Option<String>,
+}
+
+/// 读取本次运行新增/修改且仍存在的文件；仅用于预览与下载。
+async fn download_run_output(
+    State(state): State<AppState>,
+    Path((id, run_id)): Path<(String, String)>,
+    Query(query): Query<RunOutputQuery>,
+) -> AppResult<Response> {
+    let path = query.path.unwrap_or_default();
+    if path.trim().is_empty() {
+        return Err(AppError::validation("缺少 path 参数"));
+    }
+    let file = state.chat.read_run_output(&id, &run_id, &path).await?;
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    headers.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&format!(
+            "attachment; filename=\"{}\"",
+            file.file_name
+        ))
+        .map_err(|_| AppError::internal("无法生成文件下载响应头"))?,
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    Ok((headers, Bytes::from(file.bytes)).into_response())
 }
 
 /// 回退到运行前快照；运行进行中或没有检查点返回 409。

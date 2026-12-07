@@ -164,12 +164,23 @@ impl CheckpointService {
                     (*insertions, *deletions, *binary)
                 })
                 .unwrap_or((None, None, false));
+            let path_text = String::from_utf8_lossy(path).into_owned();
+            let size = if matches!(status.as_str(), "A" | "M") {
+                tokio::fs::metadata(root.join(&path_text))
+                    .await
+                    .ok()
+                    .filter(|metadata| metadata.is_file())
+                    .map(|metadata| metadata.len())
+            } else {
+                None
+            };
             files.push(RunChangeFile {
-                path: String::from_utf8_lossy(path).into_owned(),
+                path: path_text,
                 status,
                 insertions,
                 deletions,
                 binary,
+                size,
             });
         }
         Ok(files)

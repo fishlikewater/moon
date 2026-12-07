@@ -1503,6 +1503,8 @@ export interface RunChangeFile {
   insertions: number | null;
   deletions: number | null;
   binary: boolean;
+  /** 当前工作区中的字节数；文件已删除或不可读时为 null。 */
+  size: number | null;
 }
 
 export type RunChangesAvailability = "available" | "unavailable";

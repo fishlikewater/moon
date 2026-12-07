@@ -155,6 +155,8 @@ pub struct RunChangeFile {
     pub insertions: Option<i64>,
     pub deletions: Option<i64>,
     pub binary: bool,
+    /// 当前工作区中的字节数；文件已删除或不可读时为 None。
+    pub size: Option<u64>,
 }
 
 /// 运行改动查询结果；不可用时 `reason` 说明原因。

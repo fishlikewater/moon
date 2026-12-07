@@ -50,9 +50,30 @@ function available(): RunChanges {
     before: "before-sha",
     after: "after-sha",
     files: [
-      { path: "src/a.txt", status: "M", insertions: 3, deletions: 1, binary: false },
-      { path: "src/new.txt", status: "A", insertions: 2, deletions: 0, binary: false },
-      { path: "logo.png", status: "D", insertions: null, deletions: null, binary: true },
+      {
+        path: "src/a.txt",
+        status: "M",
+        insertions: 3,
+        deletions: 1,
+        binary: false,
+        size: 42,
+      },
+      {
+        path: "src/new.txt",
+        status: "A",
+        insertions: 2,
+        deletions: 0,
+        binary: false,
+        size: 8,
+      },
+      {
+        path: "logo.png",
+        status: "D",
+        insertions: null,
+        deletions: null,
+        binary: true,
+        size: null,
+      },
     ],
   };
 }

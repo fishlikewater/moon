@@ -6,7 +6,10 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::http::StatusCode;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use http_body_util::BodyExt;
+use tower::ServiceExt;
 use crate::common::{create_agent, create_room, get, post, setup_with_adapter, TestApp};
 use moon_server::adapters::{AdapterFactory, EventStream, HarnessAdapter};
 use moon_server::domain::agent::{Agent, HarnessKind};
@@ -80,6 +83,21 @@ fn init_repo(dir: &Path) {
     run_git(dir, &["commit", "-qm", "init"]);
 }
 
+/// 仓库根下创建子目录工作区；diff 路径带子目录前缀，用来覆盖仓库根解析。
+fn init_repo_with_subdir(dir: &Path, subdir: &str) -> PathBuf {
+    run_git(dir, &["init", "-q"]);
+    run_git(dir, &["config", "core.autocrlf", "false"]);
+    run_git(dir, &["config", "user.name", "Moon Test"]);
+    run_git(dir, &["config", "user.email", "moon-test@localhost"]);
+    let workspace = dir.join(subdir);
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::write(workspace.join("a.txt"), "one\n").unwrap();
+    std::fs::write(workspace.join("c.txt"), "keep\n").unwrap();
+    run_git(dir, &["add", "-A"]);
+    run_git(dir, &["commit", "-qm", "init"]);
+    workspace
+}
+
 async fn create_room_at(app: &TestApp, name: &str, workspace: &Path, agent_id: i64) -> i64 {
     let response = post(
         app,
@@ -121,6 +139,23 @@ async fn send_and_wait(app: &TestApp, room_id: i64, member: &str) -> Value {
     panic!("等待运行结束超时");
 }
 
+async fn get_bytes(app: &TestApp, uri: &str) -> (StatusCode, String) {
+    let response = app
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(uri)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (status, String::from_utf8_lossy(&bytes).into_owned())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn changes_lists_files_and_revert_restores_worktree() {
     let app = setup_with_adapter(Some(factory())).await;
@@ -155,6 +190,9 @@ async fn changes_lists_files_and_revert_restores_worktree() {
     assert_eq!(find("agent.txt")["status"], "A");
     assert_eq!(find("c.txt")["status"], "D");
     assert_eq!(find("agent.txt")["insertions"], 1);
+    assert_eq!(find("agent.txt")["size"], 6);
+    assert_eq!(find("a.txt")["size"], 8);
+    assert!(find("c.txt")["size"].is_null());
 
     let reverted = post(
         &app,
@@ -189,6 +227,133 @@ async fn changes_lists_files_and_revert_restores_worktree() {
     .await;
     assert_eq!(again.body["availability"], "available");
     assert_eq!(again.body["files"].as_array().unwrap().len(), files.len());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn changes_reports_missing_output_size_as_null() {
+    let app = setup_with_adapter(Some(factory())).await;
+    let repo = app.dir.path().join("git-repo");
+    std::fs::create_dir(&repo).unwrap();
+    init_repo(&repo);
+
+    let agent = create_agent(&app, "缺失成员").await;
+    let agent_id = agent["id"].as_i64().unwrap();
+    let room_id = create_room_at(&app, "缺失房", &repo, agent_id).await;
+    let run = send_and_wait(&app, room_id, "缺失成员").await;
+    let run_id = run["id"].as_i64().unwrap();
+    assert!(repo.join("agent.txt").exists());
+
+    std::fs::remove_file(repo.join("agent.txt")).unwrap();
+
+    let changes = get(
+        &app,
+        &format!("/api/rooms/{room_id}/runs/{run_id}/changes"),
+    )
+    .await;
+    assert_eq!(changes.status, StatusCode::OK, "{:?}", changes.body);
+    let files = changes.body["files"].as_array().cloned().unwrap_or_default();
+    let agent_file = files
+        .iter()
+        .find(|file| file["path"] == "agent.txt")
+        .expect("缺失文件仍应保留在改动列表中");
+    assert_eq!(agent_file["status"], "A");
+    assert!(
+        agent_file["size"].is_null(),
+        "文件已删除时 size 应为 null：{agent_file:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn run_output_download_serves_only_changed_existing_files() {
+    let app = setup_with_adapter(Some(factory())).await;
+    let repo = app.dir.path().join("git-repo");
+    std::fs::create_dir(&repo).unwrap();
+    init_repo(&repo);
+
+    let agent = create_agent(&app, "产出成员").await;
+    let agent_id = agent["id"].as_i64().unwrap();
+    let room_id = create_room_at(&app, "产出房", &repo, agent_id).await;
+    let run = send_and_wait(&app, room_id, "产出成员").await;
+    let run_id = run["id"].as_i64().unwrap();
+    let base = format!("/api/rooms/{room_id}/runs/{run_id}/outputs/download");
+
+    let (status, body) = get_bytes(&app, &format!("{base}?path=agent.txt")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, "agent\n");
+
+    let (status, body) = get_bytes(&app, &format!("{base}?path=a.txt")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, "changed\n");
+
+    let (status, body) = get_bytes(&app, &format!("{base}?path=c.txt")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains("文件不在本次运行产出中"), "{body}");
+
+    let (status, _) = get_bytes(&app, &format!("{base}?path=missing.txt")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, _) = get_bytes(&app, &format!("{base}?path=..%2Fa.txt")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = get_bytes(&app, &format!("{base}?path=")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    std::fs::remove_file(repo.join("agent.txt")).unwrap();
+    let (status, _) = get_bytes(&app, &format!("{base}?path=agent.txt")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn run_output_download_resolves_repo_relative_paths_in_subdirectory_workspace() {
+    let app = setup_with_adapter(Some(factory())).await;
+    let repo = app.dir.path().join("git-repo");
+    std::fs::create_dir(&repo).unwrap();
+    let workspace = init_repo_with_subdir(&repo, "packages/app");
+
+    let agent = create_agent(&app, "子目录成员").await;
+    let agent_id = agent["id"].as_i64().unwrap();
+    let room_id = create_room_at(&app, "子目录房", &workspace, agent_id).await;
+    let run = send_and_wait(&app, room_id, "子目录成员").await;
+    let run_id = run["id"].as_i64().unwrap();
+
+    let changes = get(
+        &app,
+        &format!("/api/rooms/{room_id}/runs/{run_id}/changes"),
+    )
+    .await;
+    let files = changes.body["files"].as_array().cloned().unwrap_or_default();
+    let agent_file = files
+        .iter()
+        .find(|file| file["path"] == "packages/app/agent.txt")
+        .unwrap_or_else(|| panic!("缺少仓库相对路径：{files:?}"));
+    assert_eq!(agent_file["status"], "A");
+    assert_eq!(agent_file["size"], 6);
+
+    let base = format!("/api/rooms/{room_id}/runs/{run_id}/outputs/download");
+    let (status, body) = get_bytes(&app, &format!("{base}?path=packages/app/agent.txt")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, "agent\n");
+
+    let (status, _) = get_bytes(&app, &format!("{base}?path=agent.txt")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn run_output_download_requires_checkpoint() {
+    let app = setup_with_adapter(Some(factory())).await;
+    let agent = create_agent(&app, "普通产出成员").await;
+    let agent_id = agent["id"].as_i64().unwrap();
+    let room = create_room(&app, "普通产出房", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+    let run = send_and_wait(&app, room_id, "普通产出成员").await;
+    let run_id = run["id"].as_i64().unwrap();
+
+    let (status, _) = get_bytes(
+        &app,
+        &format!("/api/rooms/{room_id}/runs/{run_id}/outputs/download?path=a.txt"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

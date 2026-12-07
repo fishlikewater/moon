@@ -4,7 +4,7 @@
 //! 成员智能体工作区在后；相同路径只保留第一次出现，避免重复展示。
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
@@ -94,20 +94,32 @@ pub async fn read_room_file(
     let Some(root) = roots.iter().find(|root| root.id == root_id) else {
         return Err(AppError::not_found(format!("文件根不存在：{root_id}")));
     };
+    read_relative_file(Path::new(&root.path), relative_path).await
+}
+
+/// 校验外部传入的相对路径：拒绝空值、绝对路径与 `..`/盘符等非普通路径段。
+pub fn validate_relative_path(relative_path: &str) -> AppResult<PathBuf> {
     let relative = PathBuf::from(relative_path);
     if relative_path.trim().is_empty() || relative.is_absolute() {
         return Err(AppError::validation("文件路径非法"));
     }
-    // 只接受普通路径段；`..`、`.`、Windows 盘符前缀与根前缀都在这里被拒绝。
     if relative
         .components()
         .any(|component| !matches!(component, std::path::Component::Normal(_)))
     {
         return Err(AppError::validation("文件路径非法"));
     }
+    Ok(relative)
+}
 
-    let root_dir = PathBuf::from(&root.path);
-    let canonical_root = tokio::fs::canonicalize(&root_dir)
+/// 读取根目录内的相对路径文件；房间文件与运行产出共用同一安全边界。
+pub async fn read_relative_file(
+    root_dir: &Path,
+    relative_path: &str,
+) -> AppResult<DownloadedFile> {
+    let relative = validate_relative_path(relative_path)?;
+
+    let canonical_root = tokio::fs::canonicalize(root_dir)
         .await
         .map_err(|_| AppError::validation("工作区目录不可用"))?;
     let candidate = root_dir.join(&relative);
