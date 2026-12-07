@@ -135,16 +135,60 @@ describe("RemoteAccessPanel", () => {
     expect(screen.getByText("已过期，请重新生成")).toBeTruthy();
   });
 
-  it("撤销设备后从列表移除", async () => {
+  it("撤销前要求输入完整设备名", async () => {
+    listDevicesMock.mockResolvedValue([device]);
+    renderPanel();
+
+    expect(await screen.findByText("客厅平板")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "撤销" }));
+
+    expect(screen.getByRole("dialog", { name: "撤销设备" })).toBeTruthy();
+    expect(
+      screen.getByText(/需要重新配对才能访问，此操作无法撤销/),
+    ).toBeTruthy();
+    const confirm = screen.getByRole("button", {
+      name: "撤销设备",
+    }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+
+    fireEvent.change(screen.getByLabelText("输入设备名确认"), {
+      target: { value: "客厅" },
+    });
+    expect(confirm.disabled).toBe(true);
+  });
+
+  it("输入正确设备名后撤销并移除设备", async () => {
     listDevicesMock.mockResolvedValue([device]);
     revokeDeviceMock.mockResolvedValue(undefined);
     renderPanel();
 
     expect(await screen.findByText("客厅平板")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "撤销" }));
+    fireEvent.change(screen.getByLabelText("输入设备名确认"), {
+      target: { value: "客厅平板" },
+    });
+
+    const confirm = screen.getByRole("button", {
+      name: "撤销设备",
+    }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(false);
+    fireEvent.click(confirm);
 
     await waitFor(() => expect(revokeDeviceMock).toHaveBeenCalledWith(7));
     await waitFor(() => expect(screen.queryByText("客厅平板")).toBeNull());
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("取消撤销不调用接口", async () => {
+    listDevicesMock.mockResolvedValue([device]);
+    renderPanel();
+
+    expect(await screen.findByText("客厅平板")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "撤销" }));
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+
+    expect(revokeDeviceMock).not.toHaveBeenCalled();
+    expect(screen.getByText("客厅平板")).toBeTruthy();
   });
 
   it("非桌面壳不渲染也不请求 Host-only 接口", () => {

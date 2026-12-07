@@ -89,7 +89,6 @@
   "绑定后启动智能体时按协议注入 Base URL / API Key；模型候选切换为供应商模型。Kimi Code / Codex ACP / Claude Code ACP 会写入隔离配置并注册该模型，其他 ACP agent 仅注入连接信息，模型需 agent 自身支持。": "When bound, Base URL / API Key are injected per protocol; model candidates switch to provider models. Kimi Code / Codex ACP / Claude Code ACP write an isolated config and register the model; other ACP agents only receive connection info and must support the model themselves.",
   "保存": "Save",
   "保存价格": "Save price",
-  "保存设置": "Save settings",
   "保存修改": "Save changes",
   "保存中": "Saving",
   "保存中…": "Saving…",
@@ -713,7 +712,6 @@
   "设备令牌只保存在当前标签页；关闭标签页后需要重新配对。": "The device token is kept only in this tab; pair again after closing the tab.",
   "设备名称": "Device name",
   "设置": "Settings",
-  "设置已保存": "Settings saved",
   "审批": "Approvals",
   "审批提交失败": "Failed to submit approval",
   "生成配对码": "Generate pairing code",
@@ -1546,5 +1544,9 @@
   "键盘": "Keyboard",
   "长对话自动压缩": "Automatic long-conversation compression",
   "预算": "Budget",
-  "默认值": "Defaults"
+  "默认值": "Defaults",
+  "已保存": "Saved",
+  "撤销设备": "Revoke device",
+  "输入设备名确认": "Enter the device name to confirm",
+  "撤销后「{0}」需要重新配对才能访问，此操作无法撤销。": "After revoking, \"{0}\" must pair again to connect. This cannot be undone."
 }

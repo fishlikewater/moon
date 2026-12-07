@@ -8,6 +8,7 @@ import type {
 import { api, errorMessage } from "../api/client";
 import { isDesktopShell } from "../desktopShell";
 import { SETTINGS_LIMITS } from "../settingsView";
+import { Dialog } from "./ui/Dialog";
 
 const SCOPE_OPTIONS: ReadonlyArray<{ value: RemoteScope; label: string }> = [
   { value: "read_only", label: "只读" },
@@ -55,6 +56,8 @@ export default function RemoteAccessPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const [revoking, setRevoking] = useState<RemoteDevice | null>(null);
+  const [confirmName, setConfirmName] = useState("");
 
   const load = useCallback(async () => {
     if (!desktop) {
@@ -109,6 +112,25 @@ export default function RemoteAccessPanel({
     } finally {
       setBusy(false);
     }
+  };
+
+  const openRevoke = (device: RemoteDevice) => {
+    setRevoking(device);
+    setConfirmName("");
+  };
+
+  const closeRevoke = () => {
+    setRevoking(null);
+    setConfirmName("");
+  };
+
+  const confirmRevoke = async () => {
+    if (revoking === null || confirmName.trim() !== revoking.name) {
+      return;
+    }
+    const id = revoking.id;
+    closeRevoke();
+    await revoke(id);
   };
 
   if (!desktop) {
@@ -259,7 +281,7 @@ export default function RemoteAccessPanel({
                   type="button"
                   className="btn btn-secondary btn-sm"
                   disabled={busy}
-                  onClick={() => void revoke(device.id)}
+                  onClick={() => openRevoke(device)}
                 >
                   撤销
                 </button>
@@ -274,6 +296,52 @@ export default function RemoteAccessPanel({
           {error}
         </div>
       )}
+
+      <Dialog
+        open={revoking !== null}
+        title="撤销设备"
+        onClose={closeRevoke}
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn btn-danger"
+              disabled={
+                busy ||
+                revoking === null ||
+                confirmName.trim() !== revoking.name
+              }
+              onClick={() => void confirmRevoke()}
+            >
+              撤销设备
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={closeRevoke}
+            >
+              取消
+            </button>
+          </>
+        }
+      >
+        {revoking !== null && (
+          <>
+            <p className="settings-note">
+              撤销后「{revoking.name}」需要重新配对才能访问，此操作无法撤销。
+            </p>
+            <label className="field">
+              <span className="field-label">输入设备名确认</span>
+              <input
+                className="input"
+                value={confirmName}
+                placeholder={revoking.name}
+                onChange={(event) => setConfirmName(event.target.value)}
+              />
+            </label>
+          </>
+        )}
+      </Dialog>
     </section>
   );
 }

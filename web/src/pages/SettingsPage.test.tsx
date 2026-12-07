@@ -131,14 +131,16 @@ describe("SettingsPage 远程访问", () => {
     expect(screen.getByText("https://192.168.1.5:8443")).toBeTruthy();
   });
 
-  it("保存时把开关与端口一起提交", async () => {
+  it("端口输入停止后自动保存开关与端口", async () => {
     renderPage();
 
     const portInput = await screen.findByLabelText(/监听端口/);
     fireEvent.change(portInput, { target: { value: "9443" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
 
-    await waitFor(() => expect(settingsUpdate).toHaveBeenCalledTimes(1));
+    await waitFor(
+      () => expect(settingsUpdate).toHaveBeenCalledTimes(1),
+      { timeout: 2_000 },
+    );
     const patch = settingsUpdate.mock.calls[0][0];
     expect(patch.remoteAccessEnabled).toBe(true);
     expect(patch.remoteAccessPort).toBe(9_443);
@@ -146,12 +148,12 @@ describe("SettingsPage 远程访问", () => {
 });
 
 describe("SettingsPage 通知", () => {
-  it("保存成功后广播设置变更事件", async () => {
+  it("修改开关后自动保存并广播设置变更事件", async () => {
     const listener = vi.fn();
     window.addEventListener("moon:settings-changed", listener);
     renderPage();
 
-    fireEvent.click(await screen.findByRole("button", { name: "保存设置" }));
+    fireEvent.click(await screen.findByLabelText("运行失败"));
     await waitFor(() => expect(settingsUpdate).toHaveBeenCalledTimes(1));
     expect(listener).toHaveBeenCalledTimes(1);
     window.removeEventListener("moon:settings-changed", listener);
@@ -173,11 +175,10 @@ describe("SettingsPage 通知", () => {
     }
   });
 
-  it("关闭运行失败后随设置对象保存", async () => {
+  it("关闭运行失败后自动保存整个设置对象", async () => {
     renderPage();
 
     fireEvent.click(await screen.findByLabelText("运行失败"));
-    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
 
     await waitFor(() => expect(settingsUpdate).toHaveBeenCalledTimes(1));
     expect(settingsUpdate.mock.calls[0][0].notifyRunFailed).toBe(false);
@@ -190,10 +191,13 @@ describe("SettingsPage 建议下一提示", () => {
     renderPage();
 
     fireEvent.click(await screen.findByLabelText("启用建议下一提示"));
-    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
 
     expect(
-      await screen.findByText("开启建议下一提示时必须选择供应商"),
+      await screen.findByText(
+        "开启建议下一提示时必须选择供应商",
+        {},
+        { timeout: 2_000 },
+      ),
     ).toBeTruthy();
     expect(screen.getByText("开启建议下一提示时必须选择模型")).toBeTruthy();
     expect(settingsUpdate).not.toHaveBeenCalled();
@@ -209,7 +213,6 @@ describe("SettingsPage 建议下一提示", () => {
     fireEvent.change(screen.getByRole("combobox", { name: /^模型/ }), {
       target: { value: "cheap-model" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
 
     await waitFor(() => expect(settingsUpdate).toHaveBeenCalledTimes(1));
     const patch = settingsUpdate.mock.calls[0][0];
@@ -232,7 +235,7 @@ describe("SettingsPage 建议下一提示", () => {
     expect(
       await screen.findByText("供应商 #9 已删除，请重新选择"),
     ).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+    fireEvent.click(screen.getByLabelText("运行失败"));
     await waitFor(() => expect(settingsUpdate).toHaveBeenCalledTimes(1));
   });
 
@@ -459,5 +462,79 @@ describe("SettingsPage 分区导航与搜索", () => {
           document.querySelector(`[data-settings-field="${id}"]`) === null,
       );
     expect(missing).toEqual([]);
+  });
+});
+
+describe("SettingsPage 自动保存状态", () => {
+  it("数字字段校验失败时不发起保存", async () => {
+    renderPage();
+
+    const rounds = await screen.findByLabelText(/默认讨论轮数/);
+    fireEvent.change(rounds, { target: { value: "0" } });
+
+    expect(
+      await screen.findByText(
+        "讨论轮数必须在 1 到 50 之间",
+        {},
+        { timeout: 2_000 },
+      ),
+    ).toBeTruthy();
+    expect(settingsUpdate).not.toHaveBeenCalled();
+  });
+
+  it("保存成功后分区内短暂显示已保存", async () => {
+    renderPage();
+
+    fireEvent.click(await screen.findByLabelText("运行失败"));
+    await waitFor(() => expect(settingsUpdate).toHaveBeenCalledTimes(1));
+
+    expect(await screen.findByText("已保存")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText("已保存")).toBeNull(), {
+      timeout: 2_500,
+    });
+  });
+
+  it("保存失败显示错误横幅并保留修改", async () => {
+    settingsUpdate.mockRejectedValue(new Error("保存失败"));
+    renderPage();
+
+    fireEvent.click(await screen.findByLabelText("运行失败"));
+
+    expect(await screen.findByText("保存失败")).toBeTruthy();
+    expect(
+      (screen.getByLabelText("运行失败") as HTMLInputElement).checked,
+    ).toBe(false);
+  });
+
+  it("保存中再次修改会在结束后保存最新值", async () => {
+    const releaseRef: { current: ((value: AppSettings) => void) | null } = {
+      current: null,
+    };
+    settingsUpdate.mockImplementation(
+      (patch) =>
+        new Promise<AppSettings>((resolve) => {
+          releaseRef.current = () => resolve({ ...settings, ...patch });
+        }),
+    );
+    renderPage();
+
+    fireEvent.click(await screen.findByLabelText("运行失败"));
+    await waitFor(() => expect(settingsUpdate).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText("保存中…")).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText("需要你"));
+    // 让第二次修改的 0ms 定时器先登记 pending，再释放第一次保存。
+    await new Promise((resolve) => window.setTimeout(resolve, 30));
+    releaseRef.current?.({ ...settings, notifyRunFailed: false });
+
+    await waitFor(
+      () => expect(settingsUpdate).toHaveBeenCalledTimes(2),
+      { timeout: 2_000 },
+    );
+    releaseRef.current?.({ ...settings, notifyRunFailed: false, notifyNeedsYou: false });
+
+    const lastPatch = settingsUpdate.mock.calls[1][0];
+    expect(lastPatch.notifyRunFailed).toBe(false);
+    expect(lastPatch.notifyNeedsYou).toBe(false);
   });
 });

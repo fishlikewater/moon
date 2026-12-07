@@ -73,7 +73,8 @@ describe("SettingsPage 英文模式", () => {
     screen.getByText(
       "The interface language is stored in this browser; the page reloads after switching.",
     );
-    screen.getByRole("button", { name: "Save settings" });
+    screen.getByRole("button", { name: "Reload" });
+    expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull();
     expect(screen.queryByText("设置")).toBeNull();
   }, 20_000);
 });

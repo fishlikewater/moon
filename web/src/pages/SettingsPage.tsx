@@ -4,7 +4,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type FormEvent,
 } from "react";
 import { Link, useLocation } from "react-router-dom";
 import type {
@@ -32,6 +31,7 @@ import {
   type SettingsSearchHit,
   type SettingsSectionId,
 } from "../settingsCatalog";
+import { sectionForDraftKey, settingsSaveDelay } from "../settingsAutoSave";
 import {
   locale,
   setLocale,
@@ -84,8 +84,13 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
-  /** 最近一次保存成功的时间戳；驱动 svg 对勾 toast 显示并在 2.5s 后自动消失。 */
+  /** 最近一次保存成功的时间戳；只用于刷新远程访问状态。 */
   const [savedAt, setSavedAt] = useState<number | null>(null);
+  /** 当前保存/已保存的分区；保存中与成功共用，1.5s 后清除。 */
+  const [saveState, setSaveState] = useState<{
+    section: SettingsSectionId;
+    status: "saving" | "saved";
+  } | null>(null);
   const [themePreference, setThemePreference] =
     useState<ThemePreference>(initialThemePreference);
   const contentWidth = useContentWidth();
@@ -102,6 +107,12 @@ export default function SettingsPage() {
   const [query, setQuery] = useState("");
   const highlightTimerRef = useRef<number | null>(null);
   const highlightedRef = useRef<HTMLElement | null>(null);
+  const draftRef = useRef<SettingsDraft | null>(null);
+  const versionRef = useRef(0);
+  const lastKeyRef = useRef<keyof SettingsDraft>("defaultRoomPermissionMode");
+  const saveTimerRef = useRef<number | null>(null);
+  const savingRef = useRef(false);
+  const pendingRef = useRef(false);
 
   const loadProviders = useCallback(async () => {
     try {
@@ -129,7 +140,9 @@ export default function SettingsPage() {
     setLoadError(null);
     try {
       const response = await api.settings.get();
-      setDraft(settingsToDraft(response.settings));
+      const next = settingsToDraft(response.settings);
+      draftRef.current = next;
+      setDraft(next);
     } catch (cause) {
       setLoadError(errorMessage(cause));
     } finally {
@@ -143,14 +156,14 @@ export default function SettingsPage() {
     void loadProviders();
   }, [load, loadBinaries, loadProviders]);
 
-  // toast 自动消失；重复保存会写入新时间戳，计时随之重置。
+  // 「已保存」短暂显示；连续保存会重置计时。
   useEffect(() => {
-    if (savedAt === null) {
+    if (saveState?.status !== "saved") {
       return;
     }
-    const timer = window.setTimeout(() => setSavedAt(null), 2_500);
+    const timer = window.setTimeout(() => setSaveState(null), 1_500);
     return () => window.clearTimeout(timer);
-  }, [savedAt]);
+  }, [saveState]);
 
   // 页头主题按钮与设置页按钮共用同一偏好；任一入口切换后同步高亮。
   useEffect(() => {
@@ -184,24 +197,96 @@ export default function SettingsPage() {
     target.scrollIntoView({ behavior: "smooth", block: "start" });
   }, [loading, draft, location.hash]);
 
-  // 分区跳转/搜索高亮共用定时器；卸载时移除残留高亮。
+  // 分区跳转/搜索高亮/自动保存共用清理；卸载时移除残留高亮与计时器。
   useEffect(
     () => () => {
       if (highlightTimerRef.current !== null) {
         window.clearTimeout(highlightTimerRef.current);
+      }
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
       }
       highlightedRef.current?.classList.remove("is-highlight");
     },
     [],
   );
 
+  const scheduleAutoSave = (key: keyof SettingsDraft) => {
+    lastKeyRef.current = key;
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      void persist();
+    }, settingsSaveDelay(key));
+  };
+
+  const persist = async () => {
+    const current = draftRef.current;
+    if (current === null) {
+      return;
+    }
+    if (savingRef.current) {
+      pendingRef.current = true;
+      return;
+    }
+    const parsed = parseSettingsDraft(current);
+    if (!parsed.ok) {
+      setErrors(parsed.errors);
+      setSaveState(null);
+      return;
+    }
+    setErrors({});
+    const version = versionRef.current;
+    const section = sectionForDraftKey(lastKeyRef.current);
+    savingRef.current = true;
+    setSaving(true);
+    setSaveError(null);
+    setSaveState({ section, status: "saving" });
+    try {
+      const updated = await api.settings.update(parsed.settings);
+      if (version === versionRef.current) {
+        const next = settingsToDraft(updated);
+        draftRef.current = next;
+        setDraft(next);
+      }
+      if (
+        lastKeyRef.current === "remoteAccessEnabled" ||
+        lastKeyRef.current === "remoteAccessPort"
+      ) {
+        setSavedAt(Date.now());
+      }
+      setSaveState({ section, status: "saved" });
+      window.dispatchEvent(new Event(SETTINGS_CHANGED_EVENT));
+      void loadBinaries();
+    } catch (cause) {
+      setSaveError(errorMessage(cause));
+      setSaveState(null);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+      if (pendingRef.current) {
+        pendingRef.current = false;
+        void persist();
+      }
+    }
+  };
+
   const update = <K extends keyof SettingsDraft>(
     key: K,
     value: SettingsDraft[K],
   ) => {
-    setDraft((current) => (current === null ? current : { ...current, [key]: value }));
-    setSavedAt(null);
+    const current = draftRef.current;
+    if (current === null) {
+      return;
+    }
+    const next = { ...current, [key]: value };
+    draftRef.current = next;
+    versionRef.current += 1;
+    setDraft(next);
     setSaveError(null);
+    scheduleAutoSave(key);
   };
 
   const chooseTheme = (preference: ThemePreference) => {
@@ -211,17 +296,20 @@ export default function SettingsPage() {
 
   /** 换供应商时清空模型选择，避免保留不属于新供应商的模型 id。 */
   const chooseSuggestionProvider = (value: string) => {
-    setDraft((current) =>
-      current === null
-        ? current
-        : {
-            ...current,
-            suggestNextPromptProviderId: value,
-            suggestNextPromptModelId: "",
-          },
-    );
-    setSavedAt(null);
+    const current = draftRef.current;
+    if (current === null) {
+      return;
+    }
+    const next = {
+      ...current,
+      suggestNextPromptProviderId: value,
+      suggestNextPromptModelId: "",
+    };
+    draftRef.current = next;
+    versionRef.current += 1;
+    setDraft(next);
     setSaveError(null);
+    scheduleAutoSave("suggestNextPromptProviderId");
   };
 
   const jumpToSection = (section: SettingsSectionId) => {
@@ -271,32 +359,12 @@ export default function SettingsPage() {
     }
   };
 
-  const save = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (draft === null || saving) {
-      return;
-    }
-    const parsed = parseSettingsDraft(draft);
-    if (!parsed.ok) {
-      setErrors(parsed.errors);
-      setSavedAt(null);
-      return;
-    }
-    setErrors({});
-    setSaving(true);
-    setSaveError(null);
-    try {
-      const updated = await api.settings.update(parsed.settings);
-      setDraft(settingsToDraft(updated));
-      setSavedAt(Date.now());
-      window.dispatchEvent(new Event(SETTINGS_CHANGED_EVENT));
-      void loadBinaries();
-    } catch (cause) {
-      setSaveError(errorMessage(cause));
-    } finally {
-      setSaving(false);
-    }
-  };
+  const saveStateBadge = (section: SettingsSectionId) =>
+    saveState?.section === section ? (
+      <p className={`settings-save-state is-${saveState.status}`} role="status">
+        {saveState.status === "saving" ? "保存中…" : "已保存"}
+      </p>
+    ) : null;
 
   // 「建议下一提示」下拉的派生状态：只有供应商列表加载成功后才能判断
   // 已保存值是否失效；加载中或加载失败时不误报「已删除」。
@@ -406,12 +474,17 @@ export default function SettingsPage() {
               )}
             </div>
 
-            <form className="settings-form" onSubmit={save} noValidate>
+            <form
+              className="settings-form"
+              onSubmit={(event) => event.preventDefault()}
+              noValidate
+            >
               {/* 字段错误统一由 parseSettingsDraft 呈现；禁用原生校验避免 min/max/step 气泡拦截提交。 */}
               <div
                 className="settings-section"
                 id="settings-section-general"
               >
+                {saveStateBadge("general")}
                 <section className="card settings-card" aria-labelledby="settings-room">
                   <h2 className="card-title" id="settings-room">
                     新建房间默认值
@@ -465,6 +538,7 @@ export default function SettingsPage() {
                 className="settings-section"
                 id="settings-section-appearance"
               >
+                {saveStateBadge("appearance")}
                 <section className="card settings-card" aria-labelledby="settings-appearance">
                   <h2 className="card-title" id="settings-appearance">
                     外观
@@ -568,6 +642,7 @@ export default function SettingsPage() {
                 className="settings-section"
                 id="settings-section-models"
               >
+                {saveStateBadge("models")}
                 <section className="card settings-card" aria-labelledby="settings-models">
                   <h2 className="card-title" id="settings-models">
                     模型
@@ -699,6 +774,7 @@ export default function SettingsPage() {
                 className="settings-section"
                 id="settings-section-agents"
               >
+                {saveStateBadge("agents")}
                 <section className="card settings-card" aria-labelledby="settings-harness-binaries">
                   <h2 className="card-title" id="settings-harness-binaries">
                     Harness 可执行文件
@@ -770,6 +846,7 @@ export default function SettingsPage() {
                 className="settings-section"
                 id="settings-section-notifications"
               >
+                {saveStateBadge("notifications")}
                 <section className="card settings-card" aria-labelledby="settings-notifications">
                   <h2 className="card-title" id="settings-notifications">
                     通知
@@ -836,6 +913,7 @@ export default function SettingsPage() {
                 className="settings-section"
                 id="settings-section-data"
               >
+                {saveStateBadge("data")}
                 <section className="card settings-card" aria-labelledby="settings-context">
                   <h2 className="card-title" id="settings-context">
                     上下文
@@ -987,6 +1065,7 @@ export default function SettingsPage() {
                 className="settings-section"
                 id="settings-section-shortcuts"
               >
+                {saveStateBadge("shortcuts")}
                 <section className="card settings-card" aria-labelledby="settings-shortcuts">
                   <h2 className="card-title" id="settings-shortcuts">
                     快捷键
@@ -1027,6 +1106,7 @@ export default function SettingsPage() {
                 className="settings-section"
                 id="settings-section-about"
               >
+                {saveStateBadge("about")}
                 <UpdatePanel />
               </div>
 
@@ -1035,28 +1115,8 @@ export default function SettingsPage() {
                   {saveError}
                 </div>
               )}
-              {savedAt !== null && (
-                <div className="settings-toast" role="status">
-                  <span className="settings-toast-icon" aria-hidden="true">
-                    <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true">
-                      <path
-                        d="M3 8.5l3.2 3.2L13 5"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                  </span>
-                  设置已保存
-                </div>
-              )}
 
               <div className="form-actions">
-                <button type="submit" className="btn btn-primary" disabled={saving}>
-                  {saving ? "保存中…" : "保存设置"}
-                </button>
                 <button
                   type="button"
                   className="btn btn-secondary"
