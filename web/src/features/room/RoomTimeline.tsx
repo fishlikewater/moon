@@ -199,6 +199,8 @@ export function RoomTimeline({
           threadReplyCounts?.get(message.id) ??
           message.threadReplyCount ??
           0;
+        const runId =
+          message.runId ?? runIdByMessageId[message.id] ?? null;
         return (
           <Fragment key={message.id}>
             {showRoundDivider && round !== null && (
@@ -221,9 +223,9 @@ export function RoomTimeline({
               replyToId={replyToId}
               mentionNames={mentionNames}
               durationMs={
-                runDurations[runIdByMessageId[message.id] ?? -1] ?? null
+                runId === null ? null : (runDurations[runId] ?? null)
               }
-              runId={runIdByMessageId[message.id] ?? null}
+              runId={runId}
               onInspectRun={onInspectRun}
               onReply={onReply}
               onOpenThread={onOpenThread}

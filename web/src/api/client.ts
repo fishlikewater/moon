@@ -939,6 +939,9 @@ export const api = {
       requestJson<RunChanges>(
         `/api/rooms/${roomId}/runs/${runId}/changes`,
       ),
+    /** 运行产出文件的下载地址；只拼接地址，不发请求。 */
+    outputUrl: (roomId: number, runId: number, path: string): string =>
+      `/api/rooms/${roomId}/runs/${runId}/outputs/download?path=${encodeURIComponent(path)}`,
     /** 回退到运行前快照；运行中或没有检查点返回 409。 */
     revert: (roomId: number, runId: number): Promise<{ reverted: string[] }> =>
       requestJson<{ reverted: string[] }>(

@@ -25,14 +25,18 @@ export interface AttachmentPreviewProps {
   index: number;
   onIndexChange: (index: number) => void;
   onClose: () => void;
+  /** 预览资源地址；默认按附件 id 读取消息附件。 */
+  urlOf?: (attachment: MessageAttachment) => string;
 }
 
 /** 下载按钮：失败时就地提示，重试由用户再次点击完成。 */
 function DownloadButton({
   attachment,
+  url,
   className,
 }: {
   attachment: MessageAttachment;
+  url: string;
   className: string;
 }) {
   const [failed, setFailed] = useState(false);
@@ -44,10 +48,7 @@ function DownloadButton({
         className={className}
         onClick={() => {
           setFailed(false);
-          void downloadAuthorized(
-            api.attachments.url(attachment.id),
-            attachment.name,
-          ).catch(() => {
+          void downloadAuthorized(url, attachment.name).catch(() => {
             setFailed(true);
           });
         }}
@@ -75,9 +76,11 @@ function PreviewLoading() {
 
 function PreviewError({
   attachment,
+  url,
   onRetry,
 }: {
   attachment: MessageAttachment;
+  url: string;
   onRetry: () => void;
 }) {
   return (
@@ -91,14 +94,24 @@ function PreviewError({
         >
           重试
         </button>
-        <DownloadButton attachment={attachment} className="btn btn-ghost btn-sm" />
+        <DownloadButton
+          attachment={attachment}
+          url={url}
+          className="btn btn-ghost btn-sm"
+        />
       </span>
     </div>
   );
 }
 
-function ImagePreview({ attachment }: { attachment: MessageAttachment }) {
-  const image = useAuthorizedObjectUrl(api.attachments.url(attachment.id));
+function ImagePreview({
+  attachment,
+  url,
+}: {
+  attachment: MessageAttachment;
+  url: string;
+}) {
+  const image = useAuthorizedObjectUrl(url, attachment.mimeType);
   const [zoom, setZoom] = useState(1);
   const [decodeFailed, setDecodeFailed] = useState(false);
 
@@ -110,6 +123,7 @@ function ImagePreview({ attachment }: { attachment: MessageAttachment }) {
     return (
       <PreviewError
         attachment={attachment}
+        url={url}
         onRetry={() => {
           setDecodeFailed(false);
           image.retry();
@@ -170,14 +184,20 @@ function ImagePreview({ attachment }: { attachment: MessageAttachment }) {
   );
 }
 
-function TextPreview({ attachment }: { attachment: MessageAttachment }) {
-  const text = useAuthorizedText(api.attachments.url(attachment.id));
+function TextPreview({
+  attachment,
+  url,
+}: {
+  attachment: MessageAttachment;
+  url: string;
+}) {
+  const text = useAuthorizedText(url);
 
   if (text.loading) {
     return <PreviewLoading />;
   }
   if (text.failed || text.text === null) {
-    return <PreviewError attachment={attachment} onRetry={text.retry} />;
+    return <PreviewError attachment={attachment} url={url} onRetry={text.retry} />;
   }
 
   const preview = truncatePreviewText(text.text);
@@ -191,14 +211,20 @@ function TextPreview({ attachment }: { attachment: MessageAttachment }) {
   );
 }
 
-function PdfPreview({ attachment }: { attachment: MessageAttachment }) {
-  const pdf = useAuthorizedObjectUrl(api.attachments.url(attachment.id));
+function PdfPreview({
+  attachment,
+  url,
+}: {
+  attachment: MessageAttachment;
+  url: string;
+}) {
+  const pdf = useAuthorizedObjectUrl(url, attachment.mimeType);
 
   if (pdf.loading) {
     return <PreviewLoading />;
   }
   if (pdf.failed || pdf.url === null) {
-    return <PreviewError attachment={attachment} onRetry={pdf.retry} />;
+    return <PreviewError attachment={attachment} url={url} onRetry={pdf.retry} />;
   }
 
   return (
@@ -210,12 +236,19 @@ function PdfPreview({ attachment }: { attachment: MessageAttachment }) {
   );
 }
 
-function UnsupportedPreview({ attachment }: { attachment: MessageAttachment }) {
+function UnsupportedPreview({
+  attachment,
+  url,
+}: {
+  attachment: MessageAttachment;
+  url: string;
+}) {
   return (
     <div className="attachment-preview-unsupported">
       <p>此类型暂不支持预览，请下载查看。</p>
       <DownloadButton
         attachment={attachment}
+        url={url}
         className="btn btn-secondary btn-sm"
       />
     </div>
@@ -228,6 +261,7 @@ export function AttachmentPreview({
   index,
   onIndexChange,
   onClose,
+  urlOf = (item) => api.attachments.url(item.id),
 }: AttachmentPreviewProps) {
   const attachment =
     index >= 0 && index < attachments.length ? attachments[index] : null;
@@ -257,15 +291,20 @@ export function AttachmentPreview({
   }
 
   const kind = previewKindOf(attachment.mimeType);
+  const url = urlOf(attachment);
   const body =
     kind === "image" ? (
-      <ImagePreview key={attachment.id} attachment={attachment} />
+      <ImagePreview key={attachment.id} attachment={attachment} url={url} />
     ) : kind === "text" ? (
-      <TextPreview key={attachment.id} attachment={attachment} />
+      <TextPreview key={attachment.id} attachment={attachment} url={url} />
     ) : kind === "pdf" ? (
-      <PdfPreview key={attachment.id} attachment={attachment} />
+      <PdfPreview key={attachment.id} attachment={attachment} url={url} />
     ) : (
-      <UnsupportedPreview key={attachment.id} attachment={attachment} />
+      <UnsupportedPreview
+        key={attachment.id}
+        attachment={attachment}
+        url={url}
+      />
     );
 
   return (
@@ -306,6 +345,7 @@ export function AttachmentPreview({
           )}
           <DownloadButton
             attachment={attachment}
+            url={url}
             className="btn btn-secondary btn-sm"
           />
         </div>

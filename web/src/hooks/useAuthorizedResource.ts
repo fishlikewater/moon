@@ -29,10 +29,15 @@ function idleResource(url: string | null): ResourceState {
  * 带令牌取二进制资源并转成本地对象地址。
  *
  * 用于图片这类浏览器原生请求无法附加请求头的场景：先经 `fetchAuthorized`
- * 取回 blob，再交给 `<img>` 使用。地址变化或卸载时撤销旧对象地址；
+ * 取回 blob，再交给 `<img>` 使用。运行产出下载统一返回 octet-stream，
+ * `expectedMimeType` 让调用方按附件类型重设对象地址的 MIME，PDF 与 SVG
+ * 才能被浏览器内联渲染。地址变化或卸载时撤销旧对象地址；
  * `retry()` 重新发起当前地址的请求。
  */
-export function useAuthorizedObjectUrl(url: string | null): AuthorizedResource {
+export function useAuthorizedObjectUrl(
+  url: string | null,
+  expectedMimeType?: string,
+): AuthorizedResource {
   const [resource, setResource] = useState<ResourceState>(() =>
     idleResource(url),
   );
@@ -70,7 +75,11 @@ export function useAuthorizedObjectUrl(url: string | null): AuthorizedResource {
         if (disposed) {
           return;
         }
-        objectUrl = URL.createObjectURL(blob);
+        const typedBlob =
+          expectedMimeType === undefined
+            ? blob
+            : blob.slice(0, blob.size, expectedMimeType);
+        objectUrl = URL.createObjectURL(typedBlob);
         setResource({ url: objectUrl, failed: false, loading: false });
       })
       .catch(() => {
@@ -86,7 +95,7 @@ export function useAuthorizedObjectUrl(url: string | null): AuthorizedResource {
         URL.revokeObjectURL(objectUrl);
       }
     };
-  }, [url, attempt]);
+  }, [url, attempt, expectedMimeType]);
 
   const retry = useCallback(() => {
     setAttempt((value) => value + 1);

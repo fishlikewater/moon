@@ -308,4 +308,24 @@ describe("MessageRow（共享消息行）", () => {
     );
     expect(screen.queryByRole("menuitem", { name: "删除消息" })).toBeNull();
   });
+
+  it("完成智能体回复带 runId 时渲染产出哨兵，无 runId 时不渲染", () => {
+    const withRun = renderRow({ runId: 77 });
+    expect(
+      withRun.container.querySelector(".run-outputs-sentinel"),
+    ).not.toBeNull();
+    cleanup();
+
+    const withoutRun = renderRow({ runId: null });
+    expect(withoutRun.container.querySelector(".run-outputs-sentinel")).toBeNull();
+    cleanup();
+
+    const streaming = renderRow({
+      runId: 78,
+      overrides: { status: "streaming" },
+    });
+    expect(
+      streaming.container.querySelector(".run-outputs-sentinel"),
+    ).toBeNull();
+  });
 });

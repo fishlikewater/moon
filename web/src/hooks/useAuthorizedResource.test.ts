@@ -119,6 +119,41 @@ describe("useAuthorizedObjectUrl", () => {
     expect(revokeObjectURL).toHaveBeenCalledTimes(2);
     expect(revokeObjectURL).toHaveBeenLastCalledWith("blob:two");
   });
+
+  it("按预期 MIME 重设对象地址类型", async () => {
+    createObjectURL.mockReturnValue("blob:typed");
+    fetchMock.mockImplementation(
+      async () =>
+        new Response("asset", {
+          status: 200,
+          headers: { "content-type": "application/octet-stream" },
+        }),
+    );
+
+    const { result } = renderHook(() =>
+      useAuthorizedObjectUrl(
+        "/api/rooms/1/runs/77/outputs/download?path=a.pdf",
+        "application/pdf",
+      ),
+    );
+
+    await waitFor(() => expect(result.current.url).toBe("blob:typed"));
+    const blob = createObjectURL.mock.calls[0]?.[0] as Blob;
+    expect(blob.type).toBe("application/pdf");
+  });
+
+  it("未指定预期 MIME 时保留响应类型", async () => {
+    createObjectURL.mockReturnValue("blob:plain");
+    fetchMock.mockImplementation(async () => blobResponse());
+
+    const { result } = renderHook(() =>
+      useAuthorizedObjectUrl("/api/attachments/12"),
+    );
+
+    await waitFor(() => expect(result.current.url).toBe("blob:plain"));
+    const blob = createObjectURL.mock.calls[0]?.[0] as Blob;
+    expect(blob.type).toBe("image/png");
+  });
 });
 
 describe("useAuthorizedText", () => {

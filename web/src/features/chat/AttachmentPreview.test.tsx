@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MessageAttachment } from "@moon/shared";
@@ -269,5 +270,92 @@ describe("AttachmentPreview PDF 与多附件", () => {
       screen.getByText("此类型暂不支持预览，请下载查看。").textContent,
     ).toBe("此类型暂不支持预览，请下载查看。");
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("AttachmentPreview 运行产出 MIME", () => {
+  function octetResponse(): Response {
+    return new Response("asset", {
+      status: 200,
+      headers: { "content-type": "application/octet-stream" },
+    });
+  }
+
+  it("PDF 响应按附件 MIME 生成内联对象地址", async () => {
+    const typedCreate = vi.fn((_blob: Blob) => "blob:pdf");
+    Object.assign(URL, { createObjectURL: typedCreate, revokeObjectURL });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(octetResponse()));
+
+    renderPreview([
+      attachment({ name: "报告.pdf", mimeType: "application/pdf" }),
+    ]);
+
+    await screen.findByTitle("报告.pdf");
+    const blob = typedCreate.mock.calls[0]?.[0] as Blob;
+    expect(blob.type).toBe("application/pdf");
+  });
+
+  it("SVG 图片按附件 MIME 生成对象地址", async () => {
+    const typedCreate = vi.fn((_blob: Blob) => "blob:svg");
+    Object.assign(URL, { createObjectURL: typedCreate, revokeObjectURL });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(octetResponse()));
+
+    renderPreview([
+      attachment({ name: "图标.svg", mimeType: "image/svg+xml" }),
+    ]);
+
+    await screen.findByRole("img", { name: "图标.svg" });
+    const blob = typedCreate.mock.calls[0]?.[0] as Blob;
+    expect(blob.type).toBe("image/svg+xml");
+  });
+});
+
+describe("AttachmentPreview 自定义资源地址", () => {
+  const customUrl = "/api/rooms/1/runs/77/outputs/download?path=src%2Fout.ts";
+
+  it("文本读取与下载都命中调用方地址", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response("运行产出", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <AttachmentPreview
+        attachments={[attachment({ name: "out.ts", mimeType: "text/plain" })]}
+        index={0}
+        onIndexChange={() => {}}
+        onClose={() => {}}
+        urlOf={() => customUrl}
+      />,
+    );
+
+    await screen.findByText("运行产出");
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(customUrl);
+
+    fireEvent.click(screen.getByRole("button", { name: "下载" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+    expect(fetchMock.mock.calls[1]?.[0]).toBe(customUrl);
+  });
+
+  it("图片取数命中调用方地址", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(imageResponse());
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <AttachmentPreview
+        attachments={[attachment()]}
+        index={0}
+        onIndexChange={() => {}}
+        onClose={() => {}}
+        urlOf={() => "/api/rooms/1/runs/77/outputs/download?path=img%2Fcover.png"}
+      />,
+    );
+
+    await screen.findByRole("img", { name: "图纸.png" });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "/api/rooms/1/runs/77/outputs/download?path=img%2Fcover.png",
+    );
   });
 });

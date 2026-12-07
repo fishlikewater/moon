@@ -24,6 +24,7 @@ import {
 } from "../../components/messageView";
 import { formatModeratorTranscript } from "../../components/moderatorProtocol";
 import { MessageAttachments } from "./attachments";
+import { RunOutputFiles } from "./RunOutputFiles";
 
 // Markdown 依赖体积较大；按需加载，避免拖慢房间页首屏与主 chunk。
 const MarkdownContent = lazy(() => import("../../components/MarkdownContent"));
@@ -575,6 +576,12 @@ export const MessageRow = memo(function MessageRow({
           </p>
         )}
         <MessageAttachments attachments={message.attachments ?? []} />
+        {message.kind === "reply" &&
+          message.senderType === "agent" &&
+          message.status === "final" &&
+          runId !== null && (
+            <RunOutputFiles roomId={message.roomId} runId={runId} />
+          )}
         {canReact && interactive && reactions.length > 0 && (
           <div className="msg-reactions" aria-label="表情反应">
             {reactions.map((reaction) => (

@@ -1,0 +1,100 @@
+/* 完成回复下的本轮产出：文件名行与预览入口，颜色只用现有语义 token。 */
+.run-outputs {
+  margin: var(--space-3) 0 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.run-outputs-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.run-outputs-title {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.run-outputs-count {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.run-outputs-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.run-outputs-item {
+  min-width: 0;
+}
+
+.run-outputs-file {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.run-outputs-file:hover {
+  background: var(--color-surface-muted);
+}
+
+.run-outputs-file:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.run-outputs-status {
+  flex: none;
+  color: var(--color-accent);
+  font-size: var(--text-xs);
+}
+
+.run-outputs-status.is-A {
+  color: var(--color-success);
+}
+
+.run-outputs-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-outputs-size {
+  flex: none;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.run-outputs-more {
+  margin: var(--space-2) 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.run-outputs-sentinel {
+  height: 1px;
+}

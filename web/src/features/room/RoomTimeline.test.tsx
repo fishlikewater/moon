@@ -178,6 +178,12 @@ describe("RoomTimeline", () => {
     expect(props.onJumpToLatest).toHaveBeenCalledTimes(1);
   });
 
+  it("消息卡携带持久化 runId 时显示执行详情", () => {
+    const props = renderTimeline({}, [message({ runId: 77 })]);
+    fireEvent.click(screen.getByRole("button", { name: "执行详情" }));
+    expect(props.onInspectRun).toHaveBeenCalledWith(77);
+  });
+
   it("滚动消息列表时通知页面", () => {
     const props = renderTimeline();
     fireEvent.scroll(document.querySelector(".message-list")!);
