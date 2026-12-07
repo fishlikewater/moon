@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
 use crate::common::{
-    create_agent, create_room, delete, enable_reuse, get, post, setup_with_adapter,
+    create_agent, create_room, delete, enable_reuse, get, post, post_empty, setup_with_adapter,
     wait_for_runs,
 };
 use moon_server::adapters::{AdapterFactory, EventStream, HarnessAdapter};
@@ -464,6 +464,140 @@ async fn cleanup_hides_threads_and_soft_delete_keeps_replies() {
     )
     .await;
     assert_eq!(rejected.status, StatusCode::BAD_REQUEST, "{:?}", rejected.body);
+
+    // 恢复取审计原文回填，回复关系保持不变。
+    let restored = post_empty(
+        &app,
+        &format!("/api/rooms/{room_id}/messages/{root_id}/restore"),
+    )
+    .await;
+    assert_eq!(restored.status, StatusCode::OK, "{:?}", restored.body);
+    assert_eq!(restored.body["content"], "话题根");
+    assert!(restored.body["deletedAt"].is_null());
+    let thread = get(
+        &app,
+        &format!("/api/rooms/{room_id}/messages/{root_id}/thread"),
+    )
+    .await;
+    assert_eq!(thread.body["root"]["content"], "话题根");
+    assert_eq!(thread.body["replies"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn soft_delete_requires_user_author_and_restore_recovers_audited_content() {
+    let app = setup_with_adapter(None).await;
+    let agent = create_agent(&app, "研究员").await;
+    let agent_id = agent["id"].as_i64().unwrap();
+    let room = create_room(&app, "删除审计房", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+
+    let agent_message = MessageStore::new(app.state.db.clone())
+        .append(AppendMessageInput::final_message(
+            room_id,
+            MessageSenderType::Agent,
+            Some(agent_id),
+            "智能体回复",
+        ))
+        .await
+        .unwrap();
+
+    let rejected_delete = delete(
+        &app,
+        &format!("/api/rooms/{room_id}/messages/{}", agent_message.id),
+    )
+    .await;
+    assert_eq!(
+        rejected_delete.status,
+        StatusCode::CONFLICT,
+        "{:?}",
+        rejected_delete.body
+    );
+
+    let user_message = create_root(&app, room_id, "待删除原文").await;
+    let deleted = delete(
+        &app,
+        &format!("/api/rooms/{room_id}/messages/{user_message}"),
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::OK, "{:?}", deleted.body);
+    assert_eq!(deleted.body["content"], "");
+    assert!(deleted.body["deletedAt"].is_number());
+
+    let audit: Vec<(i64, String)> =
+        sqlx::query_as("SELECT room_id, content FROM message_deletions WHERE message_id = ?")
+            .bind(user_message)
+            .fetch_all(app.state.db.pool())
+            .await
+            .unwrap();
+    assert_eq!(
+        audit,
+        vec![(room_id, "待删除原文".to_string())],
+        "软删必须在审计表保留原文"
+    );
+
+    // 重复删除幂等：返回当前 tombstone，不追加审计。
+    let again = delete(
+        &app,
+        &format!("/api/rooms/{room_id}/messages/{user_message}"),
+    )
+    .await;
+    assert_eq!(again.status, StatusCode::OK, "{:?}", again.body);
+    let audit_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM message_deletions WHERE message_id = ?")
+            .bind(user_message)
+            .fetch_one(app.state.db.pool())
+            .await
+            .unwrap();
+    assert_eq!(audit_count, 1, "重复删除不得重复留档");
+
+    let rejected_restore = post_empty(
+        &app,
+        &format!("/api/rooms/{room_id}/messages/{}/restore", agent_message.id),
+    )
+    .await;
+    assert_eq!(
+        rejected_restore.status,
+        StatusCode::CONFLICT,
+        "{:?}",
+        rejected_restore.body
+    );
+
+    let restored = post_empty(
+        &app,
+        &format!("/api/rooms/{room_id}/messages/{user_message}/restore"),
+    )
+    .await;
+    assert_eq!(restored.status, StatusCode::OK, "{:?}", restored.body);
+    assert_eq!(restored.body["content"], "待删除原文");
+    assert!(restored.body["deletedAt"].is_null());
+
+    // 未删除时恢复幂等返回当前行。
+    let idempotent = post_empty(
+        &app,
+        &format!("/api/rooms/{room_id}/messages/{user_message}/restore"),
+    )
+    .await;
+    assert_eq!(idempotent.status, StatusCode::OK, "{:?}", idempotent.body);
+    assert_eq!(idempotent.body["content"], "待删除原文");
+
+    // v51 之前遗留的无审计 tombstone 不可恢复，避免假成功。
+    let legacy = create_root(&app, room_id, "旧库删除").await;
+    sqlx::query("UPDATE messages SET content = '', deleted_at = 1 WHERE id = ?")
+        .bind(legacy)
+        .execute(app.state.db.pool())
+        .await
+        .unwrap();
+    let legacy_restore = post_empty(
+        &app,
+        &format!("/api/rooms/{room_id}/messages/{legacy}/restore"),
+    )
+    .await;
+    assert_eq!(
+        legacy_restore.status,
+        StatusCode::CONFLICT,
+        "{:?}",
+        legacy_restore.body
+    );
 }
 
 #[tokio::test]

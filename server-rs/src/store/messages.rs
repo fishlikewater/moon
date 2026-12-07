@@ -498,21 +498,68 @@ impl MessageStore {
         }))
     }
 
-    /// 单条软删：保留行与线程关系，只清空正文并记录删除时间。
+    /// 单条软删并留档：同一事务内清空正文、记录删除时间并复制原文到审计表。
     ///
-    /// 已删除的消息幂等返回当前行；调用方负责校验消息类型与房间归属。
-    pub async fn soft_delete(&self, id: i64) -> AppResult<Option<Message>> {
+    /// 已删除的消息幂等返回当前行，不追加审计；调用方负责校验消息类型与房间归属。
+    pub async fn soft_delete_with_audit(
+        &self,
+        message: &Message,
+    ) -> AppResult<Option<Message>> {
+        if message.deleted_at.is_some() {
+            return Ok(Some(message.clone()));
+        }
+        let deleted_at = now_ms();
+        let mut tx = self.pool().begin_with("BEGIN IMMEDIATE").await?;
         let result = sqlx::query(
             "UPDATE messages SET deleted_at = ?, content = ''
               WHERE id = ? AND deleted_at IS NULL",
         )
-        .bind(now_ms())
-        .bind(id)
-        .execute(self.pool())
+        .bind(deleted_at)
+        .bind(message.id)
+        .execute(&mut *tx)
         .await?;
-        if result.rows_affected() == 0 {
-            return self.get_by_id(id).await;
+        if result.rows_affected() > 0 {
+            sqlx::query(
+                "INSERT INTO message_deletions (message_id, room_id, content, deleted_at)
+                 VALUES (?, ?, ?, ?)",
+            )
+            .bind(message.id)
+            .bind(message.room_id)
+            .bind(&message.content)
+            .bind(deleted_at)
+            .execute(&mut *tx)
+            .await?;
         }
+        tx.commit().await?;
+        // 并发双删时第二个请求看到 0 行，回读当前 tombstone 保持幂等。
+        self.get_by_id(message.id).await
+    }
+
+    /// 恢复软删消息：取最新审计正文回填并清除删除时间。
+    ///
+    /// 没有审计记录或消息未删除时返回当前行；调用方负责校验消息类型与房间归属。
+    pub async fn restore_deleted(&self, id: i64) -> AppResult<Option<Message>> {
+        let mut tx = self.pool().begin_with("BEGIN IMMEDIATE").await?;
+        let content: Option<String> = sqlx::query_scalar(
+            "SELECT content FROM message_deletions
+              WHERE message_id = ? ORDER BY id DESC LIMIT 1",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(content) = content else {
+            tx.commit().await?;
+            return self.get_by_id(id).await;
+        };
+        sqlx::query(
+            "UPDATE messages SET content = ?, deleted_at = NULL
+              WHERE id = ? AND deleted_at IS NOT NULL",
+        )
+        .bind(&content)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
         self.get_by_id(id).await
     }
 

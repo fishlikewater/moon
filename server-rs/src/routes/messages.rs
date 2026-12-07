@@ -42,6 +42,10 @@ pub fn router() -> Router<AppState> {
             delete(delete_message),
         )
         .route(
+            "/api/rooms/{id}/messages/{message_id}/restore",
+            post(restore_message),
+        )
+        .route(
             "/api/rooms/{id}/messages/{message_id}/reactions",
             post(toggle_reaction),
         )
@@ -142,6 +146,15 @@ async fn delete_message(
 ) -> AppResult<Json<Message>> {
     Ok(Json(
         state.chat.soft_delete_message(&id, &message_id).await?,
+    ))
+}
+
+async fn restore_message(
+    State(state): State<AppState>,
+    Path((id, message_id)): Path<(String, String)>,
+) -> AppResult<Json<Message>> {
+    Ok(Json(
+        state.chat.restore_message(&id, &message_id).await?,
     ))
 }
 

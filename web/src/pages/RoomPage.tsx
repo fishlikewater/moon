@@ -415,6 +415,18 @@ export default function RoomPage() {
     }
   };
 
+  const restoreMessage = async (message: Message) => {
+    if (roomId === null) {
+      return;
+    }
+    try {
+      const updated = await api.messages.restore(roomId, message.id);
+      mergeMessage(updated);
+    } catch (cause) {
+      setMessageNotice(errorMessage(cause));
+    }
+  };
+
   const messageForQueueJob = (job: QueueJob): Message | undefined => {
     if (job.messageId === null) {
       return undefined;
@@ -574,6 +586,7 @@ export default function RoomPage() {
             onReply={composer.startReply}
             onOpenThread={openThread}
             onDeleteMessage={deleteMessage}
+            onRestoreMessage={restoreMessage}
             threadReplyCounts={threadReplyCounts}
             onSideChat={startSideChat}
             onCopy={copyMessage}
@@ -777,6 +790,7 @@ export default function RoomPage() {
           onCopyLink={copyMessageLink}
           onToggleReaction={toggleReaction}
           onDeleteMessage={deleteMessage}
+          onRestoreMessage={restoreMessage}
         />
       )}
 

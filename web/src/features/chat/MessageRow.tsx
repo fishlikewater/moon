@@ -87,8 +87,10 @@ export interface MessageRowProps {
   threadReplyCount?: number;
   /** 打开话题检查器；不传时不显示话题入口。 */
   onOpenThread?: (message: Message) => void;
-  /** 单条软删；不传或结构化消息不显示删除入口。 */
+  /** 单条软删；不传、非用户消息或结构化消息不显示删除入口。 */
   onDelete?: (message: Message) => void;
+  /** 恢复软删消息；仅用户自己发送的消息显示入口。 */
+  onRestore?: (message: Message) => void;
   /** 软删占位文案；话题根使用「根消息已删除」。 */
   deletedLabel?: string;
 }
@@ -128,6 +130,7 @@ export const MessageRow = memo(function MessageRow({
   threadReplyCount = 0,
   onOpenThread,
   onDelete,
+  onRestore,
   deletedLabel = "消息已删除",
 }: MessageRowProps) {
   const collapsible = shouldCollapse(message);
@@ -213,6 +216,7 @@ export const MessageRow = memo(function MessageRow({
     (!deleted || threadReplyCount > 0);
   const canDelete =
     onDelete !== undefined &&
+    message.senderType === "user" &&
     message.taskId == null &&
     message.discussion == null &&
     message.collaboration == null &&
@@ -509,7 +513,18 @@ export const MessageRow = memo(function MessageRow({
             <p className="msg-quote">原消息已清理</p>
           ))}
         {deleted ? (
-          <p className="msg-deleted">{deletedLabel}</p>
+          <p className="msg-deleted">
+            {deletedLabel}
+            {onRestore !== undefined && message.senderType === "user" && (
+              <button
+                type="button"
+                className="msg-restore"
+                onClick={() => onRestore(message)}
+              >
+                恢复消息
+              </button>
+            )}
+          </p>
         ) : message.kind === "reply" &&
           message.senderType === "agent" &&
           message.status === "final" ? (

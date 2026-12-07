@@ -219,6 +219,11 @@ const pageEnv = vi.hoisted(() => {
     content: "",
     deletedAt: 10,
   }));
+  const restoreMessage = vi.fn(async () => ({
+    ...messages[0]!,
+    content: "第一条待编辑",
+    deletedAt: null,
+  }));
   const cleanupPreview = vi.fn(async () => ({
     deleting: 0,
     keeping: 2,
@@ -268,6 +273,7 @@ const pageEnv = vi.hoisted(() => {
     removeAttachment,
     loadThread,
     removeMessage,
+    restoreMessage,
     cleanupPreview,
   };
 });
@@ -342,6 +348,7 @@ vi.mock("../api/client", async (importOriginal) => {
         send: pageEnv.sendMessage,
         thread: pageEnv.loadThread,
         remove: pageEnv.removeMessage,
+        restore: pageEnv.restoreMessage,
         cleanupPreview: pageEnv.cleanupPreview,
       },
       attachments: {
@@ -1235,6 +1242,40 @@ describe("RoomPage 话题检查器接线", () => {
     expect(pageEnv.chat.mergeMessage).toHaveBeenCalledWith(
       expect.objectContaining({ id: 10, deletedAt: 10 }),
     );
+  }, 10_000);
+
+  it("已删除的用户消息恢复原文并合并回时间线", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const original = pageEnv.chat.messages;
+    pageEnv.chat.messages = [
+      {
+        ...original[0]!,
+        content: "",
+        deletedAt: 10,
+        threadReplyCount: 1,
+      },
+    ];
+    try {
+      render(<RoomPage />);
+      fireEvent.click(
+        await screen.findByRole("button", { name: "恢复消息" }),
+      );
+      await waitFor(() =>
+        expect(pageEnv.restoreMessage).toHaveBeenCalledWith(1, 10),
+      );
+      expect(pageEnv.chat.mergeMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 10, content: "第一条待编辑" }),
+      );
+    } finally {
+      pageEnv.chat.messages = original;
+    }
   }, 10_000);
 
   it("主线已软删的话题根显示「根消息已删除」并保留回复数入口", async () => {

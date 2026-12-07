@@ -400,7 +400,7 @@ impl ChatService {
         })
     }
 
-    /// 单条软删：只允许无任务/讨论/委派的最终消息；回复与根关系保留。
+    /// 单条软删：只允许用户发送的无任务/讨论/委派的最终消息；回复与根关系保留。
     pub async fn soft_delete_message(
         &self,
         raw_room_id: &str,
@@ -414,6 +414,9 @@ impl ChatService {
         };
         if message.room_id != room_id {
             return Err(AppError::not_found(format!("消息不存在：{message_id}")));
+        }
+        if message.sender_type != MessageSenderType::User {
+            return Err(AppError::constraint("只能删除自己发送的消息"));
         }
         if message.status != MessageStatus::Final {
             return Err(AppError::constraint("只能删除已完成的消息"));
@@ -431,7 +434,7 @@ impl ChatService {
         }
         let updated = self
             .messages
-            .soft_delete(message.id)
+            .soft_delete_with_audit(&message)
             .await?
             .ok_or_else(|| AppError::not_found(format!("消息不存在：{message_id}")))?;
         self.broadcast(room_id, RoomEvent::MessageFinal {
@@ -439,6 +442,54 @@ impl ChatService {
             message: updated.clone(),
         });
         Ok(updated)
+    }
+
+    /// 恢复软删消息：取审计正文回填；未删除时幂等返回，回复与根关系保留。
+    pub async fn restore_message(
+        &self,
+        raw_room_id: &str,
+        raw_message_id: &str,
+    ) -> AppResult<Message> {
+        let room_id = parse_id_label(raw_room_id, "房间")?;
+        self.require_room(room_id).await?;
+        let message_id = parse_id_label(raw_message_id, "消息")?;
+        let Some(message) = self.messages.get_by_id(message_id).await? else {
+            return Err(AppError::not_found(format!("消息不存在：{message_id}")));
+        };
+        if message.room_id != room_id {
+            return Err(AppError::not_found(format!("消息不存在：{message_id}")));
+        }
+        if message.sender_type != MessageSenderType::User {
+            return Err(AppError::constraint("只能恢复自己发送的消息"));
+        }
+        if message.status != MessageStatus::Final {
+            return Err(AppError::constraint("只能恢复已完成的消息"));
+        }
+        if message.task_id.is_some()
+            || message.discussion.is_some()
+            || message.collaboration.is_some()
+        {
+            return Err(AppError::constraint(
+                "任务、讨论或委派消息不能单条恢复",
+            ));
+        }
+        if message.deleted_at.is_none() {
+            return Ok(message);
+        }
+        let restored = self
+            .messages
+            .restore_deleted(message.id)
+            .await?
+            .ok_or_else(|| AppError::not_found(format!("消息不存在：{message_id}")))?;
+        // v51 之前删除的消息没有审计原文，不能假成功恢复。
+        if restored.deleted_at.is_some() {
+            return Err(AppError::constraint("该消息没有可恢复的原文"));
+        }
+        self.broadcast(room_id, RoomEvent::MessageFinal {
+            room_id,
+            message: restored.clone(),
+        });
+        Ok(restored)
     }
 
     /// 房间是否有排队或运行中的运行；供会话归档/历史清理做拦截。

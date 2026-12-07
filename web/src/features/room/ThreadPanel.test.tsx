@@ -70,6 +70,7 @@ function renderPanel(overrides: {
     onCopyLink: vi.fn(),
     onToggleReaction: vi.fn(),
     onDeleteMessage: vi.fn(),
+    onRestoreMessage: vi.fn(),
   };
   render(<ThreadPanel {...props} />);
   return props;
@@ -120,14 +121,18 @@ describe("ThreadPanel（话题检查器）", () => {
     expect(document.body.querySelectorAll(".msg")).toHaveLength(3);
   });
 
-  it("根消息已删除时只读：占位、禁用输入与发送", () => {
-    renderPanel({
+  it("根消息已删除时只读：占位、禁用输入与发送，但可恢复", () => {
+    const props = renderPanel({
       root: message({ id: 1, deletedAt: 5, content: "", threadReplyCount: 1 }),
       replies: [message({ id: 2, threadRootId: 1, content: "仍然可见" })],
       draft: "草稿",
     });
 
     expect(screen.getByText("根消息已删除")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "恢复消息" }));
+    expect(props.onRestoreMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 1 }),
+    );
     expect(screen.getByText("仍然可见")).toBeTruthy();
     const textarea = screen.getByLabelText("话题回复") as HTMLTextAreaElement;
     expect(textarea.disabled).toBe(true);

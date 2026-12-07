@@ -82,12 +82,14 @@ function renderRow({
   onCopy: ReturnType<typeof vi.fn>;
   onOpenThread: ReturnType<typeof vi.fn>;
   onDelete: ReturnType<typeof vi.fn>;
+  onRestore: ReturnType<typeof vi.fn>;
   container: HTMLElement;
 } {
   const onInspectRun = vi.fn();
   const onCopy = vi.fn();
   const onOpenThread = vi.fn();
   const onDelete = vi.fn();
+  const onRestore = vi.fn();
   const current = message(overrides);
   const { container } = render(
     <MessageRow
@@ -123,10 +125,18 @@ function renderRow({
       threadReplyCount={threadReplyCount}
       onOpenThread={withThreadActions ? onOpenThread : undefined}
       onDelete={withThreadActions ? onDelete : undefined}
+      onRestore={withThreadActions ? onRestore : undefined}
       deletedLabel={deletedLabel}
     />,
   );
-  return { onInspectRun, onCopy, onOpenThread, onDelete, container };
+  return {
+    onInspectRun,
+    onCopy,
+    onOpenThread,
+    onDelete,
+    onRestore,
+    container,
+  };
 }
 
 afterEach(() => {
@@ -280,8 +290,12 @@ describe("MessageRow（共享消息行）", () => {
     expect(screen.queryByRole("menuitem", { name: "删除消息" })).toBeNull();
   });
 
-  it("只有纯最终消息在菜单中提供软删除", () => {
-    const pure = renderRow({ direct: false, withThreadActions: true });
+  it("只有纯用户最终消息在菜单中提供软删除", () => {
+    const pure = renderRow({
+      direct: false,
+      withThreadActions: true,
+      overrides: { senderType: "user", senderAgentId: null },
+    });
     fireEvent.contextMenu(pure.container.querySelector(".msg") as HTMLElement);
     fireEvent.click(screen.getByRole("menuitem", { name: "删除消息" }));
     expect(pure.onDelete).toHaveBeenCalledWith(
@@ -289,10 +303,17 @@ describe("MessageRow（共享消息行）", () => {
     );
     cleanup();
 
+    const agent = renderRow({ direct: false, withThreadActions: true });
+    fireEvent.contextMenu(agent.container.querySelector(".msg") as HTMLElement);
+    expect(screen.queryByRole("menuitem", { name: "删除消息" })).toBeNull();
+    cleanup();
+
     const structured = renderRow({
       direct: false,
       withThreadActions: true,
       overrides: {
+        senderType: "user",
+        senderAgentId: null,
         discussion: {
           discussionId: 1,
           round: 1,
@@ -307,6 +328,32 @@ describe("MessageRow（共享消息行）", () => {
       structured.container.querySelector(".msg") as HTMLElement,
     );
     expect(screen.queryByRole("menuitem", { name: "删除消息" })).toBeNull();
+  });
+
+  it("已删除的用户消息显示恢复入口，智能体消息不显示", () => {
+    const user = renderRow({
+      direct: false,
+      withThreadActions: true,
+      overrides: {
+        senderType: "user",
+        senderAgentId: null,
+        deletedAt: 1_700_000_000_002,
+        content: "",
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "恢复消息" }));
+    expect(user.onRestore).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 1 }),
+    );
+    cleanup();
+
+    const agent = renderRow({
+      direct: false,
+      withThreadActions: true,
+      overrides: { deletedAt: 1_700_000_000_002, content: "" },
+    });
+    expect(screen.queryByRole("button", { name: "恢复消息" })).toBeNull();
+    expect(agent.container.querySelector(".msg-deleted")).not.toBeNull();
   });
 
   it("完成智能体回复带 runId 时渲染产出哨兵，无 runId 时不渲染", () => {

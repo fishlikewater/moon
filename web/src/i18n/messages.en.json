@@ -396,6 +396,7 @@
   "恢复队列": "Resume queue",
   "恢复会话": "Resume session",
   "恢复会话：{0}；原生系统提示：{1}": "Resume session: {0}; native system prompt: {1}",
+  "恢复消息": "Restore message",
   "回答": "Answer",
   "回答问题": "Answer question",
   "回到最新": "Back to latest",

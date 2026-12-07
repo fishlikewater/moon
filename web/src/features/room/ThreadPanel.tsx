@@ -28,6 +28,7 @@ export interface ThreadPanelProps {
   onCopyLink: (message: Message) => void;
   onToggleReaction: (messageId: number, emoji: string) => void;
   onDeleteMessage: (message: Message) => void;
+  onRestoreMessage: (message: Message) => void;
 }
 
 /** 右侧话题检查器：根 + 线程回复，输入区固定在底部。 */
@@ -54,6 +55,7 @@ export function ThreadPanel({
   onCopyLink,
   onToggleReaction,
   onDeleteMessage,
+  onRestoreMessage,
 }: ThreadPanelProps) {
   const listRef = useRef<HTMLDivElement | null>(null);
   const readOnly = root?.deletedAt != null;
@@ -175,6 +177,7 @@ export function ThreadPanel({
                 // 根只读时整面板只读；未删除的消息行保留表情与删除。
                 canReact={!readOnly && message.deletedAt == null}
                 onDelete={readOnly ? undefined : onDeleteMessage}
+                onRestore={onRestoreMessage}
                 deletedLabel={
                   message.id === rootId ? "根消息已删除" : "消息已删除"
                 }

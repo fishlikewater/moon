@@ -1587,3 +1587,84 @@ async fn v50_creates_run_activities_with_cascade() {
     assert_eq!(restored, 1, "升级后必须重建 run_activities");
     db.close().await;
 }
+
+/// v51：消息删除审计表、原文留档索引与消息级联删除。
+#[tokio::test]
+async fn v51_creates_message_deletions_with_cascade() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("message-deletions.db");
+    let db = Db::open(&path).await.unwrap();
+
+    let tables: Vec<String> = sqlx::query("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String, _>("name"))
+        .collect();
+    assert!(
+        tables.contains(&"message_deletions".to_string()),
+        "v51 缺少 message_deletions：{tables:?}"
+    );
+
+    let indexes: Vec<String> =
+        sqlx::query("SELECT name FROM sqlite_master WHERE type = 'index'")
+            .fetch_all(db.pool())
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.get::<String, _>("name"))
+            .collect();
+    assert!(
+        indexes
+            .iter()
+            .any(|name| name == "idx_message_deletions_message"),
+        "v51 缺少 idx_message_deletions_message：{indexes:?}"
+    );
+
+    sqlx::raw_sql(
+        "INSERT INTO agents (id, name, persona, harness, created_at)
+         VALUES (1, '审计助手', '人设', 'fake', 1);
+         INSERT INTO rooms (id, name, workspace_dir, created_at)
+         VALUES (1, '审计房', '.', 1);
+         INSERT INTO messages (id, room_id, seq, sender_type, status, content, created_at)
+         VALUES (1, 1, 1, 'user', 'final', '', 1);
+         INSERT INTO message_deletions (message_id, room_id, content, deleted_at)
+         VALUES (1, 1, '被删正文', 10);",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+
+    sqlx::query("DELETE FROM messages WHERE id = 1")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    let remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM message_deletions")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(remaining, 0, "删除消息必须级联删除审计");
+
+    // 回退到 v50 并删表，模拟旧库升级；重开必须恢复表。
+    sqlx::raw_sql(
+        "DROP INDEX idx_message_deletions_message;
+         DROP TABLE message_deletions;
+         PRAGMA user_version = 50;",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    db.close().await;
+
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+    let restored: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'message_deletions'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(restored, 1, "升级后必须重建 message_deletions");
+    db.close().await;
+}

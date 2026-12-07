@@ -48,6 +48,7 @@ export interface RoomTimelineProps {
   onReply: (message: Message) => void;
   onOpenThread?: (message: Message) => void;
   onDeleteMessage?: (message: Message) => void;
+  onRestoreMessage?: (message: Message) => void;
   /** 根消息 id → 回复数；缺省时使用消息自带的 threadReplyCount。 */
   threadReplyCounts?: ReadonlyMap<number, number>;
   onSideChat: (message: Message) => void;
@@ -91,6 +92,7 @@ export function RoomTimeline({
   onReply,
   onOpenThread,
   onDeleteMessage,
+  onRestoreMessage,
   threadReplyCounts,
   onSideChat,
   onCopy,
@@ -231,6 +233,7 @@ export function RoomTimeline({
               onReply={onReply}
               onOpenThread={onOpenThread}
               onDelete={onDeleteMessage}
+              onRestore={onRestoreMessage}
               threadReplyCount={threadReplyCount}
               // 已软删的话题根在主时间线标记为「根消息已删除」，回复仍在面板可读。
               deletedLabel={

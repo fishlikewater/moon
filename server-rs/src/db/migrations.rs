@@ -11,7 +11,7 @@ use sqlx::{Row, SqlitePool, Transaction};
 
 use crate::error::AppResult;
 
-pub const LATEST_VERSION: i64 = 50;
+pub const LATEST_VERSION: i64 = 51;
 
 enum Step {
     /// 一段可包含多条语句的 DDL/DML。
@@ -627,6 +627,11 @@ const MIGRATIONS: &[Migration] = &[
         // v50：运行活动持久化；广播前落库，重启后运行详情仍可回看。
         version: 50,
         steps: &[Step::Sql(V50_RUN_ACTIVITIES)],
+    },
+    Migration {
+        // v51：消息删除审计；软删前正文入审计表，恢复时取最新一条回填。
+        version: 51,
+        steps: &[Step::Sql(V51_MESSAGE_DELETIONS)],
     },
 ];
 
@@ -1428,4 +1433,21 @@ CREATE TABLE IF NOT EXISTS run_activities (
 );
 
 CREATE INDEX IF NOT EXISTS idx_run_activities_at ON run_activities (at);
+"#;
+
+/// v51：消息删除审计。
+///
+/// 软删时正文从 `messages` 清空并复制到本表，保留最近一次删除的原文；
+/// 恢复取 `(message_id, id DESC)` 的首条回填，消息删除级联清理审计。
+const V51_MESSAGE_DELETIONS: &str = r#"
+CREATE TABLE IF NOT EXISTS message_deletions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  room_id INTEGER NOT NULL,
+  content TEXT NOT NULL,
+  deleted_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_message_deletions_message
+  ON message_deletions (message_id, id);
 "#;

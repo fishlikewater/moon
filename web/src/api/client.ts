@@ -859,6 +859,12 @@ export const api = {
         `/api/rooms/${roomId}/messages/${messageId}`,
         { method: "DELETE" },
       ),
+    /** 恢复软删消息；取审计原文回填，未删除时幂等返回。 */
+    restore: (roomId: number, messageId: number): Promise<Message> =>
+      requestJson<Message>(
+        `/api/rooms/${roomId}/messages/${messageId}/restore`,
+        { method: "POST" },
+      ),
     /** 切换固定调色板内的表情反应，返回该消息的最新反应。 */
     toggleReaction: (
       roomId: number,
