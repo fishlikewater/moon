@@ -23,8 +23,9 @@ const stylesDir = path.dirname(fileURLToPath(import.meta.url));
 // V5-2 新增附件预览浮层与预览入口样式，基线随之更新。
 // V5-3a 新增 Markdown 代码块工具栏与高亮色板，基线随之更新。
 // V5-3b 新增 Mermaid 图表与 Markdown 图片折叠样式，基线随之更新。
+// V5-4b 新增富回答四类块与行操作样式，基线随之更新。
 const baselineSha256 =
-  "78c9af193d6f9b7216255a8951ce85ee3a866771ef623f1e19bf8054afffb1c6";
+  "2a3ee4f9887ba30fafce43608810aba3c5f74ab7b262633f68a7d1c8e3c0661f";
 
 function normalize(value: string): string {
   return value.replace(/\r\n/g, "\n");

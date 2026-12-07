@@ -11,6 +11,8 @@ import remarkGfm from "remark-gfm";
 import { MarkdownCodeBlock } from "./MarkdownCodeBlock";
 import { MarkdownImage } from "./MarkdownImage";
 import { MermaidDiagram } from "./MermaidDiagram";
+import { RichAnswerFence } from "./RichAnswer";
+import { RICH_ANSWER_LANGUAGE } from "../features/chat/richAnswer";
 
 export interface MarkdownContentProps {
   text: string;
@@ -96,6 +98,11 @@ function MarkdownContent({
             }
             if (block.language.trim().toLowerCase() === "mermaid") {
               return <MermaidDiagram code={block.code} />;
+            }
+            if (
+              block.language.trim().toLowerCase() === RICH_ANSWER_LANGUAGE
+            ) {
+              return <RichAnswerFence code={block.code} />;
             }
             return (
               <MarkdownCodeBlock

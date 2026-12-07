@@ -99,4 +99,33 @@ describe("MarkdownContent", () => {
     expect(html).toContain('target="_blank"');
     expect(html).toContain('rel="noopener noreferrer"');
   });
+
+  it("moon-answer 合法文档渲染富回答", () => {
+    const answer = JSON.stringify({
+      version: 1,
+      blocks: [
+        { type: "stat", items: [{ label: "在线", value: "12" }] },
+      ],
+    });
+    const html = renderToStaticMarkup(
+      <MarkdownContent text={"```moon-answer\n" + answer + "\n```"} />,
+    );
+
+    expect(html).toContain("rich-answer-stat-item");
+    expect(html).toContain("在线");
+    expect(html).toContain("12");
+    expect(html).not.toContain("markdown-code-toolbar");
+  });
+
+  it("moon-answer 非法文档回退原始代码块", () => {
+    const raw = '{"version":1,"blocks":[]}';
+    const html = renderToStaticMarkup(
+      <MarkdownContent text={"```moon-answer\n" + raw + "\n```"} />,
+    );
+
+    expect(html).toContain("markdown-code-toolbar");
+    expect(html).toContain("version");
+    expect(html).toContain("blocks");
+    expect(html).not.toContain("rich-answer-stat-item");
+  });
 });

@@ -1479,5 +1479,9 @@
   "正在渲染图表…": "Rendering diagram…",
   "图表渲染失败，已显示源码。": "Diagram failed to render; showing source.",
   "展开大图": "Expand large image",
-  "收起大图": "Collapse large image"
+  "收起大图": "Collapse large image",
+  "指标": "Metrics",
+  "条形图": "Bar chart",
+  "清单": "Checklist",
+  "复制第 {0} 行": "Copy row {0}"
 }

@@ -1,0 +1,239 @@
+/* 富回答：四类块共用 Markdown 正文宽度，颜色只由 tone 角色映射到语义 token。 */
+.rich-answer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: var(--space-3) 0;
+}
+
+.rich-answer-block {
+  min-width: 0;
+}
+
+.rich-answer-title {
+  margin: 0 0 var(--space-2);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+/* 指标卡：窄屏自动收敛为单列。 */
+.rich-answer-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
+  gap: var(--space-2);
+}
+
+.rich-answer-stat-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-left-width: 3px;
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+}
+
+.rich-answer-stat-item.is-neutral {
+  border-left-color: var(--color-border-strong);
+}
+
+.rich-answer-stat-item.is-positive {
+  border-left-color: var(--color-success);
+}
+
+.rich-answer-stat-item.is-warning {
+  border-left-color: var(--status-progress-fg);
+}
+
+.rich-answer-stat-item.is-danger {
+  border-left-color: var(--color-danger);
+}
+
+.rich-answer-stat-item.is-primary {
+  border-left-color: var(--color-primary);
+}
+
+.rich-answer-stat-label {
+  overflow-wrap: anywhere;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+}
+
+.rich-answer-stat-value {
+  overflow-wrap: anywhere;
+  color: var(--color-text);
+  font-size: var(--text-xl);
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.rich-answer-stat-item.is-positive .rich-answer-stat-value {
+  color: var(--color-success);
+}
+
+.rich-answer-stat-item.is-warning .rich-answer-stat-value {
+  color: var(--status-progress-fg);
+}
+
+.rich-answer-stat-item.is-danger .rich-answer-stat-value {
+  color: var(--color-danger);
+}
+
+.rich-answer-stat-item.is-primary .rich-answer-stat-value {
+  color: var(--color-primary);
+}
+
+.rich-answer-stat-hint {
+  overflow-wrap: anywhere;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+/* 条形图：标签、轨道、数值三列；轨道宽度由内联百分比控制。 */
+.rich-answer-chart {
+  margin: 0;
+}
+
+.rich-answer-chart-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.rich-answer-chart-row {
+  display: grid;
+  grid-template-columns: minmax(4rem, 8rem) minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.rich-answer-chart-label {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rich-answer-chart-track {
+  height: 10px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-muted);
+}
+
+.rich-answer-chart-bar {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+}
+
+.rich-answer-chart-value {
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 清单：勾选只改变本地展示。 */
+.rich-answer-checklist-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rich-answer-checklist-item {
+  display: flex;
+  align-items: center;
+}
+
+.rich-answer-checklist-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  cursor: pointer;
+}
+
+.rich-answer-checklist-label input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--color-primary);
+}
+
+.rich-answer-checklist-label span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rich-answer-checklist-item.is-done .rich-answer-checklist-label span {
+  color: var(--color-text-muted);
+  text-decoration: line-through;
+}
+
+/* 表格：外层可横向滚动，窄屏不撑破消息列。 */
+.rich-answer-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.rich-answer-table {
+  width: 100%;
+  min-width: 22rem;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.rich-answer-table th,
+.rich-answer-table td {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+  overflow-wrap: anywhere;
+  text-align: left;
+  vertical-align: top;
+}
+
+.rich-answer-table th {
+  background: var(--color-surface-muted);
+  color: var(--color-text-secondary);
+  font-weight: 600;
+}
+
+.rich-answer-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.rich-answer-row-action {
+  width: 1%;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.rich-answer-row-copy {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.rich-answer-row-copy:hover {
+  background: var(--color-surface-muted);
+  color: var(--color-text);
+}
+
+.rich-answer-row-copy:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
