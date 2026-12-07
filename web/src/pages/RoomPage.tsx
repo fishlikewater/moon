@@ -12,6 +12,7 @@ import { canEditQueueJob } from "../components/queueView";
 import SessionPanel from "../components/SessionPanel";
 import { api, errorMessage } from "../api/client";
 import { buildRoomChrome, useRoomChrome } from "../components/layout/roomChrome";
+import { ChatSkeleton } from "../components/layout/ChatSkeleton";
 import { useRoomChat } from "../hooks/useRoomChat";
 import { useRoomCleanup } from "../hooks/useRoomCleanup";
 import { useRoomComposer } from "../hooks/useRoomComposer";
@@ -438,7 +439,7 @@ export default function RoomPage() {
   if (loading || historyLoading) {
     return (
       <section className="page">
-        <p className="muted">加载中…</p>
+        <ChatSkeleton />
       </section>
     );
   }

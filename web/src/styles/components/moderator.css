@@ -176,6 +176,39 @@
   border: 0;
   border-radius: 999px;
   cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease),
+    color var(--duration-fast) var(--ease);
+  animation: composer-slot-in var(--duration-fast) var(--ease);
+}
+
+/* 发送与停止共享同一槽位；切换类名让动画名变化，复用节点也会重播。 */
+.composer-send.composer-stop {
+  animation-name: composer-stop-in;
+}
+
+@keyframes composer-slot-in {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes composer-stop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 .composer-send:hover:not(:disabled) {

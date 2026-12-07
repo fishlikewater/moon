@@ -49,6 +49,7 @@
 .direct-main .chat-panel {
   max-width: var(--content-width-max, 960px);
   margin-inline: auto;
+  transition: max-width var(--duration-base) var(--ease);
 }
 
 /* 右侧竖排操作：位于聊天面板外的右侧空白，不遮挡消息。 */

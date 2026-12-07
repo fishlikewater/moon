@@ -26,8 +26,9 @@ const stylesDir = path.dirname(fileURLToPath(import.meta.url));
 // V5-4b 新增富回答四类块与行操作样式，基线随之更新。
 // V5-5b 新增运行产出卡样式，基线随之更新。
 // V5-6 新增消息导航轨样式，基线随之更新。
+// V5-7 新增对话/收件箱骨架与槽位动画，基线随之更新。
 const baselineSha256 =
-  "51bd5732682e2d1df41f7276986815211dabe2561f7880ff4d4c1179f7810bd8";
+  "1ec06868e30f8626c16163a337b1e0c0a5a8e4e8a681197c9d7582d6e4826470";
 
 function normalize(value: string): string {
   return value.replace(/\r\n/g, "\n");

@@ -52,6 +52,40 @@
   border-radius: 10px;
 }
 
+.skeleton-inbox .skeleton-row {
+  height: 72px;
+  border-radius: var(--radius-md);
+}
+
+/* ===== 对话骨架 ===== */
+.skeleton-chat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-4) 0;
+}
+
+.skeleton-bubble {
+  display: block;
+  width: min(70%, 420px);
+  height: 56px;
+  background: linear-gradient(
+    90deg,
+    var(--color-surface-muted) 0%,
+    var(--color-border) 50%,
+    var(--color-surface-muted) 100%
+  );
+  background-size: 200% 100%;
+  border-radius: var(--radius-md);
+  animation: skeleton-pulse 1.2s ease-in-out infinite;
+}
+
+.skeleton-bubble.is-right {
+  align-self: flex-end;
+  width: min(58%, 360px);
+}
+
 @keyframes skeleton-pulse {
   from {
     background-position: 200% 0;

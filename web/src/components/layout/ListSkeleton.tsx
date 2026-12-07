@@ -1,4 +1,4 @@
-export type ListSkeletonVariant = "agent" | "room" | "task";
+export type ListSkeletonVariant = "agent" | "room" | "task" | "inbox";
 
 interface ListSkeletonProps {
   variant: ListSkeletonVariant;

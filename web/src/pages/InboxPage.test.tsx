@@ -204,6 +204,19 @@ describe("InboxPage", () => {
     expect(within(row).queryByText("完成")).toBeNull();
   });
 
+  it("首次加载失败只显示错误，不保留骨架", async () => {
+    vi.mocked(api.inbox.list).mockRejectedValue(new Error("offline"));
+    render(
+      <MemoryRouter>
+        <InboxPage />
+      </MemoryRouter>,
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("offline");
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
   it("操作失败显示错误并保留旧列表", async () => {
     const failed = item();
     vi.mocked(api.inbox.list).mockResolvedValue(response([failed]));

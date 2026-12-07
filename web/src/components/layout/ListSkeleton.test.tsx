@@ -25,6 +25,15 @@ describe("ListSkeleton", () => {
     expect(rowCount(html)).toBe(6);
   });
 
+  it("收件箱变体使用独立类名", () => {
+    const html = renderToStaticMarkup(
+      <ListSkeleton variant="inbox" count={4} />,
+    );
+
+    expect(html).toContain("skeleton-inbox");
+    expect(rowCount(html)).toBe(4);
+  });
+
   it("非法数量至少保留一行", () => {
     const html = renderToStaticMarkup(
       <ListSkeleton variant="room" count={0} />,

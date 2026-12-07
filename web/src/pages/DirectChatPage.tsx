@@ -8,6 +8,7 @@ import {
 } from "react-router-dom";
 import type { Agent, Message } from "@moon/shared";
 import { AgentAvatar } from "../components/AgentAvatar";
+import { ChatSkeleton } from "../components/layout/ChatSkeleton";
 import { sideChatDraft } from "../components/composerHistory";
 import { useRoomChat } from "../hooks/useRoomChat";
 import {
@@ -266,7 +267,7 @@ export default function DirectChatPage() {
   if (loading || chat.historyLoading) {
     return (
       <section className="page">
-        <p className="muted">加载中…</p>
+        <ChatSkeleton />
       </section>
     );
   }

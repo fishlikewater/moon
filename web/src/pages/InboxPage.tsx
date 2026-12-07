@@ -9,6 +9,7 @@ import { api, errorMessage } from "../api/client";
 import { InboxRow } from "../components/InboxRow";
 import { InboxSection } from "../components/InboxSection";
 import { PageHeader } from "../components/layout/PageHeader";
+import { ListSkeleton } from "../components/layout/ListSkeleton";
 
 const SECTION_DEFS: ReadonlyArray<{
   key: InboxSectionKind;
@@ -141,7 +142,7 @@ export default function InboxPage() {
       )}
 
       {data === null ? (
-        <p className="muted">加载中…</p>
+        error === null ? <ListSkeleton variant="inbox" /> : null
       ) : (
         <div className="inbox-sections">
           {SECTION_DEFS.map((section) => {
