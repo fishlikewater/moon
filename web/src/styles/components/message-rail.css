@@ -1,0 +1,46 @@
+/* 消息导航轨：房间消息面板右缘的用户消息刻度，窄屏隐藏。 */
+.message-rail {
+  position: absolute;
+  top: 50%;
+  right: var(--space-1);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  max-height: 70%;
+  padding: var(--space-1) 0;
+  overflow-y: auto;
+  transform: translateY(-50%);
+}
+
+.message-rail-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--color-border-strong);
+  cursor: pointer;
+}
+
+.message-rail-dot:hover {
+  background: var(--color-accent);
+}
+
+.message-rail-dot:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.message-rail-dot.is-active {
+  background: var(--color-primary);
+  box-shadow: 0 0 0 3px var(--color-primary-soft);
+}
+
+@media (max-width: 640px) {
+  .message-rail {
+    display: none;
+  }
+}

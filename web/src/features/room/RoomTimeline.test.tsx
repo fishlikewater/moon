@@ -184,6 +184,28 @@ describe("RoomTimeline", () => {
     expect(props.onInspectRun).toHaveBeenCalledWith(77);
   });
 
+  it("可见消息充足时渲染导航轨并跳转", () => {
+    const messages = [
+      ...Array.from({ length: 10 }, (_, index) =>
+        message({ id: 100 + index, seq: 100 + index }),
+      ),
+      message({ id: 1, seq: 1, senderType: "user", senderAgentId: null }),
+      message({ id: 2, seq: 2, senderType: "user", senderAgentId: null }),
+    ];
+    const props = renderTimeline({}, messages);
+
+    const rail = screen.getByRole("navigation", { name: "消息导航" });
+    fireEvent.click(rail.querySelectorAll(".message-rail-dot")[0]!);
+    expect(props.onJumpToMessage).toHaveBeenCalledWith(1);
+  });
+
+  it("短会话不渲染导航轨", () => {
+    renderTimeline();
+    expect(
+      screen.queryByRole("navigation", { name: "消息导航" }),
+    ).toBeNull();
+  });
+
   it("滚动消息列表时通知页面", () => {
     const props = renderTimeline();
     fireEvent.scroll(document.querySelector(".message-list")!);

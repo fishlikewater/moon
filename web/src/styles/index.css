@@ -46,6 +46,7 @@
 @import "./components/markdown.css";
 @import "./components/rich-answer.css";
 @import "./components/run-outputs.css";
+@import "./components/message-rail.css";
 @import "./components/chat.css";
 @import "./components/acp-registry.css";
 @import "./components/api-providers.css";

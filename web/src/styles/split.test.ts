@@ -25,8 +25,9 @@ const stylesDir = path.dirname(fileURLToPath(import.meta.url));
 // V5-3b 新增 Mermaid 图表与 Markdown 图片折叠样式，基线随之更新。
 // V5-4b 新增富回答四类块与行操作样式，基线随之更新。
 // V5-5b 新增运行产出卡样式，基线随之更新。
+// V5-6 新增消息导航轨样式，基线随之更新。
 const baselineSha256 =
-  "41b5674b80f51dcb8dafa906817d56d3495f52f8d3fdd2ba61bda05aacdd5098";
+  "51bd5732682e2d1df41f7276986815211dabe2561f7880ff4d4c1179f7810bd8";
 
 function normalize(value: string): string {
   return value.replace(/\r\n/g, "\n");

@@ -3,6 +3,7 @@ import type { Message, Room } from "@moon/shared";
 import { shouldShowRoundDivider } from "../../components/collaborationView";
 import type { GroupedMessage, MessageFilter } from "../../components/messageView";
 import { MessageRow } from "../chat";
+import { MessageRail } from "./MessageRail";
 import { ChevronDownIcon } from "./roomIcons";
 
 const MESSAGE_FILTERS: ReadonlyArray<{ key: MessageFilter; label: string }> = [
@@ -251,6 +252,12 @@ export function RoomTimeline({
       })
     )}
   </div>
+
+  <MessageRail
+    messages={groupedMessages.map((item) => item.message)}
+    flashMessageId={flashMessageId}
+    onJump={onJumpToMessage}
+  />
 
   {!stickToBottom && (
     <button
