@@ -1490,5 +1490,18 @@
   "指标": "Metrics",
   "条形图": "Bar chart",
   "清单": "Checklist",
-  "复制第 {0} 行": "Copy row {0}"
+  "复制第 {0} 行": "Copy row {0}",
+  "开始使用 Moon": "Get started with Moon",
+  "四步完成基本配置，全部完成后自动隐藏。": "Four steps to finish setup; the guide hides itself when all are done.",
+  "配置模型": "Configure models",
+  "连接 OpenAI / Anthropic 兼容的模型供应商。": "Connect an OpenAI / Anthropic-compatible model provider.",
+  "描述职责与风格，创建你的第一个成员。": "Describe responsibilities and style to create your first member.",
+  "把成员拉进同一个工作空间；示例房间可随时删除。": "Bring members into one workspace; the sample room can be deleted anytime.",
+  "创建示例房间": "Create sample room",
+  "在房间里分配一个任务，看看协作如何开始。": "Assign a task in the room and see collaboration begin.",
+  "发出第一条消息": "Send the first message",
+  "去房间": "Go to rooms",
+  "去发消息": "Send a message",
+  "隐藏引导": "Hide guide",
+  "（已完成）": "(done)"
 }

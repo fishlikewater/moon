@@ -14,6 +14,7 @@ pub mod harnesses;
 pub mod inbox;
 pub mod messages;
 pub mod notifications;
+pub mod onboarding;
 pub mod orchestration;
 pub mod remote;
 pub mod rooms;

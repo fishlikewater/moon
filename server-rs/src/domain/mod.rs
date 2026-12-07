@@ -15,6 +15,7 @@ pub mod inbox;
 pub mod interaction;
 pub mod message;
 pub mod notification;
+pub mod onboarding;
 pub mod provider;
 pub mod remote;
 pub mod room;

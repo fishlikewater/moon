@@ -53,6 +53,9 @@ mod read_state_api;
 #[path = "cases/inbox_api.rs"]
 mod inbox_api;
 
+#[path = "cases/onboarding_api.rs"]
+mod onboarding_api;
+
 #[path = "cases/rooms_archive.rs"]
 mod rooms_archive;
 

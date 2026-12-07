@@ -346,6 +346,58 @@ impl RoomService {
         }
     }
 
+    /// 示例房间：按名复用活跃群房间，不存在时在数据目录下建沙盒并加入全部成员。
+    ///
+    /// 示例房间是普通群房间，删除、归档与改名都走既有房间链路；这里不做
+    /// 常驻种子，也不记录隐藏标记。
+    pub async fn ensure_sample_room(&self) -> AppResult<Room> {
+        const SAMPLE_ROOM_NAME: &str = "示例房间";
+
+        if let Some(existing) = self
+            .rooms
+            .find_active_group_by_name(SAMPLE_ROOM_NAME)
+            .await?
+        {
+            return Ok(existing);
+        }
+
+        let workspace = self.storage_root.join("onboarding").join("sample-room");
+        if let Err(error) = std::fs::create_dir_all(&workspace) {
+            return Err(AppError::with_source(
+                crate::error::ErrorCode::InternalError,
+                format!("无法创建示例房间工作区：{}", workspace.display()),
+                error,
+            ));
+        }
+        let workspace_dir = workspace.to_string_lossy().into_owned();
+        let moderator = self.builtin_moderator.ensure().await?;
+        let mut members: Vec<i64> = self
+            .agents
+            .list()
+            .await?
+            .into_iter()
+            .filter(|agent| agent.builtin_role.is_none())
+            .map(|agent| agent.id)
+            .collect();
+        members.push(moderator.id);
+        members.sort_unstable();
+        members.dedup();
+
+        self.rooms
+            .create(CreateRoomInput {
+                name: SAMPLE_ROOM_NAME.to_string(),
+                workspace_dir: workspace_dir.clone(),
+                workspace_dirs: vec![workspace_dir],
+                moderator_agent_id: Some(moderator.id),
+                member_ids: members,
+                no_mention_mode: DEFAULT_ROOM_NO_MENTION_MODE,
+                discussion_max_rounds: DEFAULT_ROOM_DISCUSSION_ROUNDS,
+                permission_mode: DEFAULT_ROOM_PERMISSION_MODE,
+                room_type: RoomType::Group,
+            })
+            .await
+    }
+
     pub async fn update(&self, raw_id: &str, input: Value) -> AppResult<Room> {
         let id = parse_id(raw_id)?;
         let room = self.require_room(id).await?;

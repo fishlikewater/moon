@@ -624,6 +624,20 @@ export interface InboxResponse {
   counts: InboxCounts;
 }
 
+/**
+ * 首次使用引导的完成度。
+ *
+ * 全部由服务端按数据库事实计算；客户端只按数值判断步骤是否完成。
+ * 直聊与归档房间不计入房间数，内置主持人不计入智能体数。
+ */
+export interface OnboardingStatus {
+  providers: number;
+  agents: number;
+  rooms: number;
+  userMessages: number;
+  firstRoomId: number | null;
+}
+
 /** 稍后处理的三档时长；v1 不支持自定义日期。 */
 export type SnoozeUntil = "1h" | "tomorrow" | "next_week";
 

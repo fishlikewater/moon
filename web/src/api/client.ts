@@ -30,6 +30,7 @@ import type {
   InboxReason,
   InboxSection,
   NotificationList,
+  OnboardingStatus,
   SnoozeUntil,
   InteractionRecord,
   InteractionRequest,
@@ -555,6 +556,14 @@ export const api = {
       }),
     remove: (id: number): Promise<void> =>
       requestJson<void>(`/api/api-providers/${id}`, { method: "DELETE" }),
+  },
+  onboarding: {
+    /** 首次使用四步完成度；全部来自服务端计数。 */
+    status: (): Promise<OnboardingStatus> =>
+      requestJson<OnboardingStatus>("/api/onboarding/status"),
+    /** 创建或复用示例房间；返回完整房间供前端直接跳转。 */
+    createSampleRoom: (): Promise<Room> =>
+      requestJson<Room>("/api/onboarding/sample-room", { method: "POST" }),
   },
   inbox: {
     /** 完整收件箱；服务端已按分区排序。 */

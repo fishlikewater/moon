@@ -27,6 +27,10 @@ vi.mock("../api/client", () => ({
     harnesses: { models: vi.fn() },
     acpRegistry: { list: vi.fn() },
     runs: { active: vi.fn() },
+    onboarding: {
+      status: vi.fn().mockRejectedValue(new Error("skip")),
+      createSampleRoom: vi.fn(),
+    },
   },
   errorMessage: (cause: unknown) =>
     cause instanceof Error ? cause.message : String(cause),

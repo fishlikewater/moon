@@ -75,6 +75,27 @@ impl RoomStore {
         Ok((room, true))
     }
 
+    /// 按名称查找活跃群房间；示例房间据此复用，避免重复创建。
+    pub async fn find_active_group_by_name(&self, name: &str) -> AppResult<Option<Room>> {
+        let row = sqlx::query_as::<_, RoomRow>(&format!(
+            "SELECT {ROOM_COLUMNS} FROM rooms
+              WHERE room_type = 'group'
+                AND archived_at IS NULL
+                AND name = ?
+              ORDER BY id
+              LIMIT 1"
+        ))
+        .bind(name)
+        .fetch_optional(self.pool())
+        .await?;
+
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let member_ids = self.member_ids_of(row.id).await?;
+        Ok(Some(map_room_row(row, member_ids)?))
+    }
+
     pub async fn get_by_id(&self, id: i64) -> AppResult<Option<Room>> {
         let row = sqlx::query_as::<_, RoomRow>(&format!(
             "SELECT {ROOM_COLUMNS} FROM rooms WHERE id = ?"

@@ -50,6 +50,7 @@ use crate::services::discussion::DiscussionService;
 use crate::services::inbox::InboxService;
 use crate::services::interactions::InteractionHub;
 use crate::services::notifications::NotificationService;
+use crate::services::onboarding::OnboardingService;
 use crate::services::orchestrator::{OrchestratorEngine, PauseControl};
 use crate::services::reactions::ReactionService;
 use crate::services::search::SearchService;
@@ -93,6 +94,8 @@ pub struct AppState {
     pub inbox_service: Arc<InboxService>,
     /// 跨房间通知：运行结束/失败与待处理交互的增量提醒。
     pub notification_service: Arc<NotificationService>,
+    /// 首次使用引导：完成度计数与示例房间。
+    pub onboarding_service: Arc<OnboardingService>,
     /// 成员级例行任务的 CRUD 与直聊绑定。
     pub routine_service: Arc<RoutineService>,
     pub session_service: Arc<SessionService>,
@@ -257,6 +260,7 @@ impl AppState {
             session_service.clone(),
             storage_root.clone(),
         ));
+        let onboarding_service = Arc::new(OnboardingService::new(db.clone(), room_service.clone()));
 
         let broadcast: BroadcastFn = {
             let hub = hub.clone();
@@ -477,6 +481,7 @@ impl AppState {
             room_store,
             inbox_service,
             notification_service,
+            onboarding_service,
             queue,
             custom_harness_store,
             custom_harness_service,
@@ -521,6 +526,7 @@ pub fn build_app(state: AppState) -> Router {
         .merge(routes::rooms::router())
         .merge(routes::inbox::router())
         .merge(routes::notifications::router())
+        .merge(routes::onboarding::router())
         .merge(routes::search::router())
         .merge(routes::messages::router())
         .merge(routes::attachments::router())

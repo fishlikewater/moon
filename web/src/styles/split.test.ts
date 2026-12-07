@@ -27,8 +27,9 @@ const stylesDir = path.dirname(fileURLToPath(import.meta.url));
 // V5-5b 新增运行产出卡样式，基线随之更新。
 // V5-6 新增消息导航轨样式，基线随之更新。
 // V5-7 新增对话/收件箱骨架与槽位动画，基线随之更新。
+// V5-8 新增首次使用清单样式，基线随之更新。
 const baselineSha256 =
-  "1ec06868e30f8626c16163a337b1e0c0a5a8e4e8a681197c9d7582d6e4826470";
+  "f49cb4592d43e3a6bc7c6056169ab3d6aab24281c98955e1a055d1123b4db3b7";
 
 function normalize(value: string): string {
   return value.replace(/\r\n/g, "\n");

@@ -23,6 +23,7 @@ pub mod message_artifacts;
 pub mod model_fallback;
 pub mod moderator;
 pub mod notifications;
+pub mod onboarding;
 pub mod orchestrator;
 pub mod reactions;
 pub mod recovery;

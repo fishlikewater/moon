@@ -12,6 +12,7 @@ import { ContextMenu, useContextMenu } from "../components/ContextMenu";
 import type { ContextMenuItem } from "../components/contextMenuCore";
 import { PageHeader } from "../components/layout/PageHeader";
 import { AgentFormModal, AgentsList } from "../features/agents";
+import { GettingStarted } from "../components/GettingStarted";
 import { EMPTY_FORM, useAgentForm } from "../hooks/useAgentForm";
 import { shouldOpenNew, withoutNewParam } from "./newEntry";
 
@@ -225,6 +226,8 @@ export default function AgentsPage() {
           </>
         }
       />
+
+      <GettingStarted />
 
       <Link
         className="builder-hero"

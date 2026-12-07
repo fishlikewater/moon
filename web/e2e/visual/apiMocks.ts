@@ -58,6 +58,15 @@ function resolveMock(
       return [];
     case "GET /api/inbox/counts":
       return { needsYou: 0, running: 0, snoozed: 0, done: 0 };
+    case "GET /api/onboarding/status":
+      return {
+        providers: FIXTURES.providers.length,
+        agents: FIXTURES.agents.filter((agent) => agent.builtinRole === null)
+          .length,
+        rooms: FIXTURES.groupRooms.length,
+        userMessages: 1,
+        firstRoomId: FIXTURES.groupRooms[0]?.id ?? null,
+      };
     case "GET /api/notifications":
       return {
         items: [],
