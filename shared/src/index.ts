@@ -1708,3 +1708,68 @@ export interface SearchResponse {
   tasks: SearchTaskHit[];
   sessions: SearchSessionHit[];
 }
+
+/** 富回答 tone 角色；前端映射到设计 token，协议不接受色值。 */
+export type RichAnswerTone =
+  | "neutral"
+  | "positive"
+  | "warning"
+  | "danger"
+  | "primary";
+
+/** 指标卡条目。 */
+export interface RichAnswerStatItem {
+  label: string;
+  value: string;
+  hint?: string;
+  tone?: RichAnswerTone;
+}
+
+/** 条形图数据点。 */
+export interface RichAnswerChartItem {
+  label: string;
+  value: number;
+}
+
+/** 清单条目；done 只表达初始勾选状态。 */
+export interface RichAnswerChecklistItem {
+  text: string;
+  done?: boolean;
+}
+
+export interface RichAnswerStatBlock {
+  type: "stat";
+  items: RichAnswerStatItem[];
+}
+
+export interface RichAnswerChartBlock {
+  type: "chart";
+  kind: "bar";
+  title?: string;
+  unit?: string;
+  items: RichAnswerChartItem[];
+}
+
+export interface RichAnswerChecklistBlock {
+  type: "checklist";
+  title?: string;
+  items: RichAnswerChecklistItem[];
+}
+
+export interface RichAnswerTableBlock {
+  type: "table";
+  columns: string[];
+  rows: string[][];
+}
+
+export type RichAnswerBlock =
+  | RichAnswerStatBlock
+  | RichAnswerChartBlock
+  | RichAnswerChecklistBlock
+  | RichAnswerTableBlock;
+
+/** `moon-answer` v1 文档；旧端按普通代码块原样显示。 */
+export interface RichAnswerDocument {
+  version: 1;
+  blocks: RichAnswerBlock[];
+}
