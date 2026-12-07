@@ -21,8 +21,9 @@ const stylesDir = path.dirname(fileURLToPath(import.meta.url));
 // A4-5 added toast styles; baseline updated.
 // A4-6 新增房间搜索样式与命令面板片段样式，基线随之更新。
 // V5-2 新增附件预览浮层与预览入口样式，基线随之更新。
+// V5-3a 新增 Markdown 代码块工具栏与高亮色板，基线随之更新。
 const baselineSha256 =
-  "9f46f629be0ca4f7cf078faa4ddc1c7d6af01156e5bfa789c8f8b408c1280c1a";
+  "040b9917f2b86c9eb9bb7a2f7725d4f6575f92e44637ee3cac350c42ae9bf49a";
 
 function normalize(value: string): string {
   return value.replace(/\r\n/g, "\n");

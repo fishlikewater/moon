@@ -1,0 +1,123 @@
+/* ===== Markdown 代码块 ===== */
+.markdown-body .markdown-code-block {
+  margin: var(--space-3) 0;
+  overflow: hidden;
+  border: 1px solid var(--color-code-border);
+  border-radius: var(--radius-control);
+  background: var(--color-code-bg);
+}
+
+.markdown-code-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--color-code-border);
+  background: var(--color-code-toolbar);
+  color: var(--color-code-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.markdown-code-language {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.markdown-code-copy {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-code-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-code-fg);
+  font-family: inherit;
+  font-size: inherit;
+  cursor: pointer;
+}
+
+.markdown-code-copy:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.markdown-code-copy:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.markdown-body .markdown-code-block pre {
+  margin: 0;
+  padding: var(--space-3);
+  overflow-x: auto;
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-code-fg);
+}
+
+.markdown-body .markdown-code-block pre code {
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+/* highlight.js token 色板：代码块背景始终深色，不随主题反转 */
+.markdown-code-block .hljs-comment,
+.markdown-code-block .hljs-quote {
+  color: var(--color-code-comment);
+  font-style: italic;
+}
+
+.markdown-code-block .hljs-keyword,
+.markdown-code-block .hljs-selector-tag,
+.markdown-code-block .hljs-literal,
+.markdown-code-block .hljs-doctag {
+  color: var(--color-code-keyword);
+}
+
+.markdown-code-block .hljs-string,
+.markdown-code-block .hljs-regexp,
+.markdown-code-block .hljs-attr {
+  color: var(--color-code-string);
+}
+
+.markdown-code-block .hljs-number,
+.markdown-code-block .hljs-symbol,
+.markdown-code-block .hljs-bullet {
+  color: var(--color-code-number);
+}
+
+.markdown-code-block .hljs-title,
+.markdown-code-block .hljs-section,
+.markdown-code-block .hljs-built_in {
+  color: var(--color-code-function);
+}
+
+.markdown-code-block .hljs-type,
+.markdown-code-block .hljs-class .hljs-title,
+.markdown-code-block .hljs-variable,
+.markdown-code-block .hljs-template-variable {
+  color: var(--color-code-type);
+}
+
+.markdown-code-block .hljs-meta {
+  color: var(--color-code-muted);
+}
+
+.markdown-code-block .hljs-emphasis {
+  font-style: italic;
+}
+
+.markdown-code-block .hljs-strong {
+  font-weight: 700;
+}
+
+@media (max-width: 768px) {
+  .markdown-body .markdown-code-block pre {
+    padding: var(--space-2) var(--space-3);
+  }
+}

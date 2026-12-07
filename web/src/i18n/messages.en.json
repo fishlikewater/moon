@@ -1474,5 +1474,6 @@
   "读取文本失败（HTTP {0}）": "Failed to read text (HTTP {0})",
   "重置": "Reset",
   "预览加载失败，请重试。": "Preview failed to load. Try again.",
-  "预览附件": "Preview attachment"
+  "预览附件": "Preview attachment",
+  "代码": "Code"
 }

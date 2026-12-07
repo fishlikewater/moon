@@ -1,6 +1,7 @@
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import MarkdownContent from "./MarkdownContent";
+import MarkdownContent, { extractCodeBlock } from "./MarkdownContent";
 
 describe("MarkdownContent", () => {
   it("渲染标题、表格与代码块", () => {
@@ -22,6 +23,24 @@ describe("MarkdownContent", () => {
     expect(html).toContain("<h1>结论</h1>");
     expect(html).toContain("<table>");
     expect(html).toContain("<code");
+    expect(html).toContain("markdown-code-toolbar");
+    expect(html).toContain("typescript");
+  });
+
+  it("围栏代码去末尾换行后交给高亮与复制", () => {
+    expect(
+      extractCodeBlock([
+        createElement("code", { className: "language-ts" }, "const a = 1;\n"),
+      ]),
+    ).toEqual({ code: "const a = 1;", language: "ts" });
+  });
+
+  it("行内 code 不显示代码块工具栏", () => {
+    const html = renderToStaticMarkup(
+      <MarkdownContent text={"使用 `inline` 代码"} />,
+    );
+    expect(html).toContain("<code>inline</code>");
+    expect(html).not.toContain("markdown-code-toolbar");
   });
 
   it("不执行原始 HTML 脚本", () => {

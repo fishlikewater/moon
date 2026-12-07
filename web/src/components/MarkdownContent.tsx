@@ -1,7 +1,14 @@
-import { memo, useLayoutEffect } from "react";
+import {
+  Children,
+  isValidElement,
+  memo,
+  useLayoutEffect,
+  type ReactNode,
+} from "react";
 import Markdown from "react-markdown";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
+import { MarkdownCodeBlock } from "./MarkdownCodeBlock";
 
 export interface MarkdownContentProps {
   text: string;
@@ -18,6 +25,38 @@ const sanitizeSchema = {
   ...defaultSchema,
   tagNames: (defaultSchema.tagNames ?? []).filter((tag) => tag !== "img"),
 };
+
+interface CodeBlock {
+  code: string;
+  language: string;
+}
+
+/**
+ * 从 react-markdown 的 `<pre>` children 中提取代码与语言。
+ *
+ * 找不到单个 `code` 元素时返回 null，调用方保留原始 `<pre>`；
+ * 代码末尾的换行由 markdown 生成，复制与高亮前统一去掉。
+ */
+export function extractCodeBlock(children: ReactNode): CodeBlock | null {
+  for (const child of Children.toArray(children)) {
+    if (!isValidElement(child)) {
+      continue;
+    }
+    if (child.type !== "code") {
+      return null;
+    }
+    const props = child.props as {
+      className?: string;
+      children?: ReactNode;
+    };
+    const match = /language-([\w-]+)/.exec(props.className ?? "");
+    return {
+      code: String(props.children ?? "").replace(/\n$/, ""),
+      language: match?.[1] ?? "",
+    };
+  }
+  return null;
+}
 
 /**
  * 智能体长报告的 Markdown 渲染。
@@ -50,6 +89,18 @@ function MarkdownContent({
               <table {...props} />
             </div>
           ),
+          pre: ({ node: _node, children, ...props }) => {
+            const block = extractCodeBlock(children);
+            if (block === null) {
+              return <pre {...props}>{children}</pre>;
+            }
+            return (
+              <MarkdownCodeBlock
+                code={block.code}
+                language={block.language}
+              />
+            );
+          },
         }}
       >
         {text}

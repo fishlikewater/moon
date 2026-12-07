@@ -43,6 +43,7 @@
 @import "./components/command-palette.css";
 @import "./components/room-search.css";
 @import "./components/attachments.css";
+@import "./components/markdown.css";
 @import "./components/chat.css";
 @import "./components/acp-registry.css";
 @import "./components/api-providers.css";
