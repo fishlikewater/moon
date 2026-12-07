@@ -43,6 +43,14 @@ describe("MarkdownContent", () => {
     expect(html).not.toContain("markdown-code-toolbar");
   });
 
+  it("mermaid 围栏渲染图表占位而不是代码块", () => {
+    const html = renderToStaticMarkup(
+      <MarkdownContent text={"```mermaid\ngraph TD\nA-->B\n```"} />,
+    );
+    expect(html).toContain("markdown-mermaid-loading");
+    expect(html).not.toContain("markdown-code-toolbar");
+  });
+
   it("不执行原始 HTML 脚本", () => {
     const html = renderToStaticMarkup(
       <MarkdownContent text={"正常文本\n\n<script>alert(1)</script>"} />,
@@ -52,12 +60,25 @@ describe("MarkdownContent", () => {
     expect(html).toContain("正常文本");
   });
 
-  it("删除远程图片，避免外部请求与跟踪像素", () => {
+  it("渲染 Markdown 图片并固定隐私属性", () => {
     const html = renderToStaticMarkup(
-      <MarkdownContent text={"![跟踪像素](https://example.com/pixel.png)"} />,
+      <MarkdownContent text={"![示意图](https://example.com/a.png)"} />,
+    );
+    expect(html).toContain("<img");
+    expect(html).toContain('src="https://example.com/a.png"');
+    expect(html).toContain('loading="lazy"');
+    expect(html).toContain("no-referrer");
+  });
+
+  it("过滤 javascript 与 data 图片源", () => {
+    const html = renderToStaticMarkup(
+      <MarkdownContent
+        text={
+          "![a](javascript:alert(1))\n\n![b](data:image/png;base64,AAAA)"
+        }
+      />,
     );
     expect(html).not.toContain("<img");
-    expect(html).not.toContain("pixel.png");
   });
 
   it("剥离 javascript 与 data 协议的链接", () => {

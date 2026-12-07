@@ -9,6 +9,8 @@ import Markdown from "react-markdown";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 import { MarkdownCodeBlock } from "./MarkdownCodeBlock";
+import { MarkdownImage } from "./MarkdownImage";
+import { MermaidDiagram } from "./MermaidDiagram";
 
 export interface MarkdownContentProps {
   text: string;
@@ -18,13 +20,10 @@ export interface MarkdownContentProps {
 }
 
 /**
- * 在默认白名单上禁用图片：智能体报告不需要远程图片，
- * 同时避免 Markdown 图片造成外部请求与跟踪像素。
+ * 保留 rehype-sanitize 默认白名单：脚本、javascript/data 协议与原始 HTML
+ * 均被过滤；图片由 MarkdownImage 追加 lazy/no-referrer 与折叠行为。
  */
-const sanitizeSchema = {
-  ...defaultSchema,
-  tagNames: (defaultSchema.tagNames ?? []).filter((tag) => tag !== "img"),
-};
+const sanitizeSchema = defaultSchema;
 
 interface CodeBlock {
   code: string;
@@ -89,10 +88,14 @@ function MarkdownContent({
               <table {...props} />
             </div>
           ),
+          img: ({ node: _node, ...props }) => <MarkdownImage {...props} />,
           pre: ({ node: _node, children, ...props }) => {
             const block = extractCodeBlock(children);
             if (block === null) {
               return <pre {...props}>{children}</pre>;
+            }
+            if (block.language.trim().toLowerCase() === "mermaid") {
+              return <MermaidDiagram code={block.code} />;
             }
             return (
               <MarkdownCodeBlock
