@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiProvider, AppSettings, RemoteServerStatus } from "@moon/shared";
 import { api } from "../api/client";
+import { SETTINGS_FIELDS } from "../settingsCatalog";
 import SettingsPage from "./SettingsPage";
 
 vi.mock("../api/client", () => ({
@@ -159,7 +160,8 @@ describe("SettingsPage 通知", () => {
   it("渲染通知分区且四个开关默认开启", async () => {
     renderPage();
 
-    expect(await screen.findByText("通知")).toBeTruthy();
+    const heading = await screen.findByRole("heading", { name: "通知" });
+    expect(heading.textContent).toBe("通知");
     for (const name of [
       "运行成功结束",
       "运行失败",
@@ -204,7 +206,7 @@ describe("SettingsPage 建议下一提示", () => {
     fireEvent.change(screen.getByLabelText(/^供应商/), {
       target: { value: "7" },
     });
-    fireEvent.change(screen.getByLabelText(/^模型/), {
+    fireEvent.change(screen.getByRole("combobox", { name: /^模型/ }), {
       target: { value: "cheap-model" },
     });
     fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
@@ -342,5 +344,120 @@ describe("SettingsPage 内容宽度", () => {
     expect(
       JSON.parse(window.localStorage.getItem("moon-content-width") ?? "null"),
     ).toEqual({ mode: "standard", ratio: 0.7 });
+  });
+});
+
+describe("SettingsPage 分区导航与搜索", () => {
+  const scrollIntoView = vi.fn();
+
+  beforeEach(() => {
+    scrollIntoView.mockClear();
+    Element.prototype.scrollIntoView = scrollIntoView;
+  });
+
+  it("渲染八个分区并标记当前分区", async () => {
+    renderPage();
+
+    const nav = await screen.findByRole("navigation", { name: "设置分区" });
+    expect(
+      within(nav)
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual(["通用", "外观", "模型", "智能体", "通知", "数据", "快捷键", "关于"]);
+
+    fireEvent.click(within(nav).getByRole("button", { name: "通知" }));
+
+    expect(
+      within(nav).getByRole("button", { name: "通知" }).getAttribute("aria-current"),
+    ).toBe("true");
+    expect(
+      within(nav).getByRole("button", { name: "通用" }).getAttribute("aria-current"),
+    ).toBeNull();
+    expect(scrollIntoView).toHaveBeenCalled();
+  });
+
+  it("搜索字段并点击结果后高亮目标", async () => {
+    renderPage();
+
+    const search = (await screen.findByRole("searchbox", {
+      name: "搜索设置",
+    })) as HTMLInputElement;
+    fireEvent.change(search, { target: { value: "theme" } });
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^主题/ }),
+    );
+
+    const target = document.querySelector('[data-settings-field="theme"]');
+    expect(target?.classList.contains("is-highlight")).toBe(true);
+    expect(scrollIntoView).toHaveBeenCalled();
+    expect(search.value).toBe("");
+    expect(
+      screen.queryByRole("region", { name: "设置搜索结果" }),
+    ).toBeNull();
+  });
+
+  it("无匹配时显示提示", async () => {
+    renderPage();
+
+    const search = await screen.findByRole("searchbox", { name: "搜索设置" });
+    fireEvent.change(search, { target: { value: "不存在的设置项" } });
+
+    const region = await screen.findByRole("region", {
+      name: "设置搜索结果",
+    });
+    expect(region.textContent).toContain("没有找到匹配的设置");
+    expect(within(region).queryAllByRole("button")).toHaveLength(0);
+  });
+
+  it("输入为空时不显示结果面板", async () => {
+    renderPage();
+
+    await screen.findByRole("searchbox", { name: "搜索设置" });
+    expect(
+      screen.queryByRole("region", { name: "设置搜索结果" }),
+    ).toBeNull();
+  });
+
+  it("点击快捷键搜索结果会高亮对应条目", async () => {
+    renderPage();
+
+    const search = await screen.findByRole("searchbox", { name: "搜索设置" });
+    fireEvent.change(search, { target: { value: "命令面板" } });
+    fireEvent.click(await screen.findByRole("button", { name: /^命令面板/ }));
+
+    const target = document.querySelector(
+      '[data-settings-field="commandPalette"]',
+    );
+    expect(target?.classList.contains("is-highlight")).toBe(true);
+    expect(scrollIntoView).toHaveBeenCalled();
+  });
+
+  it("点击分区搜索结果会高亮该分区", async () => {
+    renderPage();
+
+    const search = await screen.findByRole("searchbox", { name: "搜索设置" });
+    fireEvent.change(search, { target: { value: "通知" } });
+    const region = await screen.findByRole("region", {
+      name: "设置搜索结果",
+    });
+    fireEvent.click(within(region).getByRole("button", { name: /^通知/ }));
+
+    const section = document.getElementById("settings-section-notifications");
+    expect(section?.classList.contains("is-highlight")).toBe(true);
+    expect(scrollIntoView).toHaveBeenCalled();
+  });
+
+  it("目录中每个字段级条目都有 DOM 定位目标", async () => {
+    renderPage();
+
+    await screen.findByRole("searchbox", { name: "搜索设置" });
+    const missing = SETTINGS_FIELDS.filter((field) => field.domId === undefined)
+      .map((field) => field.id)
+      .filter(
+        (id) =>
+          document.querySelector(`[data-settings-field="${id}"]`) === null,
+      );
+    expect(missing).toEqual([]);
   });
 });

@@ -66,7 +66,7 @@ describe("SettingsPage 英文模式", () => {
     );
 
     await screen.findByRole("heading", { name: "Settings" });
-    screen.getByText("Appearance");
+    screen.getByRole("heading", { name: "Appearance" });
     screen.getByRole("group", { name: "Interface language" });
     screen.getByRole("button", { name: "Chinese" });
     screen.getByRole("button", { name: "English" });

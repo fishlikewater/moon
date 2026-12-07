@@ -1,0 +1,209 @@
+/* ===== 设置页：分区导航、搜索与快捷键 ===== */
+
+.settings-page {
+  /* 搜索命中高亮时长；JS 侧 HIGHLIGHT_MS 与之保持一致。 */
+  --settings-highlight-duration: 1600ms;
+}
+
+.settings-layout {
+  display: grid;
+  grid-template-columns: 176px minmax(0, 1fr);
+  gap: var(--space-6);
+  align-items: start;
+}
+
+.settings-nav {
+  position: sticky;
+  top: var(--space-2);
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  background: var(--color-surface-muted);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.settings-nav-item {
+  min-height: 34px;
+  padding: 0 var(--space-3);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.settings-nav-item:hover {
+  color: var(--color-text);
+  background: var(--color-surface);
+}
+
+.settings-nav-item[aria-current="true"] {
+  color: var(--color-primary-deep);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.settings-nav-item:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.settings-content {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.settings-search {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.settings-search-results {
+  max-height: 280px;
+  padding: var(--space-2);
+  overflow-y: auto;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
+}
+
+.settings-search-list {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-search-hit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-2) var(--space-2-5);
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--color-text);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.settings-search-hit:hover {
+  background: var(--color-surface-muted);
+}
+
+.settings-search-hit:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.settings-search-hit-section {
+  flex: none;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+}
+
+.settings-search-empty {
+  margin: 0;
+  padding: var(--space-2);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+
+.settings-section {
+  display: grid;
+  gap: var(--space-4);
+  scroll-margin-top: var(--space-4);
+}
+
+/* 搜索命中：短暂描边，不改变布局。 */
+.is-highlight {
+  animation: settings-highlight var(--settings-highlight-duration) var(--ease);
+}
+
+@keyframes settings-highlight {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 var(--color-primary-soft-2);
+  }
+  20% {
+    box-shadow: 0 0 0 4px var(--color-primary-soft-2);
+  }
+}
+
+.settings-shortcuts {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.settings-shortcuts div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.settings-shortcuts div:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.settings-shortcuts dt {
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.settings-shortcuts dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+
+.settings-shortcuts kbd {
+  padding: 0 var(--space-1-5);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--color-text);
+  background: var(--color-surface-muted);
+  border: 1px solid var(--color-border);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-sm);
+}
+
+@media (max-width: 900px) {
+  .settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
+  }
+
+  .settings-nav {
+    position: static;
+    display: flex;
+    padding: var(--space-1);
+    overflow-x: auto;
+  }
+
+  .settings-nav-item {
+    flex: none;
+  }
+}

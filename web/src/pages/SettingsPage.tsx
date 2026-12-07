@@ -1,5 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { useLocation } from "react-router-dom";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
+import { Link, useLocation } from "react-router-dom";
 import type {
   ApiProvider,
   HarnessBinaryStatus,
@@ -19,6 +26,12 @@ import {
   type SettingsDraft,
   type SettingsDraftErrors,
 } from "../settingsView";
+import {
+  SETTINGS_SECTIONS,
+  searchSettings,
+  type SettingsSearchHit,
+  type SettingsSectionId,
+} from "../settingsCatalog";
 import {
   locale,
   setLocale,
@@ -53,6 +66,9 @@ const LANGUAGE_OPTIONS: ReadonlyArray<{ value: Locale; label: string }> = [
   { value: "en", label: "English" },
 ];
 
+/** 搜索命中高亮的保留时长；与 CSS 动画时长保持一致。 */
+const HIGHLIGHT_MS = 1_600;
+
 function initialThemePreference(): ThemePreference {
   if (typeof window === "undefined") {
     return "system";
@@ -60,7 +76,7 @@ function initialThemePreference(): ThemePreference {
   return readStoredTheme(window.localStorage) ?? "system";
 }
 
-/** 设置页：服务端默认值、上下文/附件上限与本地主题偏好。 */
+/** 设置页：左侧分区导航、服务端默认值、上下文/附件上限与本地主题偏好。 */
 export default function SettingsPage() {
   const [draft, setDraft] = useState<SettingsDraft | null>(null);
   const [errors, setErrors] = useState<SettingsDraftErrors>({});
@@ -81,6 +97,11 @@ export default function SettingsPage() {
   const [binaryError, setBinaryError] = useState<string | null>(null);
   const [providers, setProviders] = useState<ApiProvider[] | null>(null);
   const [providersError, setProvidersError] = useState<string | null>(null);
+  const [activeSection, setActiveSection] =
+    useState<SettingsSectionId>("general");
+  const [query, setQuery] = useState("");
+  const highlightTimerRef = useRef<number | null>(null);
+  const highlightedRef = useRef<HTMLElement | null>(null);
 
   const loadProviders = useCallback(async () => {
     try {
@@ -163,6 +184,17 @@ export default function SettingsPage() {
     target.scrollIntoView({ behavior: "smooth", block: "start" });
   }, [loading, draft, location.hash]);
 
+  // 分区跳转/搜索高亮共用定时器；卸载时移除残留高亮。
+  useEffect(
+    () => () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+      highlightedRef.current?.classList.remove("is-highlight");
+    },
+    [],
+  );
+
   const update = <K extends keyof SettingsDraft>(
     key: K,
     value: SettingsDraft[K],
@@ -190,6 +222,53 @@ export default function SettingsPage() {
     );
     setSavedAt(null);
     setSaveError(null);
+  };
+
+  const jumpToSection = (section: SettingsSectionId) => {
+    setActiveSection(section);
+    setQuery("");
+    document
+      .getElementById(`settings-section-${section}`)
+      ?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const highlight = (element: HTMLElement) => {
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightedRef.current?.classList.remove("is-highlight");
+    highlightedRef.current = element;
+    element.classList.add("is-highlight");
+    element.scrollIntoView({ behavior: "smooth", block: "center" });
+    highlightTimerRef.current = window.setTimeout(() => {
+      element.classList.remove("is-highlight");
+      highlightedRef.current = null;
+      highlightTimerRef.current = null;
+    }, HIGHLIGHT_MS);
+  };
+
+  const jumpToHit = (hit: SettingsSearchHit) => {
+    setActiveSection(hit.sectionId);
+    setQuery("");
+    const sectionElement = document.getElementById(
+      `settings-section-${hit.sectionId}`,
+    );
+    if (hit.kind === "section") {
+      if (sectionElement !== null) {
+        highlight(sectionElement);
+      }
+      return;
+    }
+    const fieldElement = hit.domId
+      ? document.getElementById(hit.domId)
+      : document.querySelector<HTMLElement>(
+          `[data-settings-field="${hit.fieldId}"]`,
+        );
+    // 目录字段若缺定位点，退回高亮整个分区，避免点击结果毫无反馈。
+    const target = fieldElement ?? sectionElement;
+    if (target !== null) {
+      highlight(target);
+    }
   };
 
   const save = async (event: FormEvent<HTMLFormElement>) => {
@@ -245,6 +324,8 @@ export default function SettingsPage() {
     selectedSuggestionModelId !== "" &&
     !suggestionModels.some((model) => model.id === selectedSuggestionModelId);
 
+  const searchHits = useMemo(() => searchSettings(query), [query]);
+
   return (
     <div className="page settings-page">
       <PageHeader
@@ -264,536 +345,730 @@ export default function SettingsPage() {
       {loading && draft === null ? (
         <ListSkeleton variant="room" count={4} />
       ) : draft === null ? null : (
-        <form className="settings-form" onSubmit={save} noValidate>
-          {/* 字段错误统一由 parseSettingsDraft 呈现；禁用原生校验避免 min/max/step 气泡拦截提交。 */}
-          <section className="card settings-card" aria-labelledby="settings-appearance">
-            <h2 className="card-title" id="settings-appearance">
-              外观
-            </h2>
-            <p className="settings-note">主题保存在本机浏览器，不同设备互不影响。</p>
-            <div className="settings-segmented" role="group" aria-label="主题">
-              {THEME_OPTIONS.map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  className="btn btn-secondary"
-                  aria-pressed={themePreference === option.value}
-                  onClick={() => chooseTheme(option.value)}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-            <p className="settings-note">界面语言保存在本机浏览器，切换后页面会重新加载。</p>
-            <div className="settings-segmented" role="group" aria-label="界面语言">
-              {LANGUAGE_OPTIONS.map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  className="btn btn-secondary"
-                  aria-pressed={locale() === option.value}
-                  onClick={() => setLocale(option.value)}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-            <p className="settings-note">
-              内容宽度保存在本机浏览器；宽屏按比例展开，窄屏保持单列。
-            </p>
-            <div className="settings-segmented" role="group" aria-label="内容宽度">
+        <div className="settings-layout">
+          <nav className="settings-nav" aria-label="设置分区">
+            {SETTINGS_SECTIONS.map((section) => (
               <button
+                key={section.id}
                 type="button"
-                className="btn btn-secondary"
-                aria-pressed={contentWidth.preference.mode === "standard"}
-                onClick={() => contentWidth.setMode("standard")}
-              >
-                标准
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                aria-pressed={contentWidth.preference.mode === "wide"}
-                onClick={() => contentWidth.setMode("wide")}
-              >
-                宽屏
-              </button>
-            </div>
-            {contentWidth.preference.mode === "wide" ? (
-              <label className="settings-width">
-                <span>内容宽度比例</span>
-                <input
-                  type="range"
-                  min={50}
-                  max={100}
-                  step={5}
-                  value={Math.round(contentWidth.preference.ratio * 100)}
-                  aria-label="内容宽度比例"
-                  onChange={(event) =>
-                    contentWidth.setRatio(Number(event.target.value) / 100)
-                  }
-                />
-                <span className="settings-width-value">
-                  {Math.round(contentWidth.preference.ratio * 100)}%
-                </span>
-              </label>
-            ) : null}
-            <div>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={contentWidth.reset}
-              >
-                恢复标准列
-              </button>
-            </div>
-          </section>
-
-          <section className="card settings-card" aria-labelledby="settings-room">
-            <h2 className="card-title" id="settings-room">
-              新建房间默认值
-            </h2>
-            <div className="form-grid">
-              <label className="field">
-                <span className="field-label">默认权限模式</span>
-                <select
-                  value={draft.defaultRoomPermissionMode}
-                  onChange={(event) =>
-                    update(
-                      "defaultRoomPermissionMode",
-                      event.target.value as RoomPermissionMode,
-                    )
-                  }
-                >
-                  {PERMISSION_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-                <span className="field-hint">只影响新建房间，已有房间不改变。</span>
-              </label>
-              <label className="field">
-                <span className="field-label">默认讨论轮数</span>
-                <input
-                  type="number"
-                  min={SETTINGS_LIMITS.discussionRounds.min}
-                  max={SETTINGS_LIMITS.discussionRounds.max}
-                  value={draft.defaultRoomDiscussionRounds}
-                  onChange={(event) =>
-                    update("defaultRoomDiscussionRounds", event.target.value)
-                  }
-                  aria-invalid={errors.defaultRoomDiscussionRounds !== undefined}
-                />
-                {errors.defaultRoomDiscussionRounds !== undefined ? (
-                  <span className="field-error">{errors.defaultRoomDiscussionRounds}</span>
-                ) : (
-                  <span className="field-hint">
-                    {SETTINGS_LIMITS.discussionRounds.min}–
-                    {SETTINGS_LIMITS.discussionRounds.max} 轮。
-                  </span>
-                )}
-              </label>
-            </div>
-          </section>
-
-          <section className="card settings-card" aria-labelledby="settings-context">
-            <h2 className="card-title" id="settings-context">
-              上下文
-            </h2>
-            <label className="settings-check">
-              <input
-                type="checkbox"
-                checked={draft.contextCompressionEnabled}
-                onChange={(event) =>
-                  update("contextCompressionEnabled", event.target.checked)
+                className="settings-nav-item"
+                aria-current={
+                  activeSection === section.id ? "true" : undefined
                 }
-              />
-              <span>长对话自动压缩：保留最近消息全文，较早内容压成摘要。</span>
-            </label>
-            <div className="form-grid">
-              <label className="field">
-                <span className="field-label">上下文字符预算</span>
-                <input
-                  type="number"
-                  min={SETTINGS_LIMITS.contextBudgetChars.min}
-                  max={SETTINGS_LIMITS.contextBudgetChars.max}
-                  step={1000}
-                  value={draft.contextBudgetChars}
-                  onChange={(event) => update("contextBudgetChars", event.target.value)}
-                  aria-invalid={errors.contextBudgetChars !== undefined}
-                  disabled={!draft.contextCompressionEnabled}
-                />
-                {errors.contextBudgetChars !== undefined ? (
-                  <span className="field-error">{errors.contextBudgetChars}</span>
-                ) : (
-                  <span className="field-hint">
-                    {SETTINGS_LIMITS.contextBudgetChars.min.toLocaleString()}–
-                    {SETTINGS_LIMITS.contextBudgetChars.max.toLocaleString()} 字符；约{" "}
-                    {Math.ceil(Number(draft.contextBudgetChars || 0) / 4).toLocaleString()}{" "}
-                    tokens（按 4 字符约 1 token 估算，仅供展示）。
-                  </span>
-                )}
-              </label>
-            </div>
-          </section>
-
-          <section className="card settings-card" aria-labelledby="settings-attachments">
-            <h2 className="card-title" id="settings-attachments">
-              附件
-            </h2>
-            <div className="form-grid">
-              <label className="field">
-                <span className="field-label">单个附件上限（字节）</span>
-                <input
-                  type="number"
-                  min={SETTINGS_LIMITS.attachmentMaxFileBytes.min}
-                  max={SETTINGS_LIMITS.attachmentMaxFileBytes.max}
-                  step={1_048_576}
-                  value={draft.attachmentMaxFileBytes}
-                  onChange={(event) =>
-                    update("attachmentMaxFileBytes", event.target.value)
-                  }
-                  aria-invalid={errors.attachmentMaxFileBytes !== undefined}
-                />
-                {errors.attachmentMaxFileBytes !== undefined ? (
-                  <span className="field-error">{errors.attachmentMaxFileBytes}</span>
-                ) : (
-                  <span className="field-hint">
-                    当前约 {formatBytes(Number(draft.attachmentMaxFileBytes || 0))}。
-                  </span>
-                )}
-              </label>
-              <label className="field">
-                <span className="field-label">单条消息附件数</span>
-                <input
-                  type="number"
-                  min={SETTINGS_LIMITS.attachmentMaxFilesPerMessage.min}
-                  max={SETTINGS_LIMITS.attachmentMaxFilesPerMessage.max}
-                  value={draft.attachmentMaxFilesPerMessage}
-                  onChange={(event) =>
-                    update("attachmentMaxFilesPerMessage", event.target.value)
-                  }
-                  aria-invalid={
-                    errors.attachmentMaxFilesPerMessage !== undefined
-                  }
-                />
-                {errors.attachmentMaxFilesPerMessage !== undefined ? (
-                  <span className="field-error">
-                    {errors.attachmentMaxFilesPerMessage}
-                  </span>
-                ) : (
-                  <span className="field-hint">
-                    {SETTINGS_LIMITS.attachmentMaxFilesPerMessage.min}–
-                    {SETTINGS_LIMITS.attachmentMaxFilesPerMessage.max} 个。
-                  </span>
-                )}
-              </label>
-            </div>
-          </section>
-
-          <section className="card settings-card" aria-labelledby="settings-harness-binaries">
-            <h2 className="card-title" id="settings-harness-binaries">
-              Harness 可执行文件
-            </h2>
-            <p className="settings-note">
-              留空表示自动检测：Windows 读取安装注册表与 PATH；macOS/Linux 探测固定安装位置与 PATH，不扫描磁盘。保存后自动刷新检测结果。
-            </p>
-            <div className="form-grid">
-              <label className="field">
-                <span className="field-label">zcode 路径</span>
-                <input
-                  type="text"
-                  value={draft.zcodeBinPath}
-                  placeholder="留空自动检测，可填 ZCode 可执行文件或 zcode.cjs"
-                  spellCheck={false}
-                  autoComplete="off"
-                  onChange={(event) => update("zcodeBinPath", event.target.value)}
-                  aria-invalid={errors.zcodeBinPath !== undefined}
-                />
-                {errors.zcodeBinPath !== undefined ? (
-                  <span className="field-error">{errors.zcodeBinPath}</span>
-                ) : (
-                  <span className="field-hint">
-                    Windows 指向 ZCode.exe 或 resources/glm/zcode.cjs；macOS 指向 ZCode.app 或 Contents/Resources/glm/zcode.cjs。
-                  </span>
-                )}
-              </label>
-              <label className="field">
-                <span className="field-label">codex 路径</span>
-                <input
-                  type="text"
-                  value={draft.codexBinPath}
-                  placeholder="留空自动检测，可填 codex 可执行文件"
-                  spellCheck={false}
-                  autoComplete="off"
-                  onChange={(event) => update("codexBinPath", event.target.value)}
-                  aria-invalid={errors.codexBinPath !== undefined}
-                />
-                {errors.codexBinPath !== undefined ? (
-                  <span className="field-error">{errors.codexBinPath}</span>
-                ) : (
-                  <span className="field-hint">指向 codex 可执行文件。</span>
-                )}
-              </label>
-            </div>
-            <div className="settings-binary-list">
-              <BinaryStatusRow name="zcode" status={binaries?.zcode} />
-              <BinaryStatusRow name="codex" status={binaries?.codex} />
-            </div>
-            <div className="settings-binary-actions">
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={binaryLoading}
-                onClick={() => void loadBinaries()}
+                onClick={() => jumpToSection(section.id)}
               >
-                {binaryLoading ? "检测中…" : "刷新检测"}
+                {section.label}
               </button>
-              {binaryError !== null && (
-                <span className="field-error" role="alert">
-                  {binaryError}
-                </span>
+            ))}
+          </nav>
+
+          <div className="settings-content">
+            <div className="settings-search" role="search">
+              <input
+                type="search"
+                className="input settings-search-input"
+                aria-label="搜索设置"
+                placeholder="搜索设置，例如「端口」「主题」"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+              {query.trim() !== "" && (
+                <div
+                  className="settings-search-results"
+                  role="region"
+                  aria-label="设置搜索结果"
+                >
+                  {searchHits.length === 0 ? (
+                    <p className="settings-search-empty">
+                      没有找到匹配的设置
+                    </p>
+                  ) : (
+                    <ul className="settings-search-list">
+                      {searchHits.map((hit) => (
+                        <li key={hit.key}>
+                          <button
+                            type="button"
+                            className="settings-search-hit"
+                            onClick={() => jumpToHit(hit)}
+                          >
+                            <span className="settings-search-hit-label">
+                              {hit.label}
+                            </span>
+                            <span className="settings-search-hit-section">
+                              {hit.sectionLabel}
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               )}
             </div>
-          </section>
 
-          <section className="card settings-card" aria-labelledby="settings-runtime">
-            <h2 className="card-title" id="settings-runtime">
-              运行信息
-            </h2>
-            <div className="form-grid">
-              <label className="field">
-                <span className="field-label">运行总时长上限（秒）</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={SETTINGS_LIMITS.runTimeoutSecs.max}
-                  step={60}
-                  value={draft.runTimeoutSecs}
-                  onChange={(event) => update("runTimeoutSecs", event.target.value)}
-                  aria-invalid={errors.runTimeoutSecs !== undefined}
-                />
-                {errors.runTimeoutSecs !== undefined ? (
-                  <span className="field-error">{errors.runTimeoutSecs}</span>
-                ) : (
-                  <span className="field-hint">
-                    {SETTINGS_LIMITS.runTimeoutSecs.min}–
-                    {SETTINGS_LIMITS.runTimeoutSecs.max} 秒；0 表示不限制。单次
-                    harness 运行超过该时长会被终止。
-                  </span>
-                )}
-              </label>
-              <div className="field">
-                <span className="field-label">数据保存</span>
-                <span className="field-hint">
-                  本机数据库（不含云端同步）
-                </span>
+            <form className="settings-form" onSubmit={save} noValidate>
+              {/* 字段错误统一由 parseSettingsDraft 呈现；禁用原生校验避免 min/max/step 气泡拦截提交。 */}
+              <div
+                className="settings-section"
+                id="settings-section-general"
+              >
+                <section className="card settings-card" aria-labelledby="settings-room">
+                  <h2 className="card-title" id="settings-room">
+                    新建房间默认值
+                  </h2>
+                  <div className="form-grid">
+                    <label className="field" data-settings-field="defaultRoomPermissionMode">
+                      <span className="field-label">默认权限模式</span>
+                      <select
+                        value={draft.defaultRoomPermissionMode}
+                        onChange={(event) =>
+                          update(
+                            "defaultRoomPermissionMode",
+                            event.target.value as RoomPermissionMode,
+                          )
+                        }
+                      >
+                        {PERMISSION_OPTIONS.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                      <span className="field-hint">只影响新建房间，已有房间不改变。</span>
+                    </label>
+                    <label className="field" data-settings-field="defaultRoomDiscussionRounds">
+                      <span className="field-label">默认讨论轮数</span>
+                      <input
+                        type="number"
+                        min={SETTINGS_LIMITS.discussionRounds.min}
+                        max={SETTINGS_LIMITS.discussionRounds.max}
+                        value={draft.defaultRoomDiscussionRounds}
+                        onChange={(event) =>
+                          update("defaultRoomDiscussionRounds", event.target.value)
+                        }
+                        aria-invalid={errors.defaultRoomDiscussionRounds !== undefined}
+                      />
+                      {errors.defaultRoomDiscussionRounds !== undefined ? (
+                        <span className="field-error">{errors.defaultRoomDiscussionRounds}</span>
+                      ) : (
+                        <span className="field-hint">
+                          {SETTINGS_LIMITS.discussionRounds.min}–
+                          {SETTINGS_LIMITS.discussionRounds.max} 轮。
+                        </span>
+                      )}
+                    </label>
+                  </div>
+                </section>
               </div>
-            </div>
-          </section>
 
-          <section className="card settings-card" aria-labelledby="settings-suggestions">
-            <h2 className="card-title" id="settings-suggestions">
-              建议下一提示
-            </h2>
-            <p className="settings-note">
-              常规聊天成功结束后，用所选模型生成一条简短的下一句提示，显示在输入框上方；
-              点击即可填入。默认关闭，生成失败只会静默跳过。
-            </p>
-            <label className="field field-checkbox">
-              <input
-                type="checkbox"
-                checked={draft.suggestNextPromptEnabled}
-                onChange={(event) =>
-                  update("suggestNextPromptEnabled", event.target.checked)
-                }
-              />
-              <span>启用建议下一提示</span>
-            </label>
-            {providersError !== null && (
-              <p className="field-error" role="alert">
-                {providersError}
-              </p>
-            )}
-            <div className="form-grid">
-              <label className="field">
-                <span className="field-label">供应商</span>
-                <select
-                  value={draft.suggestNextPromptProviderId}
-                  onChange={(event) =>
-                    chooseSuggestionProvider(event.target.value)
-                  }
-                  aria-invalid={
-                    errors.suggestNextPromptProviderId !== undefined
-                  }
-                >
-                  <option value="0">未选择</option>
-                  {suggestionProviderOptions.map((provider) => (
-                    <option key={provider.id} value={String(provider.id)}>
-                      {provider.name}
-                    </option>
-                  ))}
-                  {providersReady &&
-                    selectedSuggestionProviderId !== "0" &&
-                    savedProvider === undefined && (
-                      <option value={selectedSuggestionProviderId}>
-                        已删除的供应商 #{selectedSuggestionProviderId}
-                      </option>
-                    )}
-                  {savedProvider !== undefined &&
-                    !savedProvider.enabled &&
-                    selectedSuggestionProviderId !== "0" && (
-                      <option value={selectedSuggestionProviderId}>
-                        已停用的供应商：{savedProvider.name}
-                      </option>
-                    )}
-                </select>
-                {errors.suggestNextPromptProviderId !== undefined ? (
-                  <span className="field-error">
-                    {errors.suggestNextPromptProviderId}
-                  </span>
-                ) : savedProviderNotice !== null ? (
-                  <span className="field-error">{savedProviderNotice}</span>
-                ) : (
-                  <span className="field-hint">
-                    只列出已启用的模型供应商；在「模型」页管理。
-                  </span>
-                )}
-              </label>
-              <label className="field">
-                <span className="field-label">模型</span>
-                <select
-                  value={draft.suggestNextPromptModelId}
-                  onChange={(event) =>
-                    update("suggestNextPromptModelId", event.target.value)
-                  }
-                  disabled={selectedSuggestionProviderId === "0"}
-                  aria-invalid={errors.suggestNextPromptModelId !== undefined}
-                >
-                  <option value="">未选择</option>
-                  {suggestionModels.map((model) => (
-                    <option key={model.id} value={model.id}>
-                      {model.name}
-                    </option>
-                  ))}
-                  {savedModelMissing && (
-                    <option value={selectedSuggestionModelId}>
-                      已删除的模型：{selectedSuggestionModelId}
-                    </option>
+              <div
+                className="settings-section"
+                id="settings-section-appearance"
+              >
+                <section className="card settings-card" aria-labelledby="settings-appearance">
+                  <h2 className="card-title" id="settings-appearance">
+                    外观
+                  </h2>
+                  <p className="settings-note">主题保存在本机浏览器，不同设备互不影响。</p>
+                  <div
+                    className="settings-segmented"
+                    role="group"
+                    aria-label="主题"
+                    data-settings-field="theme"
+                  >
+                    {THEME_OPTIONS.map((option) => (
+                      <button
+                        key={option.value}
+                        type="button"
+                        className="btn btn-secondary"
+                        aria-pressed={themePreference === option.value}
+                        onClick={() => chooseTheme(option.value)}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="settings-note">界面语言保存在本机浏览器，切换后页面会重新加载。</p>
+                  <div
+                    className="settings-segmented"
+                    role="group"
+                    aria-label="界面语言"
+                    data-settings-field="language"
+                  >
+                    {LANGUAGE_OPTIONS.map((option) => (
+                      <button
+                        key={option.value}
+                        type="button"
+                        className="btn btn-secondary"
+                        aria-pressed={locale() === option.value}
+                        onClick={() => setLocale(option.value)}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="settings-note">
+                    内容宽度保存在本机浏览器；宽屏按比例展开，窄屏保持单列。
+                  </p>
+                  <div
+                    className="settings-segmented"
+                    role="group"
+                    aria-label="内容宽度"
+                    data-settings-field="contentWidth"
+                  >
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      aria-pressed={contentWidth.preference.mode === "standard"}
+                      onClick={() => contentWidth.setMode("standard")}
+                    >
+                      标准
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      aria-pressed={contentWidth.preference.mode === "wide"}
+                      onClick={() => contentWidth.setMode("wide")}
+                    >
+                      宽屏
+                    </button>
+                  </div>
+                  {contentWidth.preference.mode === "wide" ? (
+                    <label className="settings-width">
+                      <span>内容宽度比例</span>
+                      <input
+                        type="range"
+                        min={50}
+                        max={100}
+                        step={5}
+                        value={Math.round(contentWidth.preference.ratio * 100)}
+                        aria-label="内容宽度比例"
+                        onChange={(event) =>
+                          contentWidth.setRatio(Number(event.target.value) / 100)
+                        }
+                      />
+                      <span className="settings-width-value">
+                        {Math.round(contentWidth.preference.ratio * 100)}%
+                      </span>
+                    </label>
+                  ) : null}
+                  <div>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={contentWidth.reset}
+                    >
+                      恢复标准列
+                    </button>
+                  </div>
+                </section>
+              </div>
+
+              <div
+                className="settings-section"
+                id="settings-section-models"
+              >
+                <section className="card settings-card" aria-labelledby="settings-models">
+                  <h2 className="card-title" id="settings-models">
+                    模型
+                  </h2>
+                  <p className="settings-note">
+                    供应商、密钥与模型能力在模型页管理；这里只设置建议下一提示使用的默认模型。
+                  </p>
+                  <div>
+                    <Link className="btn btn-secondary btn-sm" to="/models">
+                      管理模型供应商
+                    </Link>
+                  </div>
+                </section>
+
+                <section className="card settings-card" aria-labelledby="settings-suggestions">
+                  <h2 className="card-title" id="settings-suggestions">
+                    建议下一提示
+                  </h2>
+                  <p className="settings-note">
+                    常规聊天成功结束后，用所选模型生成一条简短的下一句提示，显示在输入框上方；
+                    点击即可填入。默认关闭，生成失败只会静默跳过。
+                  </p>
+                  <label
+                    className="field field-checkbox"
+                    data-settings-field="suggestNextPromptEnabled"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={draft.suggestNextPromptEnabled}
+                      onChange={(event) =>
+                        update("suggestNextPromptEnabled", event.target.checked)
+                      }
+                    />
+                    <span>启用建议下一提示</span>
+                  </label>
+                  {providersError !== null && (
+                    <p className="field-error" role="alert">
+                      {providersError}
+                    </p>
                   )}
-                </select>
-                {errors.suggestNextPromptModelId !== undefined ? (
-                  <span className="field-error">
-                    {errors.suggestNextPromptModelId}
+                  <div className="form-grid">
+                    <label
+                      className="field"
+                      data-settings-field="suggestNextPromptProviderId"
+                    >
+                      <span className="field-label">供应商</span>
+                      <select
+                        value={draft.suggestNextPromptProviderId}
+                        onChange={(event) =>
+                          chooseSuggestionProvider(event.target.value)
+                        }
+                        aria-invalid={
+                          errors.suggestNextPromptProviderId !== undefined
+                        }
+                      >
+                        <option value="0">未选择</option>
+                        {suggestionProviderOptions.map((provider) => (
+                          <option key={provider.id} value={String(provider.id)}>
+                            {provider.name}
+                          </option>
+                        ))}
+                        {providersReady &&
+                          selectedSuggestionProviderId !== "0" &&
+                          savedProvider === undefined && (
+                            <option value={selectedSuggestionProviderId}>
+                              已删除的供应商 #{selectedSuggestionProviderId}
+                            </option>
+                          )}
+                        {savedProvider !== undefined &&
+                          !savedProvider.enabled &&
+                          selectedSuggestionProviderId !== "0" && (
+                            <option value={selectedSuggestionProviderId}>
+                              已停用的供应商：{savedProvider.name}
+                            </option>
+                          )}
+                      </select>
+                      {errors.suggestNextPromptProviderId !== undefined ? (
+                        <span className="field-error">
+                          {errors.suggestNextPromptProviderId}
+                        </span>
+                      ) : savedProviderNotice !== null ? (
+                        <span className="field-error">{savedProviderNotice}</span>
+                      ) : (
+                        <span className="field-hint">
+                          只列出已启用的模型供应商；在「模型」页管理。
+                        </span>
+                      )}
+                    </label>
+                    <label
+                      className="field"
+                      data-settings-field="suggestNextPromptModelId"
+                    >
+                      <span className="field-label">模型</span>
+                      <select
+                        value={draft.suggestNextPromptModelId}
+                        onChange={(event) =>
+                          update("suggestNextPromptModelId", event.target.value)
+                        }
+                        disabled={selectedSuggestionProviderId === "0"}
+                        aria-invalid={errors.suggestNextPromptModelId !== undefined}
+                      >
+                        <option value="">未选择</option>
+                        {suggestionModels.map((model) => (
+                          <option key={model.id} value={model.id}>
+                            {model.name}
+                          </option>
+                        ))}
+                        {savedModelMissing && (
+                          <option value={selectedSuggestionModelId}>
+                            已删除的模型：{selectedSuggestionModelId}
+                          </option>
+                        )}
+                      </select>
+                      {errors.suggestNextPromptModelId !== undefined ? (
+                        <span className="field-error">
+                          {errors.suggestNextPromptModelId}
+                        </span>
+                      ) : (
+                        <span className="field-hint">
+                          建议使用便宜、响应快的文本模型。
+                        </span>
+                      )}
+                    </label>
+                  </div>
+                </section>
+              </div>
+
+              <div
+                className="settings-section"
+                id="settings-section-agents"
+              >
+                <section className="card settings-card" aria-labelledby="settings-harness-binaries">
+                  <h2 className="card-title" id="settings-harness-binaries">
+                    Harness 可执行文件
+                  </h2>
+                  <p className="settings-note">
+                    留空表示自动检测：Windows 读取安装注册表与 PATH；macOS/Linux 探测固定安装位置与 PATH，不扫描磁盘。保存后自动刷新检测结果。
+                  </p>
+                  <div className="form-grid">
+                    <label className="field" data-settings-field="zcodeBinPath">
+                      <span className="field-label">zcode 路径</span>
+                      <input
+                        type="text"
+                        value={draft.zcodeBinPath}
+                        placeholder="留空自动检测，可填 ZCode 可执行文件或 zcode.cjs"
+                        spellCheck={false}
+                        autoComplete="off"
+                        onChange={(event) => update("zcodeBinPath", event.target.value)}
+                        aria-invalid={errors.zcodeBinPath !== undefined}
+                      />
+                      {errors.zcodeBinPath !== undefined ? (
+                        <span className="field-error">{errors.zcodeBinPath}</span>
+                      ) : (
+                        <span className="field-hint">
+                          Windows 指向 ZCode.exe 或 resources/glm/zcode.cjs；macOS 指向 ZCode.app 或 Contents/Resources/glm/zcode.cjs。
+                        </span>
+                      )}
+                    </label>
+                    <label className="field" data-settings-field="codexBinPath">
+                      <span className="field-label">codex 路径</span>
+                      <input
+                        type="text"
+                        value={draft.codexBinPath}
+                        placeholder="留空自动检测，可填 codex 可执行文件"
+                        spellCheck={false}
+                        autoComplete="off"
+                        onChange={(event) => update("codexBinPath", event.target.value)}
+                        aria-invalid={errors.codexBinPath !== undefined}
+                      />
+                      {errors.codexBinPath !== undefined ? (
+                        <span className="field-error">{errors.codexBinPath}</span>
+                      ) : (
+                        <span className="field-hint">指向 codex 可执行文件。</span>
+                      )}
+                    </label>
+                  </div>
+                  <div className="settings-binary-list" data-settings-field="binaryRefresh">
+                    <BinaryStatusRow name="zcode" status={binaries?.zcode} />
+                    <BinaryStatusRow name="codex" status={binaries?.codex} />
+                  </div>
+                  <div className="settings-binary-actions">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={binaryLoading}
+                      onClick={() => void loadBinaries()}
+                    >
+                      {binaryLoading ? "检测中…" : "刷新检测"}
+                    </button>
+                    {binaryError !== null && (
+                      <span className="field-error" role="alert">
+                        {binaryError}
+                      </span>
+                    )}
+                  </div>
+                </section>
+              </div>
+
+              <div
+                className="settings-section"
+                id="settings-section-notifications"
+              >
+                <section className="card settings-card" aria-labelledby="settings-notifications">
+                  <h2 className="card-title" id="settings-notifications">
+                    通知
+                  </h2>
+                  <p className="settings-note">
+                    运行结束、失败或需要你处理时提示；桌面端可同时发送系统通知。关闭后只影响提示，不影响收件箱与房间状态。
+                  </p>
+                  <label
+                    className="field field-checkbox"
+                    data-settings-field="notifyRunFinished"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={draft.notifyRunFinished}
+                      onChange={(event) =>
+                        update("notifyRunFinished", event.target.checked)
+                      }
+                    />
+                    <span>运行成功结束</span>
+                  </label>
+                  <label
+                    className="field field-checkbox"
+                    data-settings-field="notifyRunFailed"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={draft.notifyRunFailed}
+                      onChange={(event) =>
+                        update("notifyRunFailed", event.target.checked)
+                      }
+                    />
+                    <span>运行失败</span>
+                  </label>
+                  <label
+                    className="field field-checkbox"
+                    data-settings-field="notifyNeedsYou"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={draft.notifyNeedsYou}
+                      onChange={(event) =>
+                        update("notifyNeedsYou", event.target.checked)
+                      }
+                    />
+                    <span>需要你</span>
+                  </label>
+                  <label
+                    className="field field-checkbox"
+                    data-settings-field="notifyDesktopEnabled"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={draft.notifyDesktopEnabled}
+                      onChange={(event) =>
+                        update("notifyDesktopEnabled", event.target.checked)
+                      }
+                    />
+                    <span>桌面系统通知</span>
+                  </label>
+                </section>
+              </div>
+
+              <div
+                className="settings-section"
+                id="settings-section-data"
+              >
+                <section className="card settings-card" aria-labelledby="settings-context">
+                  <h2 className="card-title" id="settings-context">
+                    上下文
+                  </h2>
+                  <label
+                    className="settings-check"
+                    data-settings-field="contextCompressionEnabled"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={draft.contextCompressionEnabled}
+                      onChange={(event) =>
+                        update("contextCompressionEnabled", event.target.checked)
+                      }
+                    />
+                    <span>长对话自动压缩：保留最近消息全文，较早内容压成摘要。</span>
+                  </label>
+                  <div className="form-grid">
+                    <label className="field" data-settings-field="contextBudgetChars">
+                      <span className="field-label">上下文字符预算</span>
+                      <input
+                        type="number"
+                        min={SETTINGS_LIMITS.contextBudgetChars.min}
+                        max={SETTINGS_LIMITS.contextBudgetChars.max}
+                        step={1000}
+                        value={draft.contextBudgetChars}
+                        onChange={(event) => update("contextBudgetChars", event.target.value)}
+                        aria-invalid={errors.contextBudgetChars !== undefined}
+                        disabled={!draft.contextCompressionEnabled}
+                      />
+                      {errors.contextBudgetChars !== undefined ? (
+                        <span className="field-error">{errors.contextBudgetChars}</span>
+                      ) : (
+                        <span className="field-hint">
+                          {SETTINGS_LIMITS.contextBudgetChars.min.toLocaleString()}–
+                          {SETTINGS_LIMITS.contextBudgetChars.max.toLocaleString()} 字符；约{" "}
+                          {Math.ceil(Number(draft.contextBudgetChars || 0) / 4).toLocaleString()}{" "}
+                          tokens（按 4 字符约 1 token 估算，仅供展示）。
+                        </span>
+                      )}
+                    </label>
+                  </div>
+                </section>
+
+                <section className="card settings-card" aria-labelledby="settings-attachments">
+                  <h2 className="card-title" id="settings-attachments">
+                    附件
+                  </h2>
+                  <div className="form-grid">
+                    <label className="field" data-settings-field="attachmentMaxFileBytes">
+                      <span className="field-label">单个附件上限（字节）</span>
+                      <input
+                        type="number"
+                        min={SETTINGS_LIMITS.attachmentMaxFileBytes.min}
+                        max={SETTINGS_LIMITS.attachmentMaxFileBytes.max}
+                        step={1_048_576}
+                        value={draft.attachmentMaxFileBytes}
+                        onChange={(event) =>
+                          update("attachmentMaxFileBytes", event.target.value)
+                        }
+                        aria-invalid={errors.attachmentMaxFileBytes !== undefined}
+                      />
+                      {errors.attachmentMaxFileBytes !== undefined ? (
+                        <span className="field-error">{errors.attachmentMaxFileBytes}</span>
+                      ) : (
+                        <span className="field-hint">
+                          当前约 {formatBytes(Number(draft.attachmentMaxFileBytes || 0))}。
+                        </span>
+                      )}
+                    </label>
+                    <label
+                      className="field"
+                      data-settings-field="attachmentMaxFilesPerMessage"
+                    >
+                      <span className="field-label">单条消息附件数</span>
+                      <input
+                        type="number"
+                        min={SETTINGS_LIMITS.attachmentMaxFilesPerMessage.min}
+                        max={SETTINGS_LIMITS.attachmentMaxFilesPerMessage.max}
+                        value={draft.attachmentMaxFilesPerMessage}
+                        onChange={(event) =>
+                          update("attachmentMaxFilesPerMessage", event.target.value)
+                        }
+                        aria-invalid={
+                          errors.attachmentMaxFilesPerMessage !== undefined
+                        }
+                      />
+                      {errors.attachmentMaxFilesPerMessage !== undefined ? (
+                        <span className="field-error">
+                          {errors.attachmentMaxFilesPerMessage}
+                        </span>
+                      ) : (
+                        <span className="field-hint">
+                          {SETTINGS_LIMITS.attachmentMaxFilesPerMessage.min}–
+                          {SETTINGS_LIMITS.attachmentMaxFilesPerMessage.max} 个。
+                        </span>
+                      )}
+                    </label>
+                  </div>
+                </section>
+
+                <section className="card settings-card" aria-labelledby="settings-runtime">
+                  <h2 className="card-title" id="settings-runtime">
+                    运行信息
+                  </h2>
+                  <div className="form-grid">
+                    <label className="field" data-settings-field="runTimeoutSecs">
+                      <span className="field-label">运行总时长上限（秒）</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={SETTINGS_LIMITS.runTimeoutSecs.max}
+                        step={60}
+                        value={draft.runTimeoutSecs}
+                        onChange={(event) => update("runTimeoutSecs", event.target.value)}
+                        aria-invalid={errors.runTimeoutSecs !== undefined}
+                      />
+                      {errors.runTimeoutSecs !== undefined ? (
+                        <span className="field-error">{errors.runTimeoutSecs}</span>
+                      ) : (
+                        <span className="field-hint">
+                          {SETTINGS_LIMITS.runTimeoutSecs.min}–
+                          {SETTINGS_LIMITS.runTimeoutSecs.max} 秒；0 表示不限制。单次
+                          harness 运行超过该时长会被终止。
+                        </span>
+                      )}
+                    </label>
+                    <div className="field">
+                      <span className="field-label">数据保存</span>
+                      <span className="field-hint">
+                        本机数据库（不含云端同步）
+                      </span>
+                    </div>
+                  </div>
+                </section>
+
+                <RemoteAccessPanel
+                  enabled={draft.remoteAccessEnabled}
+                  port={draft.remoteAccessPort}
+                  portError={errors.remoteAccessPort}
+                  disabled={saving}
+                  refreshKey={savedAt}
+                  onEnabledChange={(value) => update("remoteAccessEnabled", value)}
+                  onPortChange={(value) => update("remoteAccessPort", value)}
+                />
+              </div>
+
+              <div
+                className="settings-section"
+                id="settings-section-shortcuts"
+              >
+                <section className="card settings-card" aria-labelledby="settings-shortcuts">
+                  <h2 className="card-title" id="settings-shortcuts">
+                    快捷键
+                  </h2>
+                  <p className="settings-note">
+                    以下快捷键在应用内全局或对应输入框生效；输入法组合中的 Enter 只确认候选，不发送消息。
+                  </p>
+                  <dl className="settings-shortcuts">
+                    <div data-settings-field="commandPalette">
+                      <dt>打开命令面板</dt>
+                      <dd>
+                        <kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>K</kbd>
+                      </dd>
+                    </div>
+                    <div data-settings-field="closeOverlay">
+                      <dt>关闭弹层或取消</dt>
+                      <dd>
+                        <kbd>Esc</kbd>
+                      </dd>
+                    </div>
+                    <div data-settings-field="sendMessage">
+                      <dt>发送消息</dt>
+                      <dd>
+                        <kbd>Enter</kbd>
+                      </dd>
+                    </div>
+                    <div data-settings-field="newline">
+                      <dt>输入换行</dt>
+                      <dd>
+                        <kbd>Shift</kbd> + <kbd>Enter</kbd>
+                      </dd>
+                    </div>
+                  </dl>
+                </section>
+              </div>
+
+              <div
+                className="settings-section"
+                id="settings-section-about"
+              >
+                <UpdatePanel />
+              </div>
+
+              {saveError !== null && (
+                <div className="settings-banner is-error" role="alert">
+                  {saveError}
+                </div>
+              )}
+              {savedAt !== null && (
+                <div className="settings-toast" role="status">
+                  <span className="settings-toast-icon" aria-hidden="true">
+                    <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true">
+                      <path
+                        d="M3 8.5l3.2 3.2L13 5"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
                   </span>
-                ) : (
-                  <span className="field-hint">
-                    建议使用便宜、响应快的文本模型。
-                  </span>
-                )}
-              </label>
-            </div>
-          </section>
+                  设置已保存
+                </div>
+              )}
 
-          <section className="card settings-card" aria-labelledby="settings-notifications">
-            <h2 className="card-title" id="settings-notifications">
-              通知
-            </h2>
-            <p className="settings-note">
-              运行结束、失败或需要你处理时提示；桌面端可同时发送系统通知。关闭后只影响提示，不影响收件箱与房间状态。
-            </p>
-            <label className="field field-checkbox">
-              <input
-                type="checkbox"
-                checked={draft.notifyRunFinished}
-                onChange={(event) =>
-                  update("notifyRunFinished", event.target.checked)
-                }
-              />
-              <span>运行成功结束</span>
-            </label>
-            <label className="field field-checkbox">
-              <input
-                type="checkbox"
-                checked={draft.notifyRunFailed}
-                onChange={(event) =>
-                  update("notifyRunFailed", event.target.checked)
-                }
-              />
-              <span>运行失败</span>
-            </label>
-            <label className="field field-checkbox">
-              <input
-                type="checkbox"
-                checked={draft.notifyNeedsYou}
-                onChange={(event) =>
-                  update("notifyNeedsYou", event.target.checked)
-                }
-              />
-              <span>需要你</span>
-            </label>
-            <label className="field field-checkbox">
-              <input
-                type="checkbox"
-                checked={draft.notifyDesktopEnabled}
-                onChange={(event) =>
-                  update("notifyDesktopEnabled", event.target.checked)
-                }
-              />
-              <span>桌面系统通知</span>
-            </label>
-          </section>
-
-          <RemoteAccessPanel
-            enabled={draft.remoteAccessEnabled}
-            port={draft.remoteAccessPort}
-            portError={errors.remoteAccessPort}
-            disabled={saving}
-            refreshKey={savedAt}
-            onEnabledChange={(value) => update("remoteAccessEnabled", value)}
-            onPortChange={(value) => update("remoteAccessPort", value)}
-          />
-
-          <UpdatePanel />
-
-          {saveError !== null && (
-            <div className="settings-banner is-error" role="alert">
-              {saveError}
-            </div>
-          )}
-          {savedAt !== null && (
-            <div className="settings-toast" role="status">
-              <span className="settings-toast-icon" aria-hidden="true">
-                <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true">
-                  <path
-                    d="M3 8.5l3.2 3.2L13 5"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              </span>
-              设置已保存
-            </div>
-          )}
-
-          <div className="form-actions">
-            <button type="submit" className="btn btn-primary" disabled={saving}>
-              {saving ? "保存中…" : "保存设置"}
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={saving}
-              onClick={() => void load()}
-            >
-              重新加载
-            </button>
+              <div className="form-actions">
+                <button type="submit" className="btn btn-primary" disabled={saving}>
+                  {saving ? "保存中…" : "保存设置"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={saving}
+                  onClick={() => void load()}
+                >
+                  重新加载
+                </button>
+              </div>
+            </form>
           </div>
-        </form>
+        </div>
       )}
     </div>
   );

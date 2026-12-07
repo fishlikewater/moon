@@ -3,7 +3,7 @@
   display: grid;
   align-content: start;
   gap: var(--space-4);
-  max-width: 880px;
+  max-width: 1040px;
   margin: 0 auto;
   padding-bottom: var(--space-6);
 }

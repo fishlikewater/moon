@@ -28,8 +28,9 @@ const stylesDir = path.dirname(fileURLToPath(import.meta.url));
 // V5-6 新增消息导航轨样式，基线随之更新。
 // V5-7 新增对话/收件箱骨架与槽位动画，基线随之更新。
 // V5-8 新增首次使用清单样式，基线随之更新。
+// V5-9a 设置页新增分区导航、搜索与快捷键样式，基线随之更新。
 const baselineSha256 =
-  "f49cb4592d43e3a6bc7c6056169ab3d6aab24281c98955e1a055d1123b4db3b7";
+  "65c0dd26eb616594de058c873f08f128220908c3d793313e17424924e209dc89";
 
 function normalize(value: string): string {
   return value.replace(/\r\n/g, "\n");

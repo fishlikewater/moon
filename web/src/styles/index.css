@@ -41,6 +41,7 @@
 @import "./pages/sidebar-responsive.css";
 @import "./pages/session-panel.css";
 @import "./pages/settings.css";
+@import "./pages/settings-layout.css";
 @import "./components/command-palette.css";
 @import "./components/room-search.css";
 @import "./components/attachments.css";
