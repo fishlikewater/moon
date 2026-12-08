@@ -96,6 +96,20 @@ jobs:
           cargo test --manifest-path server-rs/Cargo.toml --no-fail-fast 2>&1 | Tee-Object -FilePath rust-test.log
           $status = $LASTEXITCODE
           if ($status -ne 0) {
+            # 失败测试名写进注解：注解在匿名访问的 run 页面可见，
+            # 而日志与 job summary 都需要登录。
+            $failed = Select-String -Path rust-test.log -Pattern '^test .+ \.\.\. FAILED$' |
+              ForEach-Object { $_.Line -replace '^test (.+) \.\.\. FAILED$', '$1' } |
+              Select-Object -Unique -First 60
+            if (-not $failed) {
+              $failed = Select-String -Path rust-test.log -Pattern '^failures:$','^error(\[|:)' |
+                ForEach-Object { $_.Line.Trim() } |
+                Select-Object -Unique -First 20
+            }
+            $message = if ($failed) { $failed -join '; ' } else { 'no individual test lines captured; see job summary' }
+            $message = $message.Replace('%', '%25').Replace("`r", '')
+            Write-Host "::error title=Rust test failures::$message"
+
             "### Rust 测试失败清单（Windows）" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
             '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
             Select-String -Path rust-test.log -Pattern '^failures:$','^    [A-Za-z0-9_:-]+$','^error(\[|:)' |
@@ -137,6 +151,24 @@ jobs:
           cargo test --manifest-path server-rs/Cargo.toml --no-fail-fast 2>&1 | tee rust-test.log
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then
+            # 失败测试名写进注解：注解在匿名访问的 run 页面可见，
+            # 而日志与 job summary 都需要登录。
+            failed=$(grep -E '^test .+ \.\.\. FAILED$' rust-test.log |
+              sed -E 's/^test (.*) \.\.\. FAILED$/\1/' |
+              awk '!seen[$0]++' | head -60 |
+              awk 'NR == 1 { line = $0; next } { line = line "; " $0 } END { print line }')
+            if [ -z "$failed" ]; then
+              failed=$(grep -E '^failures:$|^error(\[|:)' rust-test.log |
+                sed -E 's/^[[:space:]]+//' |
+                awk '!seen[$0]++' | head -20 |
+                awk 'NR == 1 { line = $0; next } { line = line "; " $0 } END { print line }')
+            fi
+            if [ -z "$failed" ]; then
+              failed="no individual test lines captured; see job summary"
+            fi
+            failed=${failed//'%'/'%25'}
+            printf '::error title=Rust test failures::%s\n' "$failed"
+
             {
               echo "### Rust 测试失败清单（Unix）"
               echo '```'
