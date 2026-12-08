@@ -8,6 +8,7 @@
 import { useEffect, useState } from "react";
 import type { InteractionOption } from "@moon/shared";
 import type { PendingInteraction } from "../hooks/useRoomChat";
+import { deviceScope } from "../runtime";
 
 const ALLOW_KINDS = ["allow_once", "allow_always", "allow"];
 
@@ -28,6 +29,8 @@ export interface ApprovalCardViewProps {
   submitting: Record<string, boolean>;
   /** 已提交的交互 id → 所选选项标签；等待服务端结果事件移除卡片。 */
   submitted: Record<string, string>;
+  /** 只读设备：所有选项禁用，由服务端兜底拒绝。 */
+  readOnly?: boolean;
   onSelect: (
     interactionId: string,
     optionId: string,
@@ -42,6 +45,7 @@ export function ApprovalCardView({
   now,
   submitting,
   submitted,
+  readOnly = false,
   onSelect,
   error,
 }: ApprovalCardViewProps) {
@@ -88,8 +92,12 @@ export function ApprovalCardView({
                   key={option.id}
                   type="button"
                   className={optionClass(option)}
-                  disabled={expired || busy || submittedLabel !== undefined}
-                  title={option.description ?? undefined}
+                  disabled={
+                    expired || busy || submittedLabel !== undefined || readOnly
+                  }
+                  title={
+                    readOnly ? "只读设备无法操作" : option.description ?? undefined
+                  }
                   onClick={() =>
                     onSelect(request.id, option.id, option.label)
                   }
@@ -97,7 +105,11 @@ export function ApprovalCardView({
                   {option.label}
                 </button>
               ))}
-              {busy ? (
+              {readOnly ? (
+                <span className="approval-status" role="status">
+                  只读设备无法操作
+                </span>
+              ) : busy ? (
                 <span className="approval-status" role="status">
                   提交中…
                 </span>
@@ -174,6 +186,7 @@ export default function ApprovalCard({
       now={now}
       submitting={submitting}
       submitted={submitted}
+      readOnly={deviceScope() === "read_only"}
       onSelect={select}
       error={error}
     />

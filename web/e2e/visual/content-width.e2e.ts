@@ -25,6 +25,25 @@ test("320px 房间页单列且无横向滚动", async ({ page }) => {
   expect(mocks.unhandled).toEqual([]);
 });
 
+/** 420px 窄屏：收件箱单列展示，不出现横向滚动。 */
+test("420px 收件箱无横向滚动", async ({ page }) => {
+  await page.setViewportSize({ width: 420, height: 900 });
+  const mocks = await installApiMocks(page);
+  await page.routeWebSocket(/\/ws(\?|$)/, (socket) => {
+    socket.onMessage(() => {});
+  });
+
+  await page.goto("/inbox");
+  await page.locator(".inbox-sections").waitFor({ state: "visible" });
+
+  const overflow = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    innerWidth: window.innerWidth,
+  }));
+  expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.innerWidth);
+  expect(mocks.unhandled).toEqual([]);
+});
+
 /** 宽屏模式：本机比例偏好展开聊天面板，并保持在标准列与上限之间。 */
 test("宽屏比例偏好展开聊天面板", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });

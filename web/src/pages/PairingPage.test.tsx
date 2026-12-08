@@ -4,7 +4,12 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PairingResponse } from "@moon/shared";
 import { api, errorMessage } from "../api/client";
-import { clearDeviceToken, deviceToken, setDeviceToken } from "../runtime";
+import {
+  clearDeviceToken,
+  deviceInfo,
+  deviceToken,
+  setDeviceSession,
+} from "../runtime";
 import PairingPage from "./PairingPage";
 
 vi.mock("../api/client", () => ({
@@ -19,7 +24,8 @@ vi.mock("../api/client", () => ({
 
 vi.mock("../runtime", () => ({
   deviceToken: vi.fn(),
-  setDeviceToken: vi.fn(),
+  deviceInfo: vi.fn(),
+  setDeviceSession: vi.fn(),
   clearDeviceToken: vi.fn(),
 }));
 
@@ -61,7 +67,8 @@ describe("PairingPage", () => {
   beforeEach(() => {
     vi.mocked(api.remote.pair).mockReset();
     vi.mocked(deviceToken).mockReturnValue(null);
-    vi.mocked(setDeviceToken).mockReset();
+    vi.mocked(deviceInfo).mockReturnValue(null);
+    vi.mocked(setDeviceSession).mockReset();
     vi.mocked(clearDeviceToken).mockReset();
   });
 
@@ -70,7 +77,7 @@ describe("PairingPage", () => {
     vi.restoreAllMocks();
   });
 
-  it("配对成功后保存令牌并进入应用", async () => {
+  it("配对成功后保存令牌与设备摘要并进入应用", async () => {
     vi.mocked(api.remote.pair).mockResolvedValue(response());
 
     renderPage();
@@ -80,7 +87,10 @@ describe("PairingPage", () => {
     await waitFor(() =>
       expect(api.remote.pair).toHaveBeenCalledWith("123456", "手机"),
     );
-    expect(setDeviceToken).toHaveBeenCalledWith("device-token");
+    expect(setDeviceSession).toHaveBeenCalledWith(
+      "device-token",
+      response().device,
+    );
     expect(await screen.findByText("已进入首页")).toBeTruthy();
   });
 
@@ -95,21 +105,39 @@ describe("PairingPage", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toBe("配对码无效或已过期");
-    expect(setDeviceToken).not.toHaveBeenCalled();
+    expect(setDeviceSession).not.toHaveBeenCalled();
     expect(screen.queryByText("已进入首页")).toBeNull();
     // 失败后仍停留在配对表单。
     expect(screen.getByRole("button", { name: "配对" })).toBeTruthy();
   });
 
-  it("已配对时显示入口，清除后回到表单", async () => {
+  it("已配对时显示设备名与权限，退出后回到表单", async () => {
     vi.mocked(deviceToken).mockReturnValue("device-token");
+    vi.mocked(deviceInfo).mockReturnValue({
+      name: "客厅平板",
+      scope: "read_only",
+      pairedAt: 1,
+    });
 
     renderPage();
     expect(screen.getByText("此浏览器已配对")).toBeTruthy();
+    expect(screen.getByText(/客厅平板/)).toBeTruthy();
+    expect(screen.getByText(/只读/)).toBeTruthy();
+    expect(
+      screen.getByText(/关闭浏览器后仍保持登录/),
+    ).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "清除配对" }));
+    fireEvent.click(screen.getByRole("button", { name: "退出配对" }));
     expect(clearDeviceToken).toHaveBeenCalledTimes(1);
     expect(await screen.findByRole("button", { name: "配对" })).toBeTruthy();
+  });
+
+  it("摘要缺失时已配对视图仍可进入与退出", () => {
+    vi.mocked(deviceToken).mockReturnValue("device-token");
+
+    renderPage();
+    expect(screen.getByText("设备令牌已保存在此浏览器。")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "进入 Moon" })).toBeTruthy();
   });
 
   it("配对码只接受六位数字", () => {

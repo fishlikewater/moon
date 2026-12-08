@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 
-/** 视觉基线覆盖的 6 个关键界面；顺序即截图报告顺序。 */
+/** 视觉基线覆盖的 7 个关键界面；顺序即截图报告顺序。 */
 export interface VisualPage {
   readonly name: string;
   readonly path: string;
@@ -30,6 +30,12 @@ export const VISUAL_PAGES = [
     path: "/rooms/1",
     readySelector: ".room-page .message-list",
     readyText: "先把截图基线补齐",
+  },
+  {
+    name: "inbox",
+    path: "/inbox",
+    readySelector: ".inbox-sections",
+    readyText: "需要你",
   },
   {
     name: "tasks",
@@ -87,7 +93,7 @@ export function baselineName(
   return `${page}-${theme}-${viewport}.png`;
 }
 
-/** 6 界面 × 2 主题 × 2 视口 = 24 个唯一基线。 */
+/** 7 界面 × 2 主题 × 2 视口 = 28 个唯一基线。 */
 export function visualMatrix(): VisualCase[] {
   return VISUAL_PAGES.flatMap((page) =>
     VISUAL_THEMES.flatMap((theme) =>

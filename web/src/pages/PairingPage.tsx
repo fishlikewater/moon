@@ -1,17 +1,30 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import type { RemoteScope } from "@moon/shared";
 import { api, errorMessage } from "../api/client";
-import { clearDeviceToken, deviceToken, setDeviceToken } from "../runtime";
+import {
+  clearDeviceToken,
+  deviceInfo,
+  deviceToken,
+  setDeviceSession,
+} from "../runtime";
+
+const SCOPE_LABELS: Record<RemoteScope, string> = {
+  read_only: "只读",
+  operable: "可操作",
+  full: "完全访问",
+};
 
 /**
  * 远程浏览器配对页。
  *
- * 设备令牌只保存在当前标签页的 sessionStorage；配对成功后直接进入应用，
- * 关闭标签页再打开需要重新配对。桌面端不会走到这个页面（已有本机令牌）。
+ * 配对成功后设备令牌与摘要持久化到 localStorage；刷新或重开浏览器仍保持
+ * 登录，直到主动退出或设备在本机被撤销。桌面端不会走到这个页面。
  */
 export default function PairingPage() {
   const navigate = useNavigate();
   const [paired, setPaired] = useState(() => deviceToken() !== null);
+  const [info] = useState(() => deviceInfo());
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -22,7 +35,7 @@ export default function PairingPage() {
     setError(null);
     try {
       const result = await api.remote.pair(code.trim(), name.trim());
-      setDeviceToken(result.token);
+      setDeviceSession(result.token, result.device);
       navigate("/");
     } catch (cause) {
       setError(errorMessage(cause));
@@ -36,9 +49,13 @@ export default function PairingPage() {
       <main className="pair-page">
         <section className="pair-card" aria-label="远程配对">
           <h1>此浏览器已配对</h1>
-          <p className="pair-hint">
-            设备令牌只保存在当前标签页；关闭标签页后需要重新配对。
-          </p>
+          {info === null ? (
+            <p className="pair-hint">设备令牌已保存在此浏览器。</p>
+          ) : (
+            <p className="pair-hint">
+              {`已配对设备：${info.name}（${SCOPE_LABELS[info.scope]}）。关闭浏览器后仍保持登录，直到退出配对或在本机撤销。`}
+            </p>
+          )}
           <div className="pair-actions">
             <button
               type="button"
@@ -55,7 +72,7 @@ export default function PairingPage() {
                 setPaired(false);
               }}
             >
-              清除配对
+              退出配对
             </button>
           </div>
         </section>

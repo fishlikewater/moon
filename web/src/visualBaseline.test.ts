@@ -11,15 +11,15 @@ import {
 } from "../e2e/visual/matrix";
 
 describe("视觉基线矩阵", () => {
-  it("matrix_has_24_unique_baselines", () => {
+  it("matrix_has_28_unique_baselines", () => {
     const matrix = visualMatrix();
 
-    expect(matrix).toHaveLength(24);
-    expect(new Set(matrix.map((entry) => entry.file)).size).toBe(24);
+    expect(matrix).toHaveLength(28);
+    expect(new Set(matrix.map((entry) => entry.file)).size).toBe(28);
     expect(new Set(matrix.map((entry) => entry.page.name)).size).toBe(
       VISUAL_PAGES.length,
     );
-    expect(VISUAL_PAGES).toHaveLength(6);
+    expect(VISUAL_PAGES).toHaveLength(7);
     expect(VISUAL_THEMES).toHaveLength(2);
     expect(VISUAL_VIEWPORTS).toHaveLength(2);
 

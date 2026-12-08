@@ -16,6 +16,8 @@ export interface InboxRowProps {
   item: InboxItem;
   now: number;
   busy: boolean;
+  /** 只读设备：完成、稍后、重新运行与放弃禁用。 */
+  readOnly?: boolean;
   onDone: (item: InboxItem) => void;
   onSnooze: (item: InboxItem, until: SnoozeUntil) => void;
   onRetry: (item: InboxItem) => void;
@@ -26,12 +28,14 @@ export interface InboxRowProps {
  * 收件箱行：房间、成员、原因、时间与动作。
  *
  * `pending` 交互只能回房间处理；`orphaned` 交互提供重新运行/放弃；
- * 完成与稍后只写收件箱覆盖状态。
+ * 完成与稍后只写收件箱覆盖状态。只读设备保留「去处理」入口，但禁用
+ * 所有写动作，服务端仍会兜底拒绝。
  */
 export function InboxRow({
   item,
   now,
   busy,
+  readOnly = false,
   onDone,
   onSnooze,
   onRetry,
@@ -44,6 +48,8 @@ export function InboxRow({
     item.section !== "done" && item.reason !== "running" && !pending && !orphaned;
   const canSnooze = item.section !== "done";
   const target = `/rooms/${item.roomId}`;
+  const actionDisabled = busy || readOnly;
+  const readOnlyHint = readOnly ? "只读设备无法操作" : undefined;
 
   const chooseSnooze = (until: SnoozeUntil) => {
     setSnoozeOpen(false);
@@ -87,7 +93,8 @@ export function InboxRow({
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              disabled={busy}
+              disabled={actionDisabled}
+              title={readOnlyHint}
               onClick={() => onRetry(item)}
             >
               重新运行
@@ -95,7 +102,8 @@ export function InboxRow({
             <button
               type="button"
               className="btn btn-ghost btn-sm danger-text"
-              disabled={busy}
+              disabled={actionDisabled}
+              title={readOnlyHint}
               onClick={() => onAbandon(item)}
             >
               放弃
@@ -106,7 +114,8 @@ export function InboxRow({
           <button
             type="button"
             className="btn btn-secondary btn-sm"
-            disabled={busy}
+            disabled={actionDisabled}
+            title={readOnlyHint}
             onClick={() => onDone(item)}
           >
             完成
@@ -118,7 +127,8 @@ export function InboxRow({
               type="button"
               className="btn btn-ghost btn-sm"
               aria-expanded={snoozeOpen}
-              disabled={busy}
+              disabled={actionDisabled}
+              title={readOnlyHint}
               onClick={() => setSnoozeOpen((open) => !open)}
             >
               稍后

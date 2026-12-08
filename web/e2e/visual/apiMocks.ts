@@ -56,6 +56,8 @@ function resolveMock(
         : FIXTURES.groupRooms;
     case "GET /api/rooms/overview":
       return [];
+    case "GET /api/inbox":
+      return FIXTURES.inbox;
     case "GET /api/inbox/counts":
       return { needsYou: 0, running: 0, snoozed: 0, done: 0 };
     case "GET /api/onboarding/status":

@@ -9,11 +9,17 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { InteractionRequest } from "@moon/shared";
 import type { PendingInteraction } from "../hooks/useRoomChat";
+import { deviceScope } from "../runtime";
 import ApprovalCard, { ApprovalCardView } from "./ApprovalCard";
+
+vi.mock("../runtime", () => ({
+  deviceScope: vi.fn(() => null),
+}));
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.mocked(deviceScope).mockReturnValue(null);
 });
 
 function request(
@@ -163,6 +169,30 @@ describe("ApprovalCardView", () => {
     );
     expect(container.innerHTML).toBe("");
   });
+
+  it("只读设备禁用全部选项并提示", () => {
+    render(
+      <ApprovalCardView
+        pending={[pending()]}
+        now={8_000}
+        submitting={{}}
+        submitted={{}}
+        readOnly
+        onSelect={() => {}}
+        error={null}
+      />,
+    );
+
+    expect(
+      (screen.getByRole("button", { name: "允许一次" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole("button", { name: "拒绝" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(screen.getByRole("status").textContent).toBe("只读设备无法操作");
+  });
 });
 
 describe("ApprovalCard", () => {
@@ -207,5 +237,21 @@ describe("ApprovalCard", () => {
       (screen.getByRole("button", { name: "拒绝" }) as HTMLButtonElement)
         .disabled,
     ).toBe(true);
+  });
+
+  it("只读设备容器的选项不可提交", () => {
+    vi.mocked(deviceScope).mockReturnValue("read_only");
+    render(
+      <ApprovalCard
+        pending={[pending({ expiresAt: Date.now() + 60_000 })]}
+        onSelect={vi.fn()}
+      />,
+    );
+
+    expect(
+      (screen.getByRole("button", { name: "允许一次" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(screen.getByRole("status").textContent).toBe("只读设备无法操作");
   });
 });

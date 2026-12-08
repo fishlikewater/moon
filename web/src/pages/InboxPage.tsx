@@ -10,6 +10,7 @@ import { InboxRow } from "../components/InboxRow";
 import { InboxSection } from "../components/InboxSection";
 import { PageHeader } from "../components/layout/PageHeader";
 import { ListSkeleton } from "../components/layout/ListSkeleton";
+import { deviceScope } from "../runtime";
 
 const SECTION_DEFS: ReadonlyArray<{
   key: InboxSectionKind;
@@ -42,6 +43,7 @@ export default function InboxPage() {
     done: false,
   });
   const mountedRef = useRef(true);
+  const readOnly = deviceScope() === "read_only";
 
   const load = useCallback(async () => {
     try {
@@ -141,6 +143,12 @@ export default function InboxPage() {
         </p>
       )}
 
+      {readOnly && (
+        <p className="inbox-error" role="status">
+          此设备为只读权限：完成、稍后、重试与放弃不可用。
+        </p>
+      )}
+
       {data === null ? (
         error === null ? <ListSkeleton variant="inbox" /> : null
       ) : (
@@ -164,6 +172,7 @@ export default function InboxPage() {
                     item={item}
                     now={now}
                     busy={busyKey === item.key}
+                    readOnly={readOnly}
                     onDone={markDone}
                     onSnooze={snooze}
                     onRetry={retry}

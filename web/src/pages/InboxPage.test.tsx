@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import type { InboxItem, InboxResponse } from "@moon/shared";
 import { api } from "../api/client";
+import { deviceScope } from "../runtime";
 import InboxPage from "./InboxPage";
 
 vi.mock("../api/client", () => ({
@@ -21,6 +22,10 @@ vi.mock("../api/client", () => ({
   },
   errorMessage: (cause: unknown) =>
     cause instanceof Error ? cause.message : String(cause),
+}));
+
+vi.mock("../runtime", () => ({
+  deviceScope: vi.fn(() => null),
 }));
 
 function item(overrides: Partial<InboxItem> = {}): InboxItem {
@@ -74,6 +79,7 @@ function rowFor(roomName: string): HTMLElement {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.mocked(deviceScope).mockReturnValue(null);
 });
 
 describe("InboxPage", () => {
@@ -232,5 +238,73 @@ describe("InboxPage", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("offline");
     expect(screen.getByText("房间 A")).toBeTruthy();
+  });
+
+  it("只读设备禁用完成与稍后并显示提示", async () => {
+    vi.mocked(deviceScope).mockReturnValue("read_only");
+    const pending = item({
+      key: "interaction:10",
+      roomName: "房间 B",
+      reason: "approval",
+      interactionId: 10,
+      interactionStatus: "pending",
+    });
+    renderPage(response([item(), pending]));
+
+    expect(
+      await screen.findByText(
+        "此设备为只读权限：完成、稍后、重试与放弃不可用。",
+      ),
+    ).toBeTruthy();
+    const row = rowFor("房间 A");
+    expect(
+      (within(row).getByText("完成") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (within(row).getByText("稍后") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    fireEvent.click(within(row).getByText("完成"));
+    expect(api.inbox.done).not.toHaveBeenCalled();
+
+    // 只读限制只落在写操作上，待处理交互仍可回房间回答。
+    const pendingRow = rowFor("房间 B");
+    expect(within(pendingRow).getByText("去处理")).toBeTruthy();
+    expect(within(pendingRow).queryByText("完成")).toBeNull();
+  });
+
+  it("可操作设备保持完成与稍后可用", async () => {
+    vi.mocked(deviceScope).mockReturnValue("operable");
+    renderPage(response([item()]));
+
+    await screen.findByText("房间 A");
+    const row = rowFor("房间 A");
+    expect(
+      (within(row).getByText("完成") as HTMLButtonElement).disabled,
+    ).toBe(false);
+    expect(
+      (within(row).getByText("稍后") as HTMLButtonElement).disabled,
+    ).toBe(false);
+    expect(screen.queryByText(/此设备为只读权限/)).toBeNull();
+  });
+
+  it("只读设备禁用无主交互的重新运行与放弃", async () => {
+    vi.mocked(deviceScope).mockReturnValue("read_only");
+    const orphan = item({
+      key: "interaction:9",
+      reason: "approval",
+      interactionId: 9,
+      interactionStatus: "orphaned",
+      runId: 3,
+    });
+    renderPage(response([orphan]));
+
+    await screen.findByText("房间 A");
+    const row = rowFor("房间 A");
+    expect(
+      (within(row).getByText("重新运行") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (within(row).getByText("放弃") as HTMLButtonElement).disabled,
+    ).toBe(true);
   });
 });

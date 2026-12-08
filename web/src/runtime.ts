@@ -5,9 +5,12 @@
  * 初始化脚本注入 `window.__MOON_API_BASE__` 与 `window.__MOON_API_TOKEN__`，
  * 前者指向同进程启动的本机 HTTP 服务，后者是本机访问令牌。
  *
- * 远程浏览器没有初始化脚本，配对成功后拿到设备令牌，只保存在当前标签页的
- * sessionStorage：关闭标签页即失效，不写入 localStorage。
+ * 远程浏览器没有初始化脚本，配对成功后拿到设备令牌并持久化到
+ * localStorage：刷新或重开浏览器仍保持登录，直到主动退出或设备被撤销。
+ * localStorage 不可用（隐私模式等）时退回当前标签页 sessionStorage。
  */
+import type { RemoteScope } from "@moon/shared";
+
 declare global {
   interface Window {
     __MOON_API_BASE__?: string;
@@ -15,13 +18,67 @@ declare global {
   }
 }
 
-/** sessionStorage 中设备令牌的键。 */
+/** 设备令牌的存储键；localStorage 为主，sessionStorage 兼容旧标签页。 */
 export const DEVICE_TOKEN_KEY = "moon.device.token";
+
+/** 设备摘要的存储键；只保存名称、权限与配对时间。 */
+export const DEVICE_INFO_KEY = "moon.device.info";
+
+/** 持久化的设备身份摘要。 */
+export interface DeviceSessionInfo {
+  name: string;
+  scope: RemoteScope;
+  pairedAt: number;
+}
+
+function readStorage(kind: "local" | "session", key: string): string | null {
+  try {
+    const storage =
+      kind === "local" ? window.localStorage : window.sessionStorage;
+    return storage.getItem(key);
+  } catch {
+    // 隐私模式等场景 storage 不可用，按未配对处理。
+    return null;
+  }
+}
+
+function writeStorage(
+  kind: "local" | "session",
+  key: string,
+  value: string,
+): boolean {
+  try {
+    const storage =
+      kind === "local" ? window.localStorage : window.sessionStorage;
+    storage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function removeStorage(kind: "local" | "session", key: string): void {
+  try {
+    const storage =
+      kind === "local" ? window.localStorage : window.sessionStorage;
+    storage.removeItem(key);
+  } catch {
+    // 存储不可用时无需清理。
+  }
+}
+
+function normalizeToken(raw: string | null): string | null {
+  if (raw === null) {
+    return null;
+  }
+  const trimmed = raw.trim();
+  return trimmed === "" ? null : trimmed;
+}
 
 /**
  * 本机或设备访问令牌；未注入或为空白时返回 null。
  *
- * 令牌只从页面全局与 sessionStorage 读取，不进入 React 状态。
+ * 令牌只从页面全局与 storage 读取，不进入 React 状态。
  */
 export function apiToken(): string | null {
   const raw = window.__MOON_API_TOKEN__;
@@ -34,33 +91,97 @@ export function apiToken(): string | null {
   return deviceToken();
 }
 
-/** 当前标签页的远程设备令牌。 */
+/** 远程设备令牌；优先持久存储，旧标签页令牌读取后自动迁移。 */
 export function deviceToken(): string | null {
+  const persisted = normalizeToken(readStorage("local", DEVICE_TOKEN_KEY));
+  if (persisted !== null) {
+    return persisted;
+  }
+
+  const legacy = normalizeToken(readStorage("session", DEVICE_TOKEN_KEY));
+  if (legacy === null) {
+    return null;
+  }
+  // 旧版只写当前标签页；读取时迁移到持久存储，写入失败则保留原值兜底。
+  if (writeStorage("local", DEVICE_TOKEN_KEY, legacy)) {
+    removeStorage("session", DEVICE_TOKEN_KEY);
+  }
+  return legacy;
+}
+
+/** 保存设备令牌与摘要；localStorage 不可用时退回当前标签页。 */
+export function setDeviceSession(
+  token: string,
+  device: { name: string; scope: RemoteScope },
+): void {
+  const normalized = normalizeToken(token);
+  if (normalized === null) {
+    return;
+  }
+  if (writeStorage("local", DEVICE_TOKEN_KEY, normalized)) {
+    const info: DeviceSessionInfo = {
+      name: device.name,
+      scope: device.scope,
+      pairedAt: Date.now(),
+    };
+    writeStorage("local", DEVICE_INFO_KEY, JSON.stringify(info));
+    removeStorage("session", DEVICE_TOKEN_KEY);
+    return;
+  }
+  writeStorage("session", DEVICE_TOKEN_KEY, normalized);
+}
+
+/** 只保存令牌的兼容入口；新代码使用 {@link setDeviceSession}。 */
+export function setDeviceToken(token: string): void {
+  const normalized = normalizeToken(token);
+  if (normalized === null) {
+    return;
+  }
+  if (!writeStorage("local", DEVICE_TOKEN_KEY, normalized)) {
+    writeStorage("session", DEVICE_TOKEN_KEY, normalized);
+  }
+}
+
+/** 设备摘要；缺失、非法或解析失败时返回 null。 */
+export function deviceInfo(): DeviceSessionInfo | null {
+  const raw = readStorage("local", DEVICE_INFO_KEY);
+  if (raw === null) {
+    return null;
+  }
   try {
-    const raw = window.sessionStorage.getItem(DEVICE_TOKEN_KEY);
-    if (raw === null) {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) {
       return null;
     }
-    const trimmed = raw.trim();
-    return trimmed === "" ? null : trimmed;
+    const candidate = parsed as {
+      name?: unknown;
+      scope?: unknown;
+      pairedAt?: unknown;
+    };
+    const scope = candidate.scope;
+    if (
+      typeof candidate.name !== "string" ||
+      typeof candidate.pairedAt !== "number" ||
+      (scope !== "read_only" && scope !== "operable" && scope !== "full")
+    ) {
+      return null;
+    }
+    return { name: candidate.name, scope, pairedAt: candidate.pairedAt };
   } catch {
-    // 隐私模式等场景 sessionStorage 不可用，按未配对处理。
     return null;
   }
 }
 
-/** 保存设备令牌；只写入当前标签页。 */
-export function setDeviceToken(token: string): void {
-  window.sessionStorage.setItem(DEVICE_TOKEN_KEY, token);
+/** 当前设备权限；本机与摘要缺失时返回 null（不限制 UI，服务端兜底）。 */
+export function deviceScope(): RemoteScope | null {
+  return deviceInfo()?.scope ?? null;
 }
 
-/** 清除设备令牌；令牌失效或用户主动解除配对时调用。 */
+/** 清除设备令牌与摘要；令牌失效或用户主动解除配对时调用。 */
 export function clearDeviceToken(): void {
-  try {
-    window.sessionStorage.removeItem(DEVICE_TOKEN_KEY);
-  } catch {
-    // 无 sessionStorage 时无需清理。
-  }
+  removeStorage("local", DEVICE_TOKEN_KEY);
+  removeStorage("local", DEVICE_INFO_KEY);
+  removeStorage("session", DEVICE_TOKEN_KEY);
 }
 
 /** 规范化 base：去掉尾部斜杠；非 http(s) 值按空处理，避免拼出非法地址。 */

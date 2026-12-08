@@ -20,6 +20,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   delete window.__MOON_API_TOKEN__;
   delete window.__MOON_API_BASE__;
+  window.localStorage.clear();
   window.sessionStorage.clear();
 });
 
@@ -121,7 +122,11 @@ describe("api.remote.server", () => {
 
 describe("401 处理", () => {
   it("普通请求 401 清除设备令牌并派发未授权事件", async () => {
-    window.sessionStorage.setItem("moon.device.token", "device-token");
+    window.localStorage.setItem("moon.device.token", "device-token");
+    window.localStorage.setItem(
+      "moon.device.info",
+      JSON.stringify({ name: "手机", scope: "full", pairedAt: 1 }),
+    );
     const listener = vi.fn();
     window.addEventListener(UNAUTHORIZED_EVENT, listener);
     fetchMock.mockResolvedValue(
@@ -133,13 +138,14 @@ describe("401 处理", () => {
 
     await expect(api.agents.list()).rejects.toThrow("缺少或无效的访问令牌");
 
-    expect(window.sessionStorage.getItem("moon.device.token")).toBeNull();
+    expect(window.localStorage.getItem("moon.device.token")).toBeNull();
+    expect(window.localStorage.getItem("moon.device.info")).toBeNull();
     expect(listener).toHaveBeenCalledTimes(1);
     window.removeEventListener(UNAUTHORIZED_EVENT, listener);
   });
 
   it("配对请求自身 401 不清令牌也不派发事件", async () => {
-    window.sessionStorage.setItem("moon.device.token", "device-token");
+    window.localStorage.setItem("moon.device.token", "device-token");
     const listener = vi.fn();
     window.addEventListener(UNAUTHORIZED_EVENT, listener);
     fetchMock.mockResolvedValue(
@@ -153,7 +159,7 @@ describe("401 处理", () => {
       "配对码无效或已过期",
     );
 
-    expect(window.sessionStorage.getItem("moon.device.token")).toBe(
+    expect(window.localStorage.getItem("moon.device.token")).toBe(
       "device-token",
     );
     expect(listener).not.toHaveBeenCalled();
