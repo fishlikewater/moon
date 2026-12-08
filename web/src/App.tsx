@@ -19,7 +19,8 @@ import DirectChatPage from "./pages/DirectChatPage";
 import DiagnosticsPage from "./pages/DiagnosticsPage";
 import PairingPage from "./pages/PairingPage";
 import UnauthorizedRedirect from "./components/UnauthorizedRedirect";
-import { isDesktopShell } from "./desktopShell";
+import { MacWindowControls } from "./components/layout/MacWindowControls";
+import { isDesktopShell, isMacDesktop } from "./desktopShell";
 import { useTheme } from "./useTheme";
 import { useContentWidth } from "./useContentWidth";
 import AgentBuilderPage from "./pages/AgentBuilderPage";
@@ -499,12 +500,19 @@ function AppShell() {
   };
 
   const closeDrawer = () => setDrawerOpen(false);
+  const mac = isMacDesktop();
 
   return (
-    <div className={`app-shell${collapsed ? " is-collapsed" : ""}`}>
+    <div
+      className={`app-shell${collapsed ? " is-collapsed" : ""}${
+        mac ? " is-mac" : ""
+      }`}
+    >
       <a className="skip-link" href="#main-content">
         跳到主内容
       </a>
+
+      {mac && <MacWindowControls enabled={mac} />}
 
       {!narrow && (
         <AppSidebar
@@ -561,7 +569,7 @@ function AppShell() {
 
           <div className="app-header-actions">
             <ThemeToggle />
-            <WindowControls />
+            {!mac && <WindowControls />}
           </div>
         </header>
 

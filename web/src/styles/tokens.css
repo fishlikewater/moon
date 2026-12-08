@@ -43,6 +43,11 @@
   --color-code-function: #f0c9a8;
   --color-code-type: #c9b8a5;
   --color-text-on-primary: #ffffff;
+  /* macOS 交通灯：系统语义色，亮/暗主题保持一致。 */
+  --color-macos-close: #ff5f57;
+  --color-macos-minimize: #febc2e;
+  --color-macos-fullscreen: #28c840;
+  --color-macos-glyph: rgba(0, 0, 0, 0.55);
   --color-scrim: rgba(32, 27, 24, 0.38);
   --color-scrim-soft: rgba(32, 27, 24, 0.32);
   --color-surface-glass: rgba(255, 253, 248, 0.82);
@@ -158,6 +163,11 @@
   --color-code-function: #f0c9a8;
   --color-code-type: #c9b8a5;
   --color-text-on-primary: #201b18;
+  /* macOS 交通灯：与亮色块同值，系统语义色不随主题变化。 */
+  --color-macos-close: #ff5f57;
+  --color-macos-minimize: #febc2e;
+  --color-macos-fullscreen: #28c840;
+  --color-macos-glyph: rgba(0, 0, 0, 0.55);
   --color-scrim: rgba(0, 0, 0, 0.55);
   --color-scrim-soft: rgba(0, 0, 0, 0.45);
   --color-surface-glass: rgba(38, 32, 25, 0.85);

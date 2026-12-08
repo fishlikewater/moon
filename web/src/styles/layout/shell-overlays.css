@@ -121,6 +121,68 @@
   height: 12px;
 }
 
+/* macOS 交通灯：固定在窗口左上角，符号默认隐藏，悬停整组时显示。 */
+.app-shell.is-mac .app-sidebar {
+  padding-top: var(--space-8);
+}
+
+.window-controls-mac {
+  position: fixed;
+  top: var(--space-3);
+  left: var(--space-4);
+  z-index: 50;
+  display: flex;
+  gap: var(--space-2);
+}
+
+.window-control-dot {
+  display: grid;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.window-control-dot.close {
+  background: var(--color-macos-close);
+}
+
+.window-control-dot.minimize {
+  background: var(--color-macos-minimize);
+}
+
+.window-control-dot.fullscreen {
+  background: var(--color-macos-fullscreen);
+}
+
+.window-control-dot svg {
+  width: 8px;
+  height: 8px;
+  color: var(--color-macos-glyph);
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease);
+}
+
+.window-controls-mac:hover .window-control-dot svg,
+.window-control-dot:focus-visible svg {
+  opacity: 1;
+}
+
+.window-control-dot:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* 窄窗口侧栏收起为抽屉时，顶栏左侧让出交通灯位置。 */
+@media (max-width: 899px) {
+  .app-shell.is-mac .app-topbar {
+    padding-left: calc(var(--space-12) + var(--space-8));
+  }
+}
+
 .app-main {
   display: flex;
   flex-direction: column;
