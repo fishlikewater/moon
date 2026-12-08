@@ -1,8 +1,8 @@
 //! zcode app-server（ZCode Protocol）传输。
 //!
 //! 与 CLI `--prompt` 的差异：
-//! - 通过 NDJSON 双向协议创建/恢复会话，`session/create` 支持
-//!   `additionalDirectories`（房间的附加工作目录）；
+//! - 通过 NDJSON 双向协议创建/恢复会话，`session/create` 只发送 workspace 与
+//!   mode；新版 zcode 拒绝 `additionalDirectories`，附加目录不再经该字段传递；
 //! - 事件由 `session/subscribe` 后以 `session/event` 推送，`payload.type`
 //!   与 CLI stream-json 的 type 相同，复用 `parse_zcode_event`；
 //! - 服务端会反向请求运行时偏好与 MCP 授权，必须在读取循环中应答，
@@ -38,7 +38,6 @@ pub(crate) struct AppServerLaunch {
     pub searched: Vec<String>,
     pub env: Vec<(String, String)>,
     pub workspace_dir: String,
-    pub additional_directories: Vec<String>,
     pub permission_mode: Option<RoomPermissionMode>,
     pub prompt: String,
     /// 系统级身份与人设；app-server 没有原生字段，按 delivered 决定是否前置。
@@ -393,7 +392,6 @@ async fn create_session(
             "workspacePath": launch.workspace_dir,
             "workspaceKey": launch.workspace_dir,
         },
-        "additionalDirectories": launch.additional_directories,
         "mode": permission_mode_str(launch.permission_mode),
     });
     let value = request(context, stdin, lines, request_id, "session/create", params)

@@ -550,7 +550,7 @@ async fn run_zcode(
     sender: mpsc::Sender<AppResult<RunEvent>>,
     interactions: Option<Arc<dyn crate::domain::interaction::InteractionBroker>>,
 ) -> AppResult<()> {
-    // 默认走 app-server 以支持房间附加目录；`MOON_ZCODE_TRANSPORT=cli`
+    // 默认走 app-server 以支持会话恢复与权限模式；`MOON_ZCODE_TRANSPORT=cli`
     // 可回退到成熟的 --prompt 传输，便于排查协议问题。CLI 无审批通道，
     // 交互参数只在 app-server 分支生效。
     if std::env::var("MOON_ZCODE_TRANSPORT")
@@ -603,7 +603,6 @@ async fn run_zcode_app_server(
         searched: resolved.searched,
         env,
         workspace_dir: input.workspace_dir.clone(),
-        additional_directories: input.additional_directories.clone(),
         permission_mode: input.permission_mode,
         prompt: input.prompt.clone(),
         system_prompt: input.system_prompt.clone(),

@@ -44,7 +44,7 @@ export function supportsProviderBridge(
   const tokens = [commandName, ...args.map((arg) => arg.toLowerCase())];
   const hits = (needle: string) =>
     tokens.some((token) => token.includes(needle));
-  if (hits("claude-code-acp") || hits("codex-acp")) {
+  if (hits("claude-agent-acp") || hits("claude-code-acp") || hits("codex-acp")) {
     return true;
   }
   return (

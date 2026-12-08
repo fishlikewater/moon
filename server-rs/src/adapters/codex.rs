@@ -96,7 +96,15 @@ fn codex_vendor_candidates(
             for relative in [".local/bin", ".bun/bin", ".volta/bin", ".npm-global/bin"] {
                 candidates.push(home.join(relative).join("codex"));
             }
+            candidates.push(
+                home.join("Applications")
+                    .join("Codex.app")
+                    .join("Contents")
+                    .join("MacOS")
+                    .join("codex"),
+            );
         }
+        candidates.push(PathBuf::from("/Applications/Codex.app/Contents/MacOS/codex"));
     }
     candidates
 }
@@ -733,6 +741,8 @@ mod tests {
             "/Users/moon/.bun/bin/codex",
             "/Users/moon/.volta/bin/codex",
             "/Users/moon/.npm-global/bin/codex",
+            "/Users/moon/Applications/Codex.app/Contents/MacOS/codex",
+            "/Applications/Codex.app/Contents/MacOS/codex",
         ] {
             assert!(
                 shown.iter().any(|path| path == expected),

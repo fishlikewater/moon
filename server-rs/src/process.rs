@@ -9,6 +9,8 @@ use std::ffi::OsStr;
 use std::path::Path;
 #[cfg(any(unix, test))]
 use std::path::PathBuf;
+#[cfg(any(unix, test))]
+use std::time::Duration;
 #[cfg(unix)]
 use std::sync::OnceLock;
 
@@ -347,7 +349,11 @@ const SHELL_PATH_BEGIN: &str = "__MOON_PATH_BEGIN__";
 #[cfg(any(unix, test))]
 const SHELL_PATH_END: &str = "__MOON_PATH_END__";
 
-/// 读取登录 shell 导出的 PATH；2 秒超时，失败静默。
+/// 登录 shell 读取 PATH 的超时；macOS 交互 shell 初始化较慢，留足余量。
+#[cfg(any(unix, test))]
+const SHELL_PATH_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// 读取登录 shell 导出的 PATH；5 秒超时，失败静默。
 ///
 /// 直接 `output()` 在 rc 脚本卡住时会拖住启动，因此轮询 `try_wait`
 /// 并按超时终止。
@@ -366,7 +372,7 @@ fn read_shell_path(shell: &str, flag: &str) -> Option<String> {
         .spawn()
         .ok()?;
 
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + SHELL_PATH_TIMEOUT;
     loop {
         match child.try_wait() {
             Ok(Some(_)) => break,
@@ -457,6 +463,11 @@ fn login_shell_path_with(mut read: impl FnMut(&str) -> Option<String>) -> Option
 mod tests {
     use super::*;
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn shell_path_timeout_leaves_room_for_slow_macos_shells() {
+        assert_eq!(SHELL_PATH_TIMEOUT, Duration::from_secs(5));
+    }
 
     #[test]
     fn platform_path_prefers_shell_then_current_and_dedupes() {

@@ -233,6 +233,9 @@ async fn run_with_harness(
     let model_override = bridge
         .as_ref()
         .and_then(|plan| plan.effective_model.as_deref());
+    let model_via_env = bridge
+        .as_ref()
+        .is_some_and(|plan| plan.model_via_env);
     let clock = super::RunClock::new();
     let result = super::with_run_timeout(
         input.timeout,
@@ -245,6 +248,7 @@ async fn run_with_harness(
             stdout,
             sender,
             model_override,
+            model_via_env,
             interactions.as_deref(),
             &clock,
             store,
@@ -576,6 +580,7 @@ async fn run_protocol(
     stdout: ChildStdout,
     sender: &mpsc::Sender<AppResult<RunEvent>>,
     model_override: Option<&str>,
+    model_via_env: bool,
     interactions: Option<&dyn InteractionBroker>,
     clock: &super::RunClock,
     store: &CustomHarnessStore,
@@ -679,6 +684,7 @@ async fn run_protocol(
                     &final_text,
                     &accept_updates,
                     model_override,
+                    model_via_env,
                     store,
                     harness_id,
                 )
@@ -698,6 +704,7 @@ async fn run_session(
     final_text: &Arc<Mutex<String>>,
     accept_updates: &Arc<AtomicBool>,
     model_override: Option<&str>,
+    model_via_env: bool,
     store: &CustomHarnessStore,
     harness_id: i64,
 ) -> Result<RunOutcome, SdkError> {
@@ -778,6 +785,7 @@ async fn run_session(
         &connection,
         sender,
         model_override,
+        model_via_env,
     )
     .await?;
 
@@ -1208,6 +1216,7 @@ async fn apply_session_preferences(
     connection: &ConnectionTo<Agent>,
     sender: &mpsc::Sender<AppResult<RunEvent>>,
     model_override: Option<&str>,
+    model_via_env: bool,
 ) -> Result<(), SdkError> {
     let config = input.config.as_ref();
     let session_mode = config
@@ -1343,6 +1352,12 @@ async fn apply_session_preferences(
                 }
             }
         }
+    }
+
+    if model_via_env {
+        // Claude 桥接通过 ANTHROPIC_MODEL 注入模型，agent 宣告的是自身别名；
+        // 协议层协商必然「未宣告」，跳过以避免误导提示。
+        return Ok(());
     }
 
     apply_model_preference(

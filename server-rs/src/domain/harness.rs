@@ -239,7 +239,8 @@ impl AcpCapabilities {
         })
     }
 
-    /// 思考类配置项：category 或 id 不区分大小写含 think/reason。
+    /// 思考类配置项：category 或 id 不区分大小写含 think/reason/effort
+    /// 或 thought_level。
     ///
     /// 与前端 `web/src/acpAgentCapabilities.ts` 的识别规则保持一致。
     pub fn reasoning_option(&self) -> Option<&AcpConfigOption> {
@@ -248,8 +249,10 @@ impl AcpCapabilities {
             let category = option.category.as_deref().unwrap_or("").to_lowercase();
             id.contains("think")
                 || id.contains("reason")
+                || id.contains("effort")
                 || category.contains("think")
                 || category.contains("reason")
+                || category.contains("thought_level")
         })
     }
 }
@@ -420,6 +423,37 @@ mod tests {
             "换行在单引号内原样保留"
         );
         assert_eq!(quote_posix_arg("$HOME `whoami`"), "'$HOME `whoami`'");
+    }
+
+    #[test]
+    fn reasoning_option_recognizes_effort_and_thought_level() {
+        let effort = AcpConfigOption {
+            id: "effort".to_string(),
+            name: "Effort".to_string(),
+            category: Some("thought_level".to_string()),
+            option_type: Some("select".to_string()),
+            current_value: Some("high".to_string()),
+            options: vec![
+                AcpConfigChoice {
+                    value: "low".to_string(),
+                    name: "Low".to_string(),
+                },
+                AcpConfigChoice {
+                    value: "high".to_string(),
+                    name: "High".to_string(),
+                },
+            ],
+        };
+        let capabilities = AcpCapabilities {
+            config_options: vec![effort],
+            ..AcpCapabilities::default()
+        };
+
+        let option = capabilities
+            .reasoning_option()
+            .expect("effort / thought_level 应被识别为思考选项");
+        assert_eq!(option.id, "effort");
+        assert!(option.options.iter().any(|choice| choice.value == "high"));
     }
 
     #[test]

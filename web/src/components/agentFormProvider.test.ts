@@ -106,6 +106,12 @@ describe("supportsProviderBridge", () => {
     expect(
       supportsProviderBridge("npx.cmd", [
         "-y",
+        "@agentclientprotocol/claude-agent-acp@0.115.1",
+      ]),
+    ).toBe(true);
+    expect(
+      supportsProviderBridge("npx.cmd", [
+        "-y",
         "@zed-industries/claude-code-acp",
       ]),
     ).toBe(true);

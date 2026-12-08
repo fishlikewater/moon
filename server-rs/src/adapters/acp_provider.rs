@@ -10,7 +10,8 @@
 //!   把供应商模型注册成 `moon-{providerId}/{modelId}` 并设为默认模型；
 //! - Codex ACP（`@zed-industries/codex-acp`）：`CODEX_HOME/config.toml`，
 //!   写根级 `model` / `model_provider`，密钥经 `env_key` 传递；
-//! - Claude Code ACP（`@zed-industries/claude-code-acp`）：不写配置文件，
+//! - Claude Code ACP（`@agentclientprotocol/claude-agent-acp`，兼容旧名
+//!   `claude-code-acp`）：不写配置文件，
 //!   用 `CLAUDE_CONFIG_DIR` 隔离会话目录并注入 `ANTHROPIC_*` 与 `ANTHROPIC_MODEL`。
 //!
 //! 不识别或未选择供应商模型时返回 `None`，调用方保持原有 env 注入行为。
@@ -54,6 +55,9 @@ pub struct ProviderBridgePlan {
     pub env: Vec<(String, String)>,
     /// 协议层应下发的模型 id；Kimi 为注册后的 `moon-{providerId}/{modelId}`。
     pub effective_model: Option<String>,
+    /// 模型已通过进程环境注入（Claude 的 `ANTHROPIC_MODEL`），
+    /// 协议层不再协商 `set_model`，也不产生「未宣告模型」提示。
+    pub model_via_env: bool,
     _cleanup: Cleanup,
 }
 
@@ -83,7 +87,7 @@ pub fn detect_bridge_kind(command: &str, args: &[String]) -> Option<BridgeKind> 
         .collect();
     let hits = |needle: &str| tokens.iter().any(|token| token.contains(needle));
 
-    if hits("claude-code-acp") {
+    if hits("claude-agent-acp") || hits("claude-code-acp") {
         return Some(BridgeKind::Claude);
     }
     if hits("codex-acp") {
@@ -175,7 +179,7 @@ pub fn prepare_provider_bridge(
     })?;
 
     let reasoning = requested_reasoning(config);
-    let (env, effective_model) = match kind {
+    let (env, effective_model, model_via_env) = match kind {
         BridgeKind::Kimi => {
             write_kimi_config(&home, provider, model, reasoning)?;
             (
@@ -184,6 +188,7 @@ pub fn prepare_provider_bridge(
                     home.to_string_lossy().to_string(),
                 )],
                 Some(kimi_model_id(provider.id, &model.id)),
+                false,
             )
         }
         BridgeKind::Codex => {
@@ -192,11 +197,12 @@ pub fn prepare_provider_bridge(
             if !provider.api_key.trim().is_empty() {
                 env.push((CODEX_PROVIDER_KEY_ENV.to_string(), provider.api_key.clone()));
             }
-            (env, Some(model.id.clone()))
+            (env, Some(model.id.clone()), false)
         }
         BridgeKind::Claude => (
             claude_env(&home, provider, &model.id),
             Some(model.id.clone()),
+            true,
         ),
     };
 
@@ -204,6 +210,7 @@ pub fn prepare_provider_bridge(
         kind,
         env,
         effective_model,
+        model_via_env,
         _cleanup: cleanup,
     }))
 }
@@ -441,6 +448,16 @@ mod tests {
             Some(BridgeKind::Claude)
         );
         assert_eq!(
+            detect_bridge_kind(
+                "npx.cmd",
+                &[
+                    "-y".to_string(),
+                    "@agentclientprotocol/claude-agent-acp@0.115.1".to_string()
+                ]
+            ),
+            Some(BridgeKind::Claude)
+        );
+        assert_eq!(
             detect_bridge_kind("npx", &["-y".to_string(), "some-agent".to_string()]),
             None
         );
@@ -502,6 +519,7 @@ mod tests {
         assert!(!text.contains("secret"));
         assert_eq!(env_value(&plan, CODEX_PROVIDER_KEY_ENV), Some("secret"));
         assert_eq!(plan.effective_model.as_deref(), Some("deepseek-v4.1-flash"));
+        assert!(!plan.model_via_env);
     }
 
     #[test]
@@ -520,6 +538,7 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(plan.kind, BridgeKind::Claude);
+        assert!(plan.model_via_env);
         assert_eq!(
             env_value(&plan, "ANTHROPIC_BASE_URL"),
             Some("https://opencode.ai/zen/go")

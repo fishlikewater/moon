@@ -532,7 +532,7 @@ fn isolated_session_keeps_persistent_storage() {
 }
 
 #[tokio::test]
-async fn zcode_app_server_streams_events_and_passes_additional_directories() {
+async fn zcode_app_server_streams_events_and_omits_additional_directories() {
     let _guard = crate::common::env_lock();
     let workspace = tempfile::tempdir().unwrap();
     let script = workspace.path().join("fake-app-server.js");
@@ -643,7 +643,7 @@ process.stdin.on('data', (chunk) => {
         &std::fs::read_to_string(workspace.path().join("app-server-invocation.json")).unwrap(),
     )
     .unwrap();
-    assert_eq!(invocation["params"]["additionalDirectories"][0], "E:/extra");
+    assert!(invocation["params"].get("additionalDirectories").is_none());
     assert_eq!(
         invocation["params"]["workspace"]["workspacePath"],
         workspace.path().to_string_lossy().as_ref()

@@ -38,7 +38,7 @@ async fn lists_builtin_and_unprobed_custom_harnesses() {
     assert_eq!(zcode["capabilities"]["resume"], true);
     assert_eq!(zcode["capabilities"]["nativeSystemPrompt"], false);
     assert_eq!(zcode["capabilities"]["interactiveApproval"], true);
-    assert_eq!(zcode["capabilities"]["additionalDirectories"], true);
+    assert_eq!(zcode["capabilities"]["additionalDirectories"], false);
     let codex = builtin(builtin_items, "codex");
     assert_eq!(codex["capabilities"]["nativeSystemPrompt"], true);
     assert_eq!(codex["capabilities"]["interactiveApproval"], false);

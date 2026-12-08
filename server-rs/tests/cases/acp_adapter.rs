@@ -1744,6 +1744,53 @@ async fn acp_adapter_reasoning_level_applies_to_thinking_option() {
     );
 }
 
+/// effort + thought_level 宣告形态（Claude Code ACP 新版）同样命中思考选项。
+#[tokio::test]
+async fn acp_adapter_effort_option_applies_reasoning_level() {
+    require_node();
+    let record_dir = tempfile::tempdir().unwrap();
+    let record_file = record_dir.path().join("requests.jsonl");
+    let harness = setup_fake_harness(vec![
+        "--mode".to_string(),
+        "record".to_string(),
+        "--record".to_string(),
+        record_file.to_string_lossy().to_string(),
+        "--effort-option".to_string(),
+    ])
+    .await;
+    let adapter: Arc<dyn HarnessAdapter> = Arc::new(AcpAdapter::new(
+        harness.state.custom_harness_store.clone(),
+        harness.state.api_provider_store.clone(),
+        Some(harness.custom_harness_id),
+    ));
+
+    let mut input = run_input(&harness, "effort 思考等级", None);
+    input.config = json!({ "reasoningLevel": "high" }).as_object().cloned();
+    let events = collect_events(adapter, input).await;
+    assert!(
+        final_text(&events).is_some(),
+        "effort 思考等级设置不应中断运行：{events:?}"
+    );
+    assert!(
+        !events.iter().any(|event| matches!(
+            event,
+            RunEvent::Status(text) if text.contains("未宣告模式")
+        )),
+        "effort 命中思考选项后不应出现「未宣告模式」Status：{events:?}"
+    );
+
+    let recorded = std::fs::read_to_string(&record_file).unwrap();
+    assert!(
+        recorded.contains("\"configId\":\"effort\"")
+            && recorded.contains("\"value\":\"high\""),
+        "effort 应经 set_config_option 下发：{recorded}"
+    );
+    assert!(
+        !recorded.contains("\"method\":\"session/set_mode\""),
+        "effort 不是模式，不应发送 set_mode：{recorded}"
+    );
+}
+
 /// 会话模式与思考等级相互独立：两条偏好都下发。
 #[tokio::test]
 async fn acp_adapter_session_mode_and_thinking_apply_independently() {

@@ -29,6 +29,9 @@ const hangHandshake = process.argv.includes("--hang-handshake");
 // --system-prompt：宣告 sessionCapabilities.systemPrompt，模拟支持原生
 // systemPrompt 的 agent；未加该参数时只能由 client 把系统提示并入 prompt。
 const advertiseSystemPrompt = process.argv.includes("--system-prompt");
+// --effort-option：思考选项改用 `effort` + category `thought_level`
+// （Claude Code ACP 新版宣告形态），供识别规则回归。
+const effortOption = process.argv.includes("--effort-option");
 // --echo-env KEY：每轮回复首行回显 `ENV[KEY]=<当前进程环境值>`，
 // 供 Moon 验证 spawn env 注入（供应商 BASE_URL/API_KEY）。
 const echoEnvKey = argValue("--echo-env");
@@ -110,6 +113,32 @@ const MODES = {
   ],
 };
 
+const THINKING_OPTION = effortOption
+  ? {
+      id: "effort",
+      name: "Effort",
+      category: "thought_level",
+      type: "select",
+      currentValue: "medium",
+      options: [
+        { value: "low", name: "Low" },
+        { value: "medium", name: "Medium" },
+        { value: "high", name: "High" },
+      ],
+    }
+  : {
+      id: "reasoning_effort",
+      name: "Reasoning Effort",
+      category: "thinking",
+      type: "select",
+      currentValue: "medium",
+      options: [
+        { value: "low", name: "Low" },
+        { value: "medium", name: "Medium" },
+        { value: "high", name: "High" },
+      ],
+    };
+
 const CONFIG_OPTIONS = [
   {
     id: "model",
@@ -122,18 +151,7 @@ const CONFIG_OPTIONS = [
       { value: "m2", name: "Model 2" },
     ],
   },
-  {
-    id: "reasoning_effort",
-    name: "Reasoning Effort",
-    category: "thinking",
-    type: "select",
-    currentValue: "medium",
-    options: [
-      { value: "low", name: "Low" },
-      { value: "medium", name: "Medium" },
-      { value: "high", name: "High" },
-    ],
-  },
+  THINKING_OPTION,
 ];
 
 /** 旧式 models 契约（pre-v1 agent）：无 configOptions，模型走 session/set_model。 */

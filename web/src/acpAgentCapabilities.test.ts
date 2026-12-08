@@ -92,4 +92,25 @@ describe("acpReasoningOption", () => {
     const choices = acpReasoningOption(capabilities);
     expect(choices?.map((choice) => choice.value)).toEqual(["medium"]);
   });
+
+  it("按 effort / thought_level 识别思考选项", () => {
+    const capabilities: AcpCapabilities = {
+      ...base,
+      configOptions: [
+        {
+          id: "effort",
+          name: "Effort",
+          category: "thought_level",
+          optionType: "select",
+          currentValue: "high",
+          options: [
+            { value: "low", name: "Low" },
+            { value: "high", name: "High" },
+          ],
+        },
+      ],
+    };
+    const choices = acpReasoningOption(capabilities);
+    expect(choices?.map((choice) => choice.value)).toEqual(["low", "high"]);
+  });
 });

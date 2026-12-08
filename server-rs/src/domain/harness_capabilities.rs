@@ -33,7 +33,7 @@ pub struct HarnessCapabilities {
 impl HarnessCapabilities {
     /// 内置 harness 的静态声明。
     ///
-    /// zcode 默认走 app-server：支持恢复、权限模式、模型/思考等级与附加目录，
+    /// zcode 默认走 app-server：支持恢复、权限模式、模型/思考等级，
     /// 系统提示并入 prompt；codex exec 有原生系统提示，但没有反向审批通道
     /// 与附加目录；kimi-code 适配器未实现；fake 只透传会话 id。
     pub fn for_builtin(kind: HarnessKind) -> Self {
@@ -45,7 +45,7 @@ impl HarnessCapabilities {
                 permission_modes: true,
                 model_selection: true,
                 reasoning_levels: true,
-                additional_directories: true,
+                additional_directories: false,
             },
             HarnessKind::Codex => Self {
                 resume: true,
@@ -107,7 +107,7 @@ mod tests {
                 permission_modes: true,
                 model_selection: true,
                 reasoning_levels: true,
-                additional_directories: true,
+                additional_directories: false,
             }
         );
         assert_eq!(
