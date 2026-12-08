@@ -102,9 +102,6 @@ export function ThreadPanel({
             rows={2}
           />
           <div className="thread-composer-actions">
-            <p className="thread-composer-hint">
-              话题内只有 @ 成员会得到回复
-            </p>
             <button
               type="submit"
               className="btn btn-primary btn-sm"

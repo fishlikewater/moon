@@ -79,7 +79,6 @@ function renderComposer(overrides: Partial<RoomComposerProps> = {}) {
     activeCompletionIndex: 0,
     onApplyCompletion: vi.fn(),
     uploading: false,
-    builtinModeratorName: "主持人",
     ...overrides,
   };
   render(<RoomComposer {...props} />);

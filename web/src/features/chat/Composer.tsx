@@ -205,11 +205,6 @@ export function Composer({
           </button>
         )}
       </div>
-      <div className="composer-actions">
-        <span className="composer-hint">
-          Enter 发送、Shift+Enter 换行；支持拖放或粘贴图片；无需 @ 成员。
-        </span>
-      </div>
     </form>
   );
 }

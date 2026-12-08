@@ -24,6 +24,7 @@
 @import "./pages/thread.css";
 @import "./pages/chat/live.css";
 @import "./pages/chat/summary.css";
+@import "./pages/chat/system.css";
 @import "./pages/tasks.css";
 @import "./components/details.css";
 @import "./components/timeline.css";

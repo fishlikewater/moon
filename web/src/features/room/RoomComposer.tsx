@@ -58,7 +58,6 @@ export interface RoomComposerProps {
   activeCompletionIndex: number;
   onApplyCompletion: (option: RoomCompletionOption) => void;
   uploading: boolean;
-  builtinModeratorName: string | null;
 }
 
 /** 房间输入区：附件、建议、回复、补全与发送按钮；状态与请求由 useRoomComposer 持有。 */
@@ -93,7 +92,6 @@ export function RoomComposer({
   activeCompletionIndex,
   onApplyCompletion,
   uploading,
-  builtinModeratorName,
 }: RoomComposerProps) {
   return (
   <form
@@ -308,15 +306,6 @@ export function RoomComposer({
       >
         {editingQueueJobId !== null ? "保存" : <ArrowUpIcon />}
       </button>
-    </div>
-    <div className="composer-actions">
-      <span className="composer-hint">
-        Enter 发送、Shift+Enter 换行；输入 @ 选择成员、/ 打开主持人命令；
-        补全时 ↑↓ 选择、Enter 确认、Esc 关闭。支持拖放或粘贴图片。
-        {room?.noMentionMode !== "moderator" && builtinModeratorName !== null
-          ? `需要讨论时请 @${builtinModeratorName} 说明主题。`
-          : ""}
-      </span>
     </div>
   </form>
   );

@@ -5,10 +5,16 @@
   gap: 8px;
 }
 
-.usage-range button[aria-pressed="true"] {
+.usage-range .btn[aria-pressed="true"] {
   border-color: var(--color-primary);
   background: var(--color-primary-soft);
   color: var(--color-primary-deep);
+}
+
+/* 范围按钮沿用设计系统令牌，尺寸保持紧凑。 */
+.usage-range .btn {
+  padding: 0 var(--space-3);
+  font-size: var(--text-sm);
 }
 
 .usage-totals {

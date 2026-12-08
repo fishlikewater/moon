@@ -223,6 +223,7 @@ export default function UsagePage() {
           <button
             key={option.value}
             type="button"
+            className="btn btn-secondary btn-sm"
             aria-pressed={range === option.value}
             onClick={() => setRange(option.value)}
           >
@@ -311,7 +312,7 @@ export default function UsagePage() {
               aria-label="每百万 token 价格"
             />
           </label>
-          <button type="submit" disabled={savingPrice}>
+          <button type="submit" className="btn btn-primary" disabled={savingPrice}>
             {savingPrice ? "保存中…" : "保存价格"}
           </button>
         </form>
@@ -344,6 +345,7 @@ export default function UsagePage() {
                   <td className="usage-price-actions">
                     <button
                       type="button"
+                      className="btn btn-secondary btn-sm"
                       aria-label={`编辑 ${price.modelId}`}
                       onClick={() => {
                         setPriceModel(price.modelId);
@@ -355,6 +357,7 @@ export default function UsagePage() {
                     </button>
                     <button
                       type="button"
+                      className="btn btn-ghost danger-text btn-sm"
                       aria-label={`删除 ${price.modelId}`}
                       onClick={() => void removePrice(price)}
                     >

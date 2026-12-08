@@ -38,6 +38,29 @@ function formatMessageTime(ms: number): string {
 }
 
 /**
+ * 系统消息是否按 Markdown 渲染。
+ *
+ * 只识别长度足够、且标题位于开头（允许「主持人总结：」这类短标签前缀）
+ * 或含列表结构的内容；运行失败堆栈里的 `# ...` 命令行不算标题，
+ * 短通知也不升级为 Markdown。主持人总结以「主持人总结：## 结论」形式落库。
+ */
+export function isSystemMarkdown(content: string): boolean {
+  const text = content.trim();
+  if (text.length < 80) {
+    return false;
+  }
+  if (/^(?:[^\n]{1,24}：)?\s*#{1,4}\s/.test(text)) {
+    return true;
+  }
+  return /\n\s*[-*]\s/.test(text);
+}
+
+/** 不含 Markdown、但较长或跨行的系统消息按块展示，保留换行。 */
+export function isSystemBlock(content: string): boolean {
+  return content.length > 160 || content.includes("\n");
+}
+
+/**
  * 消息卡片：最终智能体消息走 Markdown；长消息默认折叠。
  *
  * 折叠只限制可视高度，不截断 DOM，因此展开/复制都保留完整正文。
@@ -276,6 +299,12 @@ export const MessageRow = memo(function MessageRow({
       );
   const headings = collapsible ? extractHeadings(displayText) : [];
   const collapsed = collapsible && !expanded;
+  const systemRichText =
+    message.senderType === "system" && isSystemMarkdown(message.content);
+  const systemBlock =
+    message.senderType === "system" &&
+    !systemRichText &&
+    isSystemBlock(message.content);
 
   return (
     <article
@@ -292,7 +321,9 @@ export const MessageRow = memo(function MessageRow({
         isContinuation ? " is-continuation" : ""
       }${discussionKind === "judge" ? " is-judge" : ""}${
         collaborationRole === "summary" ? " is-collaboration-summary" : ""
-      }${flash ? " is-flash" : ""}`}
+      }${flash ? " is-flash" : ""}${
+        systemRichText || systemBlock ? " is-system-block" : ""
+      }`}
       onContextMenu={(event) => {
         if (messageMenuItems.length > 0) {
           messageMenu.openAt(event);
@@ -570,6 +601,17 @@ export const MessageRow = memo(function MessageRow({
                 </button>
               </div>
             )}
+          </div>
+        ) : systemRichText ? (
+          <div className="msg-content msg-markdown">
+            <Suspense
+              fallback={<p className="msg-markdown-fallback">正在渲染消息…</p>}
+            >
+              <MarkdownContent
+                text={displayText}
+                onRendered={onLayoutChange}
+              />
+            </Suspense>
           </div>
         ) : (
           <p className={message.kind === "progress" ? "msg-content msg-progress-text" : "msg-content"}>

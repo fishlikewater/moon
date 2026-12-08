@@ -94,7 +94,7 @@ afterEach(() => {
 });
 
 describe("ThreadPanel（话题检查器）", () => {
-  it("按根展示根消息与回复，并提示线程路由规则", async () => {
+  it("按根展示根消息与回复，不展示线程路由提示", async () => {
     renderPanel({
       root: message({ id: 1, threadReplyCount: 2 }),
       replies: [
@@ -116,8 +116,8 @@ describe("ThreadPanel（话题检查器）", () => {
     expect(await screen.findByText("线程回复二")).toBeTruthy();
     expect(screen.getByText("共 2 条回复")).toBeTruthy();
     expect(
-      screen.getByText("话题内只有 @ 成员会得到回复"),
-    ).toBeTruthy();
+      screen.queryByText("话题内只有 @ 成员会得到回复"),
+    ).toBeNull();
     expect(document.body.querySelectorAll(".msg")).toHaveLength(3);
   });
 

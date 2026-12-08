@@ -1,0 +1,30 @@
+/* 系统消息分层：长通知与 Markdown 总结脱离居中短通知样式。 */
+
+/* 长系统消息（运行堆栈、讨论说明）左对齐成块，保留换行。 */
+.msg-system.is-system-block {
+  align-self: stretch;
+  max-width: 100%;
+}
+
+.msg-system.is-system-block .msg-body {
+  align-items: stretch;
+}
+
+.msg-system.is-system-block .msg-content {
+  padding: var(--space-2-5) var(--space-3);
+  font-size: var(--text-sm);
+  line-height: 1.65;
+  text-align: left;
+  border-radius: var(--radius-md);
+}
+
+/* 含 Markdown 结构的系统消息按文档卡渲染，避免原始 ## / - 裸露。 */
+.msg-system .msg-content.msg-markdown {
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  font-size: var(--text-sm);
+  text-align: left;
+  background: var(--color-surface);
+  border-color: var(--color-border);
+  border-radius: var(--radius-md);
+}

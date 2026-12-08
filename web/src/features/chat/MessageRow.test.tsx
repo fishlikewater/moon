@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Agent, Message } from "@moon/shared";
-import { MessageRow } from "./MessageRow";
+import { MessageRow, isSystemBlock, isSystemMarkdown } from "./MessageRow";
 
 // Markdown 是懒加载重依赖；测试只关心行布局与操作入口。
 vi.mock("../../components/MarkdownContent", () => ({
@@ -374,5 +374,73 @@ describe("MessageRow（共享消息行）", () => {
     expect(
       streaming.container.querySelector(".run-outputs-sentinel"),
     ).toBeNull();
+  });
+});
+
+describe("MessageRow 系统消息", () => {
+  it("只把带标题/列表的长内容判定为 Markdown", () => {
+    const summary =
+      "主持人总结：## 结论\n已完成全部复核，所有证据均已归档并覆盖三个验收点，复核结论通过。\n- 证据一：全量测试通过\n- 证据二：构建成功\n- 证据三：样式门禁通过\n- 证据四：类型检查通过";
+    expect(isSystemMarkdown(summary)).toBe(true);
+
+    const runFailure = `运行失败：Provider 返回错误\n# run agent\n${"错误详情：请检查依赖安装、网络连通性与工作区权限。\n".repeat(7)}`;
+    expect(runFailure.length).toBeGreaterThan(200);
+    expect(isSystemMarkdown(runFailure)).toBe(false);
+
+    expect(
+      isSystemMarkdown("讨论已开始：评估框架。\n参与者：A、B"),
+    ).toBe(false);
+    expect(
+      isSystemMarkdown("运行失败：Provider 返回错误\n  responseBody: {error}"),
+    ).toBe(false);
+    expect(
+      isSystemBlock("讨论已开始：评估框架。\n参与者：A、B"),
+    ).toBe(true);
+    expect(isSystemBlock("讨论已结束：全员同意结束")).toBe(false);
+  });
+
+  it("Markdown 总结渲染为左对齐文档卡", () => {
+    const { container } = renderRow({
+      overrides: {
+        senderType: "system",
+        senderAgentId: null,
+        content:
+          "主持人总结：## 结论\n已完成全部复核，所有证据均已归档并覆盖三个验收点，复核结论通过。\n- 证据一：全量测试通过\n- 证据二：构建成功\n- 证据三：样式门禁通过\n- 证据四：类型检查通过",
+      },
+    });
+
+    expect(
+      container.querySelector(".msg-system.is-system-block"),
+    ).not.toBeNull();
+    expect(
+      container.querySelector(".msg-content.msg-markdown .markdown-body"),
+    ).not.toBeNull();
+    expect(
+      container.querySelector(".msg-system .msg-content:not(.msg-markdown)"),
+    ).toBeNull();
+  });
+
+  it("长纯文本系统消息保留换行并成块展示", () => {
+    const content = `智能体「评审官」运行失败：${"错误详情".repeat(40)}\n第二行\n第三行`;
+    const { container } = renderRow({
+      overrides: { senderType: "system", content },
+    });
+
+    expect(
+      container.querySelector(".msg-system.is-system-block"),
+    ).not.toBeNull();
+    expect(container.querySelector(".msg-markdown")).toBeNull();
+    expect(container.querySelector(".msg-content")?.textContent).toBe(content);
+  });
+
+  it("短系统通知保持居中气泡", () => {
+    const { container } = renderRow({
+      overrides: { senderType: "system", content: "讨论已结束：全员同意结束" },
+    });
+
+    expect(
+      container.querySelector(".msg-system.is-system-block"),
+    ).toBeNull();
+    expect(container.querySelector(".msg-markdown")).toBeNull();
   });
 });

@@ -653,7 +653,6 @@ export default function RoomPage() {
             activeCompletionIndex={composer.activeCompletionIndex}
             onApplyCompletion={composer.applyCompletion}
             uploading={composer.uploading}
-            builtinModeratorName={builtinModerator?.name ?? null}
           />
         </div>
       </div>

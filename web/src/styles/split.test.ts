@@ -31,8 +31,9 @@ const stylesDir = path.dirname(fileURLToPath(import.meta.url));
 // V5-9a 设置页新增分区导航、搜索与快捷键样式，基线随之更新。
 // V5-9b 新增分区保存状态徽标并清理旧 toast 样式，基线随之更新。
 // V5-10 新增已删消息行内恢复入口样式，基线随之更新。
+// UI 细节修复：用量页按钮接入设计系统、新增系统消息分层样式并移除输入提示，基线随之更新。
 const baselineSha256 =
-  "35404bd3cb944aff36169340a31e642b13b4e56e405fc866f9806671826bf296";
+  "5a5e57782e3bb725c19f6e23a23364a8fd51be0a6e2ee1ee6a84012554bbd218";
 
 function normalize(value: string): string {
   return value.replace(/\r\n/g, "\n");
