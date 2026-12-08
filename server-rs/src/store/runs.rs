@@ -253,6 +253,26 @@ impl RunStore {
         rows.into_iter().map(map_run_row).collect()
     }
 
+    /// 该智能体最近一次带完整检查点的运行；供交接摘要的文件段使用。
+    pub async fn latest_with_checkpoints(
+        &self,
+        room_id: i64,
+        agent_id: i64,
+    ) -> AppResult<Option<AgentRun>> {
+        let row = sqlx::query_as::<_, RunRow>(&format!(
+            "SELECT {RUN_COLUMNS} FROM agent_runs
+              WHERE room_id = ? AND agent_id = ?
+                AND checkpoint_before IS NOT NULL AND checkpoint_after IS NOT NULL
+              ORDER BY id DESC
+              LIMIT 1"
+        ))
+        .bind(room_id)
+        .bind(agent_id)
+        .fetch_optional(self.pool())
+        .await?;
+        row.map(map_run_row).transpose()
+    }
+
     pub async fn list_by_task(&self, task_id: i64) -> AppResult<Vec<AgentRun>> {
         let rows = sqlx::query_as::<_, RunRow>(&format!(
             "SELECT {RUN_COLUMNS} FROM agent_runs WHERE task_id = ? ORDER BY id"

@@ -198,6 +198,7 @@ impl SessionService {
                 agent_id: agent.id,
                 harness: agent.harness,
                 thread_root_id,
+                handover_from_harness: None,
             })
             .await?;
         // 智能体切换 harness 后旧会话 ID 无法被新适配器续接：归档旧记录，
@@ -228,6 +229,7 @@ impl SessionService {
                 last_context_message_id: current.last_context_message_id,
                 system_prompt_hash: current.system_prompt_hash,
             },
+            handover_from_harness: current.handover_from_harness,
         }))
     }
 
@@ -366,6 +368,7 @@ impl SessionService {
                 agent_id: agent.id,
                 harness: agent.harness,
                 thread_root_id: stale.thread_root_id,
+                handover_from_harness: Some(stale.harness),
             })
             .await
     }

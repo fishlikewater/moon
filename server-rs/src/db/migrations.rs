@@ -11,7 +11,7 @@ use sqlx::{Row, SqlitePool, Transaction};
 
 use crate::error::AppResult;
 
-pub const LATEST_VERSION: i64 = 51;
+pub const LATEST_VERSION: i64 = 52;
 
 enum Step {
     /// 一段可包含多条语句的 DDL/DML。
@@ -632,6 +632,15 @@ const MIGRATIONS: &[Migration] = &[
         // v51：消息删除审计；软删前正文入审计表，恢复时取最新一条回填。
         version: 51,
         steps: &[Step::Sql(V51_MESSAGE_DELETIONS)],
+    },
+    Migration {
+        // v52：会话来源 harness；切换后重建的会话记录旧 harness，供首轮交接摘要使用。
+        version: 52,
+        steps: &[Step::AddColumn {
+            table: "agent_sessions",
+            column: "handover_from_harness",
+            definition: "TEXT",
+        }],
     },
 ];
 

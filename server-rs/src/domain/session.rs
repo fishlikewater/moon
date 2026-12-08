@@ -49,6 +49,8 @@ pub struct StoredAgentSession {
     pub last_context_message_id: i64,
     /// 已成功投递的 system prompt hash；新会话为 None。
     pub system_prompt_hash: Option<String>,
+    /// 切换 harness 后重建的新会话记录旧 harness；普通会话为 None。
+    pub handover_from_harness: Option<HarnessKind>,
 }
 
 impl StoredAgentSession {
@@ -123,4 +125,6 @@ pub struct RunSessionContext {
 pub struct ResolvedRunSession {
     pub id: i64,
     pub context: RunSessionContext,
+    /// 该会话由哪个 harness 切换而来；None 表示普通会话或已建立 harness 会话。
+    pub handover_from_harness: Option<HarnessKind>,
 }

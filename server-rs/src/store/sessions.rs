@@ -31,6 +31,8 @@ pub struct CreateAgentSessionInput {
     pub harness: HarnessKind,
     /// 话题根消息；主线会话为 None。
     pub thread_root_id: Option<i64>,
+    /// 切换 harness 后重建时记录旧 harness；普通创建为 None。
+    pub handover_from_harness: Option<HarnessKind>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -69,7 +71,8 @@ impl SessionStore {
         let row = sqlx::query_as::<_, SessionRow>(
             "SELECT id, room_id, agent_id, harness, harness_session_id, status,
                     storage_dir, created_at, last_used_at, last_run_id,
-                    last_context_message_id, system_prompt_hash, thread_root_id
+                    last_context_message_id, system_prompt_hash, thread_root_id,
+                    handover_from_harness
                FROM agent_sessions
               WHERE room_id = ? AND agent_id = ? AND status = 'active'
                 AND thread_root_id IS ?",
@@ -111,8 +114,8 @@ impl SessionStore {
             "INSERT INTO agent_sessions
                (room_id, agent_id, harness, harness_session_id, status,
                 storage_dir, created_at, last_used_at, last_run_id,
-                last_context_message_id, thread_root_id)
-             VALUES (?, ?, ?, NULL, 'active', ?, ?, NULL, NULL, 0, ?)",
+                last_context_message_id, thread_root_id, handover_from_harness)
+             VALUES (?, ?, ?, NULL, 'active', ?, ?, NULL, NULL, 0, ?, ?)",
         )
         .bind(input.room_id)
         .bind(input.agent_id)
@@ -120,6 +123,7 @@ impl SessionStore {
         .bind(&storage_dir)
         .bind(created_at)
         .bind(input.thread_root_id)
+        .bind(input.handover_from_harness.map(HarnessKind::as_str))
         .execute(self.pool())
         .await;
 
@@ -138,6 +142,7 @@ impl SessionStore {
                 thread_root_id: input.thread_root_id,
                 last_context_message_id: 0,
                 system_prompt_hash: None,
+                handover_from_harness: input.handover_from_harness,
             }),
             Err(error) => {
                 if let sqlx::Error::Database(db_error) = &error {
@@ -239,7 +244,8 @@ impl SessionStore {
         let row = sqlx::query_as::<_, SessionRow>(
             "SELECT id, room_id, agent_id, harness, harness_session_id, status,
                     storage_dir, created_at, last_used_at, last_run_id,
-                    last_context_message_id, system_prompt_hash, thread_root_id
+                    last_context_message_id, system_prompt_hash, thread_root_id,
+                    handover_from_harness
                FROM agent_sessions WHERE id = ?",
         )
         .bind(id)
@@ -273,7 +279,8 @@ impl SessionStore {
         let rows = sqlx::query_as::<_, SessionRow>(
             "SELECT id, room_id, agent_id, harness, harness_session_id, status,
                     storage_dir, created_at, last_used_at, last_run_id,
-                    last_context_message_id, system_prompt_hash, thread_root_id
+                    last_context_message_id, system_prompt_hash, thread_root_id,
+                    handover_from_harness
                FROM agent_sessions
               WHERE room_id = ?
               ORDER BY id DESC",
@@ -314,6 +321,7 @@ struct SessionRow {
     last_context_message_id: i64,
     system_prompt_hash: Option<String>,
     thread_root_id: Option<i64>,
+    handover_from_harness: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -360,6 +368,14 @@ fn map_session_row(row: SessionRow) -> AppResult<StoredAgentSession> {
     let harness = HarnessKind::parse(&row.harness).map_err(|_| {
         AppError::internal(format!("agent_sessions.harness 非法：{}", row.harness))
     })?;
+    let handover_from_harness = match row.handover_from_harness.as_deref() {
+        None => None,
+        Some(value) => Some(HarnessKind::parse(value).map_err(|_| {
+            AppError::internal(format!(
+                "agent_sessions.handover_from_harness 非法：{value}"
+            ))
+        })?),
+    };
     Ok(StoredAgentSession {
         id: row.id,
         room_id: row.room_id,
@@ -378,6 +394,7 @@ fn map_session_row(row: SessionRow) -> AppResult<StoredAgentSession> {
         thread_root_id: row.thread_root_id,
         last_context_message_id: row.last_context_message_id,
         system_prompt_hash: row.system_prompt_hash,
+        handover_from_harness,
     })
 }
 

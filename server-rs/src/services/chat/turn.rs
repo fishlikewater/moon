@@ -78,6 +78,38 @@ impl ChatService {
         let skill_index =
             crate::services::skills::room_skill_index(&self.rooms, room.id, agent.skills.as_deref())
                 .await;
+        // 仅在切换 harness 后的首个 bootstrap 注入交接摘要；普通首次、
+        // 已建立 harness 会话、外部自带上下文与主持人聊天都不注入。
+        let should_handover = run_session.as_ref().is_some_and(|session| {
+            handover::should_inject_handover(
+                session.handover_from_harness,
+                session.context.harness_session_id.is_some(),
+                options,
+            )
+        });
+        let handover = if should_handover {
+            let from = run_session
+                .as_ref()
+                .and_then(|session| session.handover_from_harness)
+                .expect("guarded by should_handover");
+            match self
+                .build_handover_summary(&room, agent, options.thread_root_id, from)
+                .await
+            {
+                Ok(summary) => Some(summary),
+                Err(error) => {
+                    tracing::warn!(
+                        room_id,
+                        agent_id = agent.id,
+                        error = %error,
+                        "handover summary build failed; running without it"
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
         let prompt = if options.replay_prompt {
             instruction.to_string()
         } else {
@@ -89,6 +121,7 @@ impl ChatService {
                 instruction,
                 &skill_index,
                 options,
+                handover.as_deref(),
             )
             .await?
         };

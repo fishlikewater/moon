@@ -204,7 +204,7 @@ impl ChatService {
         })
     }
 
-    /// 构建运行提示词：更早未读摘要 + 技能索引 + 房间最近对话 + 当前指令。
+    /// 构建运行提示词：交接摘要 + 更早未读摘要 + 技能索引 + 房间最近对话 + 当前指令。
     pub(super) async fn build_prompt(
         &self,
         room: &Room,
@@ -214,12 +214,20 @@ impl ChatService {
         instruction: &str,
         skill_index: &str,
         options: &RunAgentOptions,
+        handover: Option<&str>,
     ) -> AppResult<String> {
         let members = self.rooms.list_members(room.id).await?;
         // 信封每轮重新生成：成员/房间变化只影响下一轮，不进入 system prompt。
         let envelope =
             build_context_envelope(room, agent, &members, history, !options.skip_room_context);
         let envelope_chars = envelope.chars().count();
+        // 摘要作为固定段紧跟信封；skip_room_context 与主持人路径不注入。
+        let handover = if options.skip_room_context || options.moderator_chat {
+            None
+        } else {
+            handover
+        };
+        let handover_chars = handover.map_or(0, |value| value.chars().count());
 
         // 更早未读摘要先于最近窗口构建；摘要最多占用可用预算的一半，
         // 预算同时扣除技能索引、信封与当前指令，避免低预算下摘要本身超限。
@@ -230,7 +238,9 @@ impl ChatService {
             usize::try_from(settings.context_budget_chars).unwrap_or(0);
         let digest_budget = DIGEST_MAX_CHARS.min(
             available_budget
-                .saturating_sub(instruction_chars + skill_index_chars + envelope_chars)
+                .saturating_sub(
+                    instruction_chars + skill_index_chars + envelope_chars + handover_chars,
+                )
                 / 2,
         );
         let preamble = if options.skip_room_context {
@@ -274,13 +284,17 @@ impl ChatService {
             settings.context_budget_chars,
         );
         compaction.budget_chars = compaction.budget_chars.saturating_sub(
-            instruction_chars + preamble_chars + skill_index_chars + envelope_chars,
+            instruction_chars + preamble_chars + skill_index_chars + envelope_chars + handover_chars,
         );
         let context = self
             .build_history_transcript(room, history, &compaction)
             .await?;
 
         let mut lines = vec![envelope, String::new()];
+        if let Some(handover) = handover {
+            lines.push(handover.to_string());
+            lines.push(String::new());
+        }
         if let Some(preamble) = &preamble {
             lines.push(preamble.clone());
             lines.push(String::new());
@@ -398,12 +412,26 @@ impl ChatService {
 
         // 预览不创建会话：有 active 会话时按其水位取增量；没有（或 harness
         // 已变化）时按首次运行的 bootstrap 计算，和真实运行保持一致。
-        let session_state = if session_reused {
-            let active = match &self.session_service {
+        let active_session = if session_reused {
+            match &self.session_service {
                 Some(service) => service.active_session(room_id, agent.id).await?,
                 None => None,
-            };
-            let active = active.filter(|session| session.harness == agent.harness);
+            }
+        } else {
+            None
+        };
+        // harness 已变化时预览模拟切换后的新会话：来源取当前 active 会话。
+        let handover_from = active_session.as_ref().and_then(|session| {
+            if session.harness != agent.harness {
+                Some(session.harness)
+            } else if session.harness_session_id.is_none() {
+                session.handover_from_harness
+            } else {
+                None
+            }
+        });
+        let session_state = if session_reused {
+            let active = active_session.filter(|session| session.harness == agent.harness);
             Some(match active {
                 Some(session) => SessionHistoryState {
                     session_id: None,
@@ -436,9 +464,22 @@ impl ChatService {
         )
         .await;
         let skill_index_chars = skill_index.chars().count();
+        let handover = match handover_from {
+            Some(from) => match self
+                .build_handover_summary(&room, &agent, None, from)
+                .await
+            {
+                Ok(summary) => Some(summary),
+                Err(_) => None,
+            },
+            None => None,
+        };
+        let handover_chars = handover.as_ref().map_or(0, |value| value.chars().count());
         let digest_budget = DIGEST_MAX_CHARS.min(
             available_budget
-                .saturating_sub(instruction_chars + skill_index_chars + envelope_chars)
+                .saturating_sub(
+                    instruction_chars + skill_index_chars + envelope_chars + handover_chars,
+                )
                 / 2,
         );
         let preamble = self
@@ -455,7 +496,7 @@ impl ChatService {
             settings.context_budget_chars,
         );
         compaction.budget_chars = compaction.budget_chars.saturating_sub(
-            instruction_chars + preamble_chars + skill_index_chars + envelope_chars,
+            instruction_chars + preamble_chars + skill_index_chars + envelope_chars + handover_chars,
         );
         let context = self
             .build_history_transcript(&room, &loaded.recent, &compaction)
@@ -467,8 +508,8 @@ impl ChatService {
         } else {
             context.effective_chars + preamble_chars
         };
-        // 技能索引与信封作为提示词固定段存在，即使无历史也占用预算。
-        effective_chars += skill_index_chars + envelope_chars;
+        // 技能索引、信封与交接摘要作为提示词固定段存在，即使无历史也占用预算。
+        effective_chars += skill_index_chars + envelope_chars + handover_chars;
         Ok(ContextPreview {
             enabled: settings.context_compression_enabled,
             budget_chars: settings.context_budget_chars,

@@ -1,11 +1,17 @@
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::common::{
-    builtin_moderator_id, create_agent, create_room, delete, enable_reuse, get, post_empty, put,
-    setup,
+    builtin_moderator_id, create_agent, create_room, delete, enable_reuse, get, post, post_empty,
+    put, setup, setup_with_adapter, wait_for_runs,
 };
-use moon_server::domain::agent::Agent;
+use moon_server::adapters::{AdapterFactory, EventStream, HarnessAdapter};
+use moon_server::domain::agent::{Agent, HarnessKind};
+use moon_server::domain::run_event::{RunEvent, RunInput};
+use moon_server::domain::task::{TaskPriority, TaskStatus};
+use moon_server::error::AppError;
+use moon_server::store::tasks::CreateTaskInput;
+use moon_server::store::TaskStore;
 use serde_json::json;
 use axum::http::StatusCode;
 
@@ -242,6 +248,26 @@ async fn switching_harness_archives_old_session_and_creates_new_one() {
         .unwrap();
 
     assert_ne!(first.id, second.id);
+    assert_eq!(
+        first.handover_from_harness, None,
+        "普通首次会话不记录来源 harness"
+    );
+    assert_eq!(
+        second.handover_from_harness,
+        Some(HarnessKind::Fake),
+        "切换后新会话记录旧 harness"
+    );
+    // 同一 harness 的活动会话保持原样，不重建。
+    let again = app
+        .state
+        .session_service
+        .resolve_run_session(room_id, &zcode_agent)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(again.id, second.id);
+    assert_eq!(again.handover_from_harness, Some(HarnessKind::Fake));
+
     let sessions = get(&app, &format!("/api/rooms/{room_id}/sessions")).await;
     let items = sessions.body["sessions"].as_array().unwrap();
     assert_eq!(items.len(), 2);
@@ -403,4 +429,154 @@ async fn sessions_overview_lists_all_rooms_with_names_and_order() {
     let remaining = after_delete.body.as_array().unwrap();
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0]["id"], second.id);
+}
+
+/// 捕获每次运行输入的适配器；用于断言 bootstrap prompt。
+struct PromptRecordingAdapter {
+    inputs: Arc<Mutex<Vec<RunInput>>>,
+}
+
+impl HarnessAdapter for PromptRecordingAdapter {
+    fn kind(&self) -> HarnessKind {
+        HarnessKind::Fake
+    }
+
+    fn run(&self, input: RunInput) -> EventStream {
+        self.inputs.lock().unwrap().push(input);
+        Box::pin(tokio_stream::iter(
+            vec![Ok::<_, AppError>(RunEvent::Final("收到".to_string()))].into_iter(),
+        ))
+    }
+}
+
+fn prompt_recording_factory() -> (AdapterFactory, Arc<Mutex<Vec<RunInput>>>) {
+    let inputs = Arc::new(Mutex::new(Vec::new()));
+    let captured = inputs.clone();
+    let factory: AdapterFactory = Arc::new(move |_agent: &Agent| {
+        Ok(Arc::new(PromptRecordingAdapter {
+            inputs: captured.clone(),
+        }))
+    });
+    (factory, inputs)
+}
+
+#[tokio::test]
+async fn harness_switch_injects_handover_into_bootstrap_prompt() {
+    let (factory, inputs) = prompt_recording_factory();
+    let app = setup_with_adapter(Some(factory)).await;
+    let agent = create_agent(&app, "交接成员").await;
+    let agent_id = agent["id"].as_i64().unwrap();
+    let room = create_room(&app, "交接房间", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+    enable_reuse(&app, room_id, agent_id).await;
+
+    // 直接落库任务，供摘要的任务段使用。
+    let tasks = TaskStore::new(app.state.db.clone());
+    for (title, status) in [
+        ("交接已完成", TaskStatus::Done),
+        ("交接未决", TaskStatus::InProgress),
+    ] {
+        tasks
+            .create(CreateTaskInput {
+                room_id,
+                title: title.to_string(),
+                description: String::new(),
+                status,
+                priority: TaskPriority::Normal,
+                assignee_agent_id: None,
+                due_at: None,
+                scheduled_at: None,
+                plan: None,
+                created_by_agent_id: None,
+                source: None,
+            })
+            .await
+            .unwrap();
+    }
+
+    // 首次运行：普通新会话不注入摘要。
+    let response = post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@交接成员 第一轮指令" }),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::ACCEPTED, "{:?}", response.body);
+    wait_for_runs(&app, room_id, 1).await;
+    {
+        let captured = inputs.lock().unwrap();
+        assert_eq!(captured.len(), 1);
+        assert!(
+            !captured[0].prompt.contains("【交接摘要】"),
+            "首次会话不应注入交接摘要：{}",
+            captured[0].prompt
+        );
+    }
+
+    // 切换 harness 后首次运行：归档旧会话并在新会话 bootstrap 注入摘要。
+    let patched = crate::common::patch(
+        &app,
+        &format!("/api/agents/{agent_id}"),
+        json!({ "harness": "zcode" }),
+    )
+    .await;
+    assert_eq!(patched.status, StatusCode::OK, "{:?}", patched.body);
+    let response = post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@交接成员 第二轮指令" }),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::ACCEPTED, "{:?}", response.body);
+    wait_for_runs(&app, room_id, 2).await;
+    let prompt = {
+        let captured = inputs.lock().unwrap();
+        assert_eq!(captured.len(), 2);
+        captured[1].prompt.clone()
+    };
+    assert!(prompt.contains("【交接摘要】"), "{prompt}");
+    assert!(prompt.contains("harness「fake」切换到「zcode」"), "{prompt}");
+    let envelope_at = prompt.find("【房间上下文】").expect("信封段");
+    let handover_at = prompt.find("【交接摘要】").expect("交接摘要段");
+    assert!(
+        envelope_at < handover_at,
+        "交接摘要必须位于房间上下文信封之后：{prompt}"
+    );
+    assert!(prompt.contains("第一轮指令"), "目标段应包含此前用户指令：{prompt}");
+    assert!(prompt.contains("已完成任务"), "{prompt}");
+    assert!(prompt.contains("交接已完成"), "{prompt}");
+    assert!(prompt.contains("未决任务"), "{prompt}");
+    assert!(prompt.contains("交接未决"), "{prompt}");
+
+    // 模拟新 harness 已建立会话：后续运行不再注入。
+    let active_session_id: i64 = sqlx::query_scalar(
+        "SELECT id FROM agent_sessions
+          WHERE room_id = ? AND agent_id = ? AND status = 'active'",
+    )
+    .bind(room_id)
+    .bind(agent_id)
+    .fetch_one(app.state.db.pool())
+    .await
+    .unwrap();
+    sqlx::query("UPDATE agent_sessions SET harness_session_id = 'sess_test' WHERE id = ?")
+        .bind(active_session_id)
+        .execute(app.state.db.pool())
+        .await
+        .unwrap();
+
+    let response = post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@交接成员 第三轮指令" }),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::ACCEPTED, "{:?}", response.body);
+    wait_for_runs(&app, room_id, 3).await;
+    let captured = inputs.lock().unwrap();
+    assert_eq!(captured.len(), 3);
+    assert!(
+        !captured[2].prompt.contains("【交接摘要】"),
+        "已建立 harness 会话后不再注入：{}",
+        captured[2].prompt
+    );
 }

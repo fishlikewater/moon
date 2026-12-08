@@ -1668,3 +1668,60 @@ async fn v51_creates_message_deletions_with_cascade() {
     assert_eq!(restored, 1, "升级后必须重建 message_deletions");
     db.close().await;
 }
+
+/// v52：会话来源 harness 列；新库默认 NULL，旧库升级可重放。
+#[tokio::test]
+async fn v52_adds_handover_from_harness_column() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("handover.db");
+    let db = Db::open(&path).await.unwrap();
+
+    let columns: Vec<String> = sqlx::query("PRAGMA table_info(agent_sessions)")
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String, _>("name"))
+        .collect();
+    assert!(
+        columns.contains(&"handover_from_harness".to_string()),
+        "v52 缺少 handover_from_harness：{columns:?}"
+    );
+
+    sqlx::raw_sql(
+        "INSERT INTO agents (id, name, persona, harness, created_at)
+         VALUES (1, '交接助手', '人设', 'fake', 1);
+         INSERT INTO rooms (id, name, workspace_dir, created_at)
+         VALUES (1, '交接房', '.', 1);
+         INSERT INTO agent_sessions
+           (id, room_id, agent_id, harness, status, storage_dir, created_at,
+            last_context_message_id)
+         VALUES (1, 1, 1, 'fake', 'active', 'room-1/agent-1/s-1', 1, 0);",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    let default_value: Option<String> =
+        sqlx::query_scalar("SELECT handover_from_harness FROM agent_sessions WHERE id = 1")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(default_value, None, "未指定来源时该列为 NULL");
+
+    // 回退版本号模拟旧库升级；重开必须保留列与既有数据。
+    sqlx::raw_sql("PRAGMA user_version = 51;")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    db.close().await;
+
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+    let kept: Option<String> =
+        sqlx::query_scalar("SELECT handover_from_harness FROM agent_sessions WHERE id = 1")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(kept, None);
+    db.close().await;
+}
