@@ -296,6 +296,7 @@ export default function UsagePage() {
           <label>
             模型 id
             <input
+              className="input"
               value={priceModel}
               onChange={(event) => setPriceModel(event.target.value)}
               placeholder="例如 agnes/agnes-3.0-flash"
@@ -305,6 +306,7 @@ export default function UsagePage() {
           <label>
             每百万 token 价格（USD）
             <input
+              className="input"
               value={priceValue}
               onChange={(event) => setPriceValue(event.target.value)}
               placeholder="0.15"
