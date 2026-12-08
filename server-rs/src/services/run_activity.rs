@@ -129,7 +129,14 @@ pub fn merge_activities(
     for activity in live {
         by_seq.insert(activity.seq, activity);
     }
-    by_seq.into_values().collect()
+    let mut merged: Vec<RunActivity> = by_seq.into_values().collect();
+    // 落库偶发失败时，持久化快照可能仍含内存已淘汰的旧条目；合并后按
+    // 上限保留最新 seq，保证读取结果与「单次运行最多 300 条」一致。
+    if merged.len() > RUN_ACTIVITY_LIMIT {
+        let excess = merged.len() - RUN_ACTIVITY_LIMIT;
+        merged.drain(0..excess);
+    }
+    merged
 }
 
 /// 删除早于保留期的活动；返回删除行数。
@@ -287,5 +294,19 @@ mod tests {
             vec![1, 2, 3]
         );
         assert_eq!(merged[1].title, "最新");
+    }
+
+    /// 持久化落后一条时（如末条落库失败），合并不能把内存已淘汰的旧条目
+    /// 带回来：读取仍须保留最新 300 条。
+    #[test]
+    fn merge_caps_to_latest_limit() {
+        let limit = RUN_ACTIVITY_LIMIT as i64;
+        let persisted: Vec<RunActivity> = (1..=limit).map(|seq| activity(seq, "持久")).collect();
+        let live: Vec<RunActivity> = (2..=limit + 1).map(|seq| activity(seq, "内存")).collect();
+        let merged = merge_activities(persisted, live);
+        assert_eq!(merged.len(), RUN_ACTIVITY_LIMIT);
+        assert_eq!(merged.first().unwrap().seq, 2);
+        assert_eq!(merged.last().unwrap().seq, limit + 1);
+        assert!(merged.iter().all(|item| item.title == "内存"));
     }
 }

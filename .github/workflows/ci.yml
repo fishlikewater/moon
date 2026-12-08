@@ -96,6 +96,8 @@ jobs:
           cargo test --manifest-path server-rs/Cargo.toml --no-fail-fast 2>&1 | Tee-Object -FilePath rust-test.log
           $status = $LASTEXITCODE
           if ($status -ne 0) {
+            # 注解可能包含中文断言文本；显式按 UTF-8 输出，避免 runner 代码页乱码。
+            [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
             # 失败测试名写进注解：注解在匿名访问的 run 页面可见，
             # 而日志与 job summary 都需要登录。
             $failed = Select-String -Path rust-test.log -Pattern '^test .+ \.\.\. FAILED$' |
@@ -109,6 +111,14 @@ jobs:
             $message = if ($failed) { $failed -join '; ' } else { 'no individual test lines captured; see job summary' }
             $message = $message.Replace('%', '%25').Replace("`r", '')
             Write-Host "::error title=Rust test failures::$message"
+
+            $details = Select-String -Path rust-test.log -Pattern 'panicked at','assertion .* failed','^  left:','^ right:' |
+              ForEach-Object { $_.Line.Trim() } |
+              Select-Object -First 8
+            if ($details) {
+              $detailMessage = ($details -join ' | ').Replace('%', '%25').Replace("`r", '')
+              Write-Host "::error title=Rust panic details::$detailMessage"
+            }
 
             "### Rust 测试失败清单（Windows）" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
             '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
@@ -168,6 +178,14 @@ jobs:
             fi
             failed=${failed//'%'/'%25'}
             printf '::error title=Rust test failures::%s\n' "$failed"
+
+            details=$(grep -E 'panicked at|assertion .* failed|^  left:|^ right:' rust-test.log |
+              sed -E 's/^[[:space:]]+//' | head -8 |
+              awk 'NR == 1 { line = $0; next } { line = line " | " $0 } END { print line }')
+            if [ -n "$details" ]; then
+              details=${details//'%'/'%25'}
+              printf '::error title=Rust panic details::%s\n' "$details"
+            fi
 
             {
               echo "### Rust 测试失败清单（Unix）"

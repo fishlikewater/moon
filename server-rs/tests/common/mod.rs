@@ -184,8 +184,11 @@ pub async fn wait_for_agent_reply(app: &TestApp, room_id: i64) -> Vec<Value> {
 }
 
 /// 轮询运行列表直到至少 `expected` 条且全部进入终态。
+///
+/// 窗口取 30 秒：301 条活动的运行要串行提交 301 次事务，CI 共享 runner
+/// 在高并发测试下可能超过 5 秒。
 pub async fn wait_for_runs(app: &TestApp, room_id: i64, expected: usize) -> Vec<Value> {
-    for _ in 0..250 {
+    for _ in 0..1500 {
         let response = get(app, &format!("/api/rooms/{room_id}/runs")).await;
         assert_eq!(response.status, StatusCode::OK);
         let runs = response.body.as_array().unwrap().clone();
