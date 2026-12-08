@@ -66,7 +66,12 @@ impl ChatService {
             } else {
                 self.agent_profiles.load(agent.id).await?
             };
-            Some(compose_system_prompt(&room, agent, &profile))
+            let memories = if agent.builtin_role.is_some() {
+                Vec::new()
+            } else {
+                self.agent_memories.active_for_prompt(agent.id).await?
+            };
+            Some(compose_system_prompt(&room, agent, &profile, &memories))
         };
         let system_prompt_hash = system_prompt.as_deref().map(hash_text);
         let system_prompt_delivered = match (&system_prompt_hash, session_state.as_ref()) {

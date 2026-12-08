@@ -1,6 +1,7 @@
 //! 数据访问层：SQL 与事务边界集中在此，service 层不直接拼 SQL。
 
 pub mod agents;
+pub mod agent_memories;
 pub mod api_providers;
 pub mod attachments;
 pub mod collaborations;
@@ -27,6 +28,7 @@ pub mod workflow_triggers;
 pub mod workflows;
 
 pub use agents::AgentStore;
+pub use agent_memories::AgentMemoryStore;
 pub use api_providers::ApiProviderStore;
 pub use attachments::AttachmentStore;
 pub use collaborations::CollaborationStore;

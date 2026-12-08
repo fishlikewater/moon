@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::domain::agent::Agent;
+use crate::domain::memory::AgentMemoryEntry;
 use crate::domain::room::Room;
 use crate::error::{AppError, AppResult, ErrorCode};
 
@@ -156,7 +157,12 @@ impl AgentProfileService {
 }
 
 /// 组合 system prompt：无 profile 时与既有身份/人设文本逐字一致。
-pub fn compose_system_prompt(room: &Room, agent: &Agent, profile: &AgentProfile) -> String {
+pub fn compose_system_prompt(
+    room: &Room,
+    agent: &Agent,
+    profile: &AgentProfile,
+    memories: &[AgentMemoryEntry],
+) -> String {
     let base = base_system_prompt(room, agent);
     if agent.builtin_role.is_some() {
         return base;
@@ -170,6 +176,21 @@ pub fn compose_system_prompt(room: &Room, agent: &Agent, profile: &AgentProfile)
     if !profile.memory.content.trim().is_empty() {
         composed.push_str("\n\n## 长期记忆\n");
         composed.push_str(&profile.memory.content);
+    }
+    let entries: Vec<&str> = memories
+        .iter()
+        .map(|entry| entry.content.trim())
+        .filter(|content| !content.is_empty())
+        .collect();
+    if !entries.is_empty() {
+        composed.push_str("\n\n## 受控记忆\n");
+        for (index, content) in entries.iter().enumerate() {
+            if index > 0 {
+                composed.push('\n');
+            }
+            composed.push_str("- ");
+            composed.push_str(content);
+        }
     }
     truncate_composed(composed)
 }
@@ -329,12 +350,77 @@ mod tests {
         format!("你是房间「{room_name}」中的智能体「{agent_name}」。\n人设：{persona}")
     }
 
+    fn memory_entry(id: i64, content: &str) -> AgentMemoryEntry {
+        AgentMemoryEntry {
+            id,
+            agent_id: 1,
+            content: content.to_string(),
+            source: "api".to_string(),
+            run_id: None,
+            created_by: None,
+            created_at: 1,
+            revoked_at: None,
+            revoke_reason: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn controlled_memory_appends_section_after_profile_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = AgentProfileService::new(dir.path().join("sessions"));
+        service
+            .save(1, None, Some("人工记忆".into()))
+            .await
+            .unwrap();
+        let profile = service.load(1).await.unwrap();
+        let composed = compose_system_prompt(
+            &room("书房"),
+            &agent(1, "管家", "管家的人设"),
+            &profile,
+            &[memory_entry(1, "受控一"), memory_entry(2, "受控二")],
+        );
+
+        let memory_at = composed.find("## 长期记忆").expect("memory heading");
+        let controlled_at = composed.find("## 受控记忆").expect("controlled heading");
+        assert!(memory_at < controlled_at);
+        assert!(composed.contains("- 受控一\n- 受控二"));
+    }
+
+    #[tokio::test]
+    async fn controlled_memory_skips_blank_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = AgentProfileService::new(dir.path().join("sessions"));
+        let profile = service.empty(1);
+        let composed = compose_system_prompt(
+            &room("书房"),
+            &agent(1, "管家", "管家的人设"),
+            &profile,
+            &[memory_entry(1, "   ")],
+        );
+        assert_eq!(composed, base_prompt("书房", "管家", "管家的人设"));
+        assert!(!composed.contains("## 受控记忆"));
+    }
+
+    #[tokio::test]
+    async fn controlled_memory_does_not_apply_to_builtin_agent() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = AgentProfileService::new(dir.path().join("sessions"));
+        let profile = service.empty(9);
+        let composed = compose_system_prompt(
+            &room("书房"),
+            &builtin_agent(9, "主持人"),
+            &profile,
+            &[memory_entry(1, "主持人不应看到")],
+        );
+        assert_eq!(composed, base_prompt("书房", "主持人", "主持人的人设"));
+    }
+
     #[tokio::test]
     async fn missing_files_keep_original_prompt() {
         let dir = tempfile::tempdir().unwrap();
         let service = AgentProfileService::new(dir.path().join("sessions"));
         let profile = service.load(1).await.unwrap();
-        let composed = compose_system_prompt(&room("书房"), &agent(1, "管家", "管家的人设"), &profile);
+        let composed = compose_system_prompt(&room("书房"), &agent(1, "管家", "管家的人设"), &profile, &[]);
         assert_eq!(composed, base_prompt("书房", "管家", "管家的人设"));
     }
 
@@ -348,7 +434,7 @@ mod tests {
             .unwrap();
 
         let profile = service.load(1).await.unwrap();
-        let composed = compose_system_prompt(&room("书房"), &agent(1, "管家", "管家的人设"), &profile);
+        let composed = compose_system_prompt(&room("书房"), &agent(1, "管家", "管家的人设"), &profile, &[]);
         let base = base_prompt("书房", "管家", "管家的人设");
         assert!(composed.starts_with(&base));
         let rules_at = composed.find("## 工作方法").expect("rules heading");
@@ -389,6 +475,7 @@ mod tests {
             &room("书房"),
             &agent(1, "管家", &long_persona),
             &profile,
+            &[],
         );
         assert_eq!(
             composed.chars().count(),
@@ -407,7 +494,7 @@ mod tests {
             .unwrap();
 
         let profile = service.load(9).await.unwrap();
-        let composed = compose_system_prompt(&room("书房"), &builtin_agent(9, "主持人"), &profile);
+        let composed = compose_system_prompt(&room("书房"), &builtin_agent(9, "主持人"), &profile, &[]);
         assert_eq!(composed, base_prompt("书房", "主持人", "主持人的人设"));
     }
 

@@ -115,6 +115,72 @@ pub fn tools() -> Vec<Value> {
                 "required": ["roomId", "content"],
             },
         }),
+        json!({
+            "name": "moon_list_memories",
+            "description": "列出指定智能体的受控记忆条目；默认只返回未撤销项",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "agentId": {
+                        "type": "integer",
+                        "description": "智能体 ID",
+                    },
+                    "includeRevoked": {
+                        "type": "boolean",
+                        "description": "为 true 时包含已撤销条目",
+                    },
+                },
+                "required": ["agentId"],
+            },
+        }),
+        json!({
+            "name": "moon_add_memory",
+            "description": "为智能体追加一条受控记忆；下一轮运行生效，不修改当前运行",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "agentId": {
+                        "type": "integer",
+                        "description": "智能体 ID",
+                    },
+                    "content": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000,
+                        "description": "记忆内容（最多 2,000 字符）",
+                    },
+                    "runId": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "可选的来源运行 ID",
+                    },
+                },
+                "required": ["agentId", "content"],
+            },
+        }),
+        json!({
+            "name": "moon_revoke_memory",
+            "description": "撤销一条受控记忆并保留审计；重复撤销幂等",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "agentId": {
+                        "type": "integer",
+                        "description": "智能体 ID",
+                    },
+                    "entryId": {
+                        "type": "integer",
+                        "description": "记忆条目 ID",
+                    },
+                    "reason": {
+                        "type": "string",
+                        "maxLength": 500,
+                        "description": "可选的撤销原因",
+                    },
+                },
+                "required": ["agentId", "entryId"],
+            },
+        }),
     ]
 }
 
@@ -264,6 +330,42 @@ async fn call_tool(params: &Value, client: &ApiClient) -> Result<Value, RpcError
                 .await
                 .map(|(status, body)| json!({ "status": status, "body": body }))
         }
+        "moon_list_memories" => {
+            let agent_id = required_agent_id(arguments)?;
+            let path = if optional_include_revoked(arguments)? {
+                format!("/api/agents/{agent_id}/memories?includeRevoked=1")
+            } else {
+                format!("/api/agents/{agent_id}/memories")
+            };
+            client.get_json(&path).await
+        }
+        "moon_add_memory" => {
+            let agent_id = required_agent_id(arguments)?;
+            let content = required_content(arguments)?;
+            let mut payload = json!({ "content": content, "source": "agent" });
+            if let Some(run_id) = optional_positive_int(arguments, "runId")? {
+                payload["runId"] = json!(run_id);
+            }
+            client
+                .post_json(&format!("/api/agents/{agent_id}/memories"), &payload)
+                .await
+                .map(|(status, body)| json!({ "status": status, "body": body }))
+        }
+        "moon_revoke_memory" => {
+            let agent_id = required_agent_id(arguments)?;
+            let entry_id = required_positive_int(arguments, "entryId")?;
+            let mut payload = json!({});
+            if let Some(reason) = optional_nonempty_string(arguments, "reason")? {
+                payload["reason"] = json!(reason);
+            }
+            client
+                .post_json(
+                    &format!("/api/agents/{agent_id}/memories/{entry_id}/revoke"),
+                    &payload,
+                )
+                .await
+                .map(|(status, body)| json!({ "status": status, "body": body }))
+        }
         other => {
             return Err(RpcError::invalid_params(format!(
                 "未知工具：{other}"
@@ -308,6 +410,60 @@ fn optional_idempotency_key(
         }
         Some(other) => Err(RpcError::invalid_params(format!(
             "idempotencyKey 必须是 1–128 字符的字符串：{other}"
+        ))),
+    }
+}
+
+fn required_agent_id(arguments: &Map<String, Value>) -> Result<i64, RpcError> {
+    required_positive_int(arguments, "agentId")
+}
+
+fn required_positive_int(
+    arguments: &Map<String, Value>,
+    key: &str,
+) -> Result<i64, RpcError> {
+    let value = arguments
+        .get(key)
+        .ok_or_else(|| RpcError::invalid_params(format!("缺少 {key}")))?;
+    let parsed = match value {
+        Value::Number(number) => number.as_i64(),
+        Value::String(raw) => raw.parse::<i64>().ok(),
+        _ => None,
+    };
+    parsed
+        .filter(|id| *id > 0)
+        .ok_or_else(|| RpcError::invalid_params(format!("{key} 必须是正整数：{value}")))
+}
+
+fn optional_positive_int(
+    arguments: &Map<String, Value>,
+    key: &str,
+) -> Result<Option<i64>, RpcError> {
+    match arguments.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(_) => required_positive_int(arguments, key).map(Some),
+    }
+}
+
+fn optional_include_revoked(arguments: &Map<String, Value>) -> Result<bool, RpcError> {
+    match arguments.get("includeRevoked") {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(value)) => Ok(*value),
+        Some(other) => Err(RpcError::invalid_params(format!(
+            "includeRevoked 必须是布尔值：{other}"
+        ))),
+    }
+}
+
+fn optional_nonempty_string<'a>(
+    arguments: &'a Map<String, Value>,
+    key: &str,
+) -> Result<Option<&'a str>, RpcError> {
+    match arguments.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) if !value.trim().is_empty() => Ok(Some(value)),
+        Some(other) => Err(RpcError::invalid_params(format!(
+            "{key} 必须是非空字符串：{other}"
         ))),
     }
 }

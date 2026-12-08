@@ -8,6 +8,9 @@ mod agent_builder;
 #[path = "cases/agent_profile_api.rs"]
 mod agent_profile_api;
 
+#[path = "cases/agent_memory_api.rs"]
+mod agent_memory_api;
+
 #[path = "cases/agent_status.rs"]
 mod agent_status;
 

@@ -598,6 +598,9 @@ async fn mcp_initialize_and_tools_list() {
             "moon_list_tasks",
             "moon_list_sessions",
             "moon_send_message",
+            "moon_list_memories",
+            "moon_add_memory",
+            "moon_revoke_memory",
         ]
     );
     let by_name = |name: &str| {
@@ -622,6 +625,27 @@ async fn mcp_initialize_and_tools_list() {
         by_name("moon_send_message")["inputSchema"]["properties"]["idempotencyKey"]
             ["maxLength"],
         128
+    );
+    assert_eq!(
+        by_name("moon_add_memory")["inputSchema"]["required"],
+        json!(["agentId", "content"])
+    );
+    assert_eq!(
+        by_name("moon_revoke_memory")["inputSchema"]["required"],
+        json!(["agentId", "entryId"])
+    );
+    assert_eq!(
+        by_name("moon_list_memories")["inputSchema"]["properties"]["includeRevoked"]
+            ["type"],
+        "boolean"
+    );
+    assert_eq!(
+        by_name("moon_add_memory")["inputSchema"]["properties"]["content"]["maxLength"],
+        2000
+    );
+    assert_eq!(
+        by_name("moon_revoke_memory")["inputSchema"]["properties"]["reason"]["maxLength"],
+        500
     );
 }
 
@@ -704,6 +728,81 @@ async fn mcp_tool_calls_return_real_data() {
         .unwrap()
         .iter()
         .any(|message| message["content"] == "来自 MCP"));
+}
+
+#[tokio::test]
+async fn memory_tools_and_cli_roundtrip() {
+    let server = TestServer::start().await;
+    let (agent_id, _, _) = server.seed().await;
+    let agent = agent_id.to_string();
+
+    let added = run_moon(
+        server.dir.path(),
+        &["--json", "memory", "add", &agent, "偏好", "中文"],
+    )
+    .await;
+    assert!(added.status.success(), "{}", stderr_text(&added));
+    let added: Value = serde_json::from_str(&stdout_text(&added)).unwrap();
+    let entry_id = added["id"].as_i64().unwrap();
+    assert_eq!(added["content"], "偏好 中文");
+    assert_eq!(added["source"], "cli");
+
+    let mut mcp = McpSession::start(server.dir.path()).await;
+    mcp.initialize().await;
+    let listed = mcp
+        .call_tool(2, "moon_list_memories", json!({ "agentId": agent_id }))
+        .await;
+    assert_eq!(listed["result"]["isError"], false);
+    assert_eq!(tool_text(&listed).as_array().unwrap().len(), 1);
+
+    let mcp_added = mcp
+        .call_tool(
+            3,
+            "moon_add_memory",
+            json!({ "agentId": agent_id, "content": "来自 MCP" }),
+        )
+        .await;
+    assert_eq!(mcp_added["result"]["isError"], false);
+    assert_eq!(tool_text(&mcp_added)["status"], 201);
+    assert_eq!(tool_text(&mcp_added)["body"]["source"], "agent");
+
+    let entry = entry_id.to_string();
+    let revoked = run_moon(
+        server.dir.path(),
+        &[
+            "--json",
+            "memory",
+            "revoke",
+            &agent,
+            &entry,
+            "--reason",
+            "过期",
+        ],
+    )
+    .await;
+    assert!(revoked.status.success(), "{}", stderr_text(&revoked));
+    let revoked: Value = serde_json::from_str(&stdout_text(&revoked)).unwrap();
+    assert!(revoked["revokedAt"].as_i64().is_some());
+    assert_eq!(revoked["revokeReason"], "过期");
+
+    let all = run_moon(
+        server.dir.path(),
+        &["--json", "memory", "list", &agent, "--include-revoked"],
+    )
+    .await;
+    assert!(all.status.success(), "{}", stderr_text(&all));
+    let all: Value = serde_json::from_str(&stdout_text(&all)).unwrap();
+    assert_eq!(all.as_array().unwrap().len(), 2);
+
+    let active = run_moon(
+        server.dir.path(),
+        &["--json", "memory", "list", &agent],
+    )
+    .await;
+    assert!(active.status.success(), "{}", stderr_text(&active));
+    let active: Value = serde_json::from_str(&stdout_text(&active)).unwrap();
+    assert_eq!(active.as_array().unwrap().len(), 1);
+    assert_eq!(active[0]["content"], "来自 MCP");
 }
 
 #[tokio::test]

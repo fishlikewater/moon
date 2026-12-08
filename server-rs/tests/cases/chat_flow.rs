@@ -993,6 +993,144 @@ async fn profile_change_redelivers_system_prompt() {
 }
 
 #[tokio::test]
+async fn memory_entries_enter_system_prompt() {
+    let (factory, inputs) = flow_factory(vec![
+        RunEvent::Session("sess-memory".to_string()),
+        RunEvent::TextDelta("ok".to_string()),
+        RunEvent::Final("ok".to_string()),
+    ]);
+    let app = setup_with_adapter(Some(factory)).await;
+    let agent = create_agent(&app, "管家").await;
+    let agent_id = agent["id"].as_i64().unwrap();
+    let room = create_room(&app, "书房", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+    enable_reuse(&app, room_id, agent_id).await;
+
+    for content in ["偏好中文", "先读代码"] {
+        let added = post(
+            &app,
+            &format!("/api/agents/{agent_id}/memories"),
+            json!({ "content": content }),
+        )
+        .await;
+        assert_eq!(added.status, StatusCode::CREATED, "{:?}", added.body);
+    }
+
+    post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@管家 第一问" }),
+    )
+    .await;
+    wait_for_runs(&app, room_id, 1).await;
+
+    let captured = inputs.lock().unwrap();
+    assert_eq!(captured.len(), 1);
+    let system_prompt = captured[0]
+        .system_prompt
+        .as_deref()
+        .expect("应生成组合后的 system prompt");
+    assert!(
+        system_prompt.contains("## 受控记忆\n- 偏好中文\n- 先读代码"),
+        "{system_prompt}"
+    );
+    assert!(!captured[0].system_prompt_delivered);
+}
+
+#[tokio::test]
+async fn memory_change_redelivers_system_prompt() {
+    let (factory, inputs) = flow_factory(vec![
+        RunEvent::Session("sess-memory-change".to_string()),
+        RunEvent::TextDelta("ok".to_string()),
+        RunEvent::Final("ok".to_string()),
+    ]);
+    let app = setup_with_adapter(Some(factory)).await;
+    let agent = create_agent(&app, "管家").await;
+    let agent_id = agent["id"].as_i64().unwrap();
+    let room = create_room(&app, "书房", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+    enable_reuse(&app, room_id, agent_id).await;
+
+    post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@管家 第一问" }),
+    )
+    .await;
+    wait_for_runs(&app, room_id, 1).await;
+
+    let added = post(
+        &app,
+        &format!("/api/agents/{agent_id}/memories"),
+        json!({ "content": "新记忆" }),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{:?}", added.body);
+    let entry_id = added.body["id"].as_i64().unwrap();
+
+    post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@管家 第二问" }),
+    )
+    .await;
+    wait_for_runs(&app, room_id, 2).await;
+
+    let revoked = post(
+        &app,
+        &format!("/api/agents/{agent_id}/memories/{entry_id}/revoke"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(revoked.status, StatusCode::OK, "{:?}", revoked.body);
+
+    post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@管家 第三问" }),
+    )
+    .await;
+    wait_for_runs(&app, room_id, 3).await;
+    post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@管家 第四问" }),
+    )
+    .await;
+    wait_for_runs(&app, room_id, 4).await;
+
+    let captured = inputs.lock().unwrap();
+    assert_eq!(captured.len(), 4);
+    assert!(!captured[0]
+        .system_prompt
+        .as_deref()
+        .unwrap()
+        .contains("## 受控记忆"));
+    assert!(captured[1]
+        .system_prompt
+        .as_deref()
+        .unwrap()
+        .contains("## 受控记忆\n- 新记忆"));
+    assert!(
+        !captured[1].system_prompt_delivered,
+        "新增记忆后必须重新投递"
+    );
+    assert!(!captured[2]
+        .system_prompt
+        .as_deref()
+        .unwrap()
+        .contains("## 受控记忆"));
+    assert!(
+        !captured[2].system_prompt_delivered,
+        "撤销记忆后必须重新投递"
+    );
+    assert!(
+        captured[3].system_prompt_delivered,
+        "稳定后应视为已投递"
+    );
+}
+
+#[tokio::test]
 async fn failed_run_does_not_commit_profile_hash() {
     let inputs = Arc::new(Mutex::new(Vec::new()));
     let captured = inputs.clone();

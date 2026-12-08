@@ -1725,3 +1725,74 @@ async fn v52_adds_handover_from_harness_column() {
     assert_eq!(kept, None);
     db.close().await;
 }
+
+#[tokio::test]
+async fn v53_creates_agent_memory_entries_from_v52() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v52-memory.db");
+
+    let db = Db::open(&path).await.unwrap();
+    sqlx::raw_sql("DROP TABLE agent_memory_entries; PRAGMA user_version = 52;")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    db.close().await;
+
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+    let table_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master
+         WHERE type = 'table' AND name = 'agent_memory_entries'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(table_count, 1);
+    let index_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master
+         WHERE type = 'index' AND name = 'idx_agent_memory_entries_agent'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(index_count, 1);
+
+    // 外键级联：删除智能体后条目一并删除。
+    sqlx::query(
+        "INSERT INTO agents (name, persona, harness, created_at)
+         VALUES ('级联成员', '人设', 'fake', 0)",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    let agent_id: i64 = sqlx::query_scalar("SELECT id FROM agents WHERE name = '级联成员'")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO agent_memory_entries (agent_id, content, source, created_at)
+         VALUES (?, '条目', 'api', 0)",
+    )
+    .bind(agent_id)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    sqlx::query("DELETE FROM agents WHERE id = ?")
+        .bind(agent_id)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    let remaining: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM agent_memory_entries WHERE agent_id = ?")
+            .bind(agent_id)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(remaining, 0, "删除智能体必须级联清理记忆条目");
+
+    // 幂等：版本已推进后再次打开不重复执行迁移。
+    db.close().await;
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+    db.close().await;
+}

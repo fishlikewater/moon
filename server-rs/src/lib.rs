@@ -38,6 +38,7 @@ use crate::error::{AppError, AppResult};
 use crate::queue::RoomRunQueue;
 use crate::services::acp_registry::AcpRegistryService;
 use crate::services::agent_builder::{AgentBuilderService, AgentBuilderServiceOptions};
+use crate::services::agent_memory::AgentMemoryService;
 use crate::services::agent_profile::AgentProfileService;
 use crate::services::agents::AgentService;
 use crate::services::api_providers::ApiProviderService;
@@ -74,7 +75,8 @@ use crate::services::workflow_triggers::WorkflowTriggerService;
 use crate::services::workflows::WorkflowService;
 use crate::static_web::StaticAssets;
 use crate::store::{
-    AgentStore, ApiProviderStore, AttachmentStore, CollaborationStore, CustomHarnessStore,
+    AgentMemoryStore, AgentStore, ApiProviderStore, AttachmentStore, CollaborationStore,
+    CustomHarnessStore,
     DiscussionStore, InboxStateStore, InteractionStore, MessageStore, ModelPriceStore,
     NotificationStore, QueueStore, ReadStateStore, RemoteDeviceStore, RoomStore,
     RunActivityStore, RunStore, RoutineStore, SearchStore, SessionStore,
@@ -89,6 +91,8 @@ pub struct AppState {
     pub agent_service: Arc<AgentService>,
     /// 智能体工作方法与长期记忆的文件读写。
     pub agent_profile_service: Arc<AgentProfileService>,
+    /// 受控记忆条目：写入、撤销与 prompt 读取。
+    pub agent_memory_service: Arc<AgentMemoryService>,
     pub room_service: Arc<RoomService>,
     /// 跨房间收件箱：派生待办、done/snooze 覆盖与计数。
     pub inbox_service: Arc<InboxService>,
@@ -293,6 +297,9 @@ impl AppState {
             broadcast.clone(),
         ));
         let agent_profile_service = Arc::new(AgentProfileService::new(&storage_root));
+        let agent_memory_service = Arc::new(AgentMemoryService::new(AgentMemoryStore::new(
+            db.clone(),
+        )));
         let chat = Arc::new(ChatService::new(ChatServiceOptions {
             rooms: room_store.clone(),
             messages: message_store.clone(),
@@ -310,6 +317,7 @@ impl AppState {
             model_prices: model_price_store.clone(),
             suggestions: Some(suggestions.clone()),
             agent_profiles: agent_profile_service.clone(),
+            agent_memories: agent_memory_service.clone(),
             run_activity_store: run_activity_store.clone(),
         }));
 
@@ -463,6 +471,7 @@ impl AppState {
             db,
             agent_service,
             agent_profile_service,
+            agent_memory_service,
             room_service,
             routine_service,
             session_service,
@@ -520,6 +529,7 @@ pub fn build_app(state: AppState) -> Router {
     let mut router = Router::new()
         .merge(routes::agents::router())
         .merge(routes::agent_profile::router())
+        .merge(routes::agent_memory::router())
         .merge(routes::acp_registry::router())
         .merge(routes::custom_harnesses::router())
         .merge(routes::api_providers::router())

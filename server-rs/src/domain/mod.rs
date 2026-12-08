@@ -13,6 +13,7 @@ pub mod harness;
 pub mod harness_capabilities;
 pub mod inbox;
 pub mod interaction;
+pub mod memory;
 pub mod message;
 pub mod notification;
 pub mod onboarding;

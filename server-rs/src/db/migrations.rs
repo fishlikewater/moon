@@ -11,7 +11,7 @@ use sqlx::{Row, SqlitePool, Transaction};
 
 use crate::error::AppResult;
 
-pub const LATEST_VERSION: i64 = 52;
+pub const LATEST_VERSION: i64 = 53;
 
 enum Step {
     /// 一段可包含多条语句的 DDL/DML。
@@ -641,6 +641,11 @@ const MIGRATIONS: &[Migration] = &[
             column: "handover_from_harness",
             definition: "TEXT",
         }],
+    },
+    Migration {
+        // v53：受控记忆条目；软撤销保留审计，未撤销条目参与 system prompt 组合。
+        version: 53,
+        steps: &[Step::Sql(V53_AGENT_MEMORY_ENTRIES)],
     },
 ];
 
@@ -1459,4 +1464,25 @@ CREATE TABLE IF NOT EXISTS message_deletions (
 
 CREATE INDEX IF NOT EXISTS idx_message_deletions_message
   ON message_deletions (message_id, id);
+"#;
+
+/// v53：受控记忆条目。
+///
+/// 只追加、软撤销：`revoked_at` 非空的行保留作审计，不再参与 prompt 组合；
+/// 索引按智能体与写入顺序服务列表与组合读取。
+const V53_AGENT_MEMORY_ENTRIES: &str = r#"
+CREATE TABLE IF NOT EXISTS agent_memory_entries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  agent_id INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  content TEXT NOT NULL,
+  source TEXT NOT NULL,
+  run_id INTEGER,
+  created_by TEXT,
+  created_at INTEGER NOT NULL,
+  revoked_at INTEGER,
+  revoke_reason TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_memory_entries_agent
+  ON agent_memory_entries (agent_id, id);
 "#;

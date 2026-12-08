@@ -53,6 +53,7 @@ use crate::queue::{
     PersistJobSpec, QueueCancelError, QueueJob, QueueJobInfo, QueueJobKind, QueueJobState,
     QueueMoveDirection, QueueSnapshot, RoomRunQueue,
 };
+use crate::services::agent_memory::AgentMemoryService;
 use crate::services::agent_profile::{compose_system_prompt, AgentProfileService};
 use crate::services::attachments::AttachmentService;
 use crate::services::checkpoints::CheckpointService;
@@ -257,6 +258,8 @@ pub struct ChatServiceOptions {
     pub suggestions: Option<Arc<crate::services::suggestions::SuggestionService>>,
     /// 智能体工作方法与长期记忆。
     pub agent_profiles: Arc<AgentProfileService>,
+    /// 受控记忆条目；运行前加载未撤销条目参与 prompt 组合。
+    pub agent_memories: Arc<AgentMemoryService>,
     /// 运行活动持久化；写入失败只告警，不影响运行。
     pub run_activity_store: RunActivityStore,
 }
@@ -279,6 +282,7 @@ pub struct ChatService {
     model_prices: crate::store::ModelPriceStore,
     suggestions: Option<Arc<crate::services::suggestions::SuggestionService>>,
     agent_profiles: Arc<AgentProfileService>,
+    agent_memories: Arc<AgentMemoryService>,
     activity: Arc<RunActivityRegistry>,
     run_activity_store: RunActivityStore,
     /// 运行中运行的取消标志；运行结束由 RAII guard 移除。
@@ -328,6 +332,7 @@ impl ChatService {
             model_prices: options.model_prices,
             suggestions: options.suggestions,
             agent_profiles: options.agent_profiles,
+            agent_memories: options.agent_memories,
             activity: Arc::new(RunActivityRegistry::default()),
             run_activity_store: options.run_activity_store,
             cancellations: Arc::new(Mutex::new(HashMap::new())),

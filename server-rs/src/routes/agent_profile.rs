@@ -73,7 +73,7 @@ fn optional_string(body: &Map<String, Value>, key: &str) -> AppResult<Option<Str
     }
 }
 
-async fn require_editable_agent(state: &AppState, raw_id: &str) -> AppResult<Agent> {
+pub(crate) async fn require_editable_agent(state: &AppState, raw_id: &str) -> AppResult<Agent> {
     let id = parse_id(raw_id)?;
     let agent = state
         .agent_service
