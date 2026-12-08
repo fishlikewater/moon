@@ -445,6 +445,37 @@ export interface RemoteServerStatus {
   error: string | null;
 }
 
+/** 本机诊断聚合：各表计数。 */
+export interface DiagnosticsCounts {
+  agents: number;
+  rooms: number;
+  archivedRooms: number;
+  messages: number;
+  sessions: number;
+  tasks: number;
+  workflowRuns: number;
+  agentRuns: number;
+  queueJobs: number;
+  pendingInteractions: number;
+  orphanedInteractions: number;
+}
+
+/** `GET /api/diagnostics` 的响应；仅本机可访问。 */
+export interface DiagnosticsResponse {
+  version: string;
+  /** 进程启动时间（epoch 毫秒）。 */
+  startedAt: number;
+  uptimeMs: number;
+  storageRoot: string;
+  /** 文件数据库路径；内存库为 null。 */
+  dbPath: string | null;
+  dbBytes: number;
+  schemaVersion: number;
+  counts: DiagnosticsCounts;
+  /** 当前装配不提供远程监听时为 null。 */
+  remoteServer: RemoteServerStatus | null;
+}
+
 /**
  * 服务端持久化的应用级设置。
  *

@@ -16,6 +16,7 @@ import AgentSkillsPage from "./pages/AgentSkillsPage";
 import AgentRoutinesPage from "./pages/AgentRoutinesPage";
 import DirectChatEntryPage from "./pages/DirectChatEntryPage";
 import DirectChatPage from "./pages/DirectChatPage";
+import DiagnosticsPage from "./pages/DiagnosticsPage";
 import PairingPage from "./pages/PairingPage";
 import UnauthorizedRedirect from "./components/UnauthorizedRedirect";
 import { isDesktopShell } from "./desktopShell";
@@ -593,6 +594,7 @@ function AppShell() {
             <Route path="/workflows" element={<WorkflowsPage />} />
             <Route path="/sessions" element={<SessionsPage />} />
             <Route path="/usage" element={<UsagePage />} />
+            <Route path="/diagnostics" element={<DiagnosticsPage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/rooms/:id/runs" element={<RunPage />} />
             <Route path="/rooms/:id/runs/:runId" element={<RunPage />} />

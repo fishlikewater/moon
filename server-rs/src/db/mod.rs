@@ -5,7 +5,7 @@
 
 pub mod migrations;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::SqlitePool;
@@ -15,6 +15,8 @@ use crate::error::{AppError, AppResult, ErrorCode};
 #[derive(Debug, Clone)]
 pub struct Db {
     pool: SqlitePool,
+    /// 文件数据库的路径；内存库为 `None`。只读用途，供诊断展示。
+    path: Option<PathBuf>,
 }
 
 impl Db {
@@ -43,7 +45,10 @@ impl Db {
             .connect_with(options)
             .await?;
         migrations::run_migrations(&pool).await?;
-        Ok(Self { pool })
+        Ok(Self {
+            pool,
+            path: Some(path.to_path_buf()),
+        })
     }
 
     /// 单个内存连接：测试专用，避免 `:memory:` 在连接池里出现多个独立库。
@@ -56,11 +61,16 @@ impl Db {
             .connect_with(options)
             .await?;
         migrations::run_migrations(&pool).await?;
-        Ok(Self { pool })
+        Ok(Self { pool, path: None })
     }
 
     pub fn pool(&self) -> &SqlitePool {
         &self.pool
+    }
+
+    /// 文件数据库路径；内存库返回 `None`。
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
     }
 
     pub async fn user_version(&self) -> AppResult<i64> {

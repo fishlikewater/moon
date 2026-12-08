@@ -9,6 +9,7 @@ pub mod api_providers;
 pub mod attachments;
 pub mod collaborations;
 pub mod custom_harnesses;
+pub mod diagnostics;
 pub mod discussions;
 pub mod files;
 pub mod harnesses;

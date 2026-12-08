@@ -1108,6 +1108,11 @@ export default function SettingsPage() {
               >
                 {saveStateBadge("about")}
                 <UpdatePanel />
+                <div>
+                  <Link className="btn btn-secondary btn-sm" to="/diagnostics">
+                    打开诊断页
+                  </Link>
+                </div>
               </div>
 
               {saveError !== null && (

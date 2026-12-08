@@ -40,6 +40,7 @@ use crate::services::acp_registry::AcpRegistryService;
 use crate::services::agent_builder::{AgentBuilderService, AgentBuilderServiceOptions};
 use crate::services::agent_memory::AgentMemoryService;
 use crate::services::agent_profile::AgentProfileService;
+use crate::services::diagnostics::DiagnosticsService;
 use crate::services::agents::AgentService;
 use crate::services::api_providers::ApiProviderService;
 use crate::services::attachments::AttachmentService;
@@ -93,6 +94,8 @@ pub struct AppState {
     pub agent_profile_service: Arc<AgentProfileService>,
     /// 受控记忆条目：写入、撤销与 prompt 读取。
     pub agent_memory_service: Arc<AgentMemoryService>,
+    /// 本地诊断聚合：只读计数与进程元信息。
+    pub diagnostics_service: Arc<DiagnosticsService>,
     pub room_service: Arc<RoomService>,
     /// 跨房间收件箱：派生待办、done/snooze 覆盖与计数。
     pub inbox_service: Arc<InboxService>,
@@ -300,6 +303,10 @@ impl AppState {
         let agent_memory_service = Arc::new(AgentMemoryService::new(AgentMemoryStore::new(
             db.clone(),
         )));
+        let diagnostics_service = Arc::new(DiagnosticsService::new(
+            db.clone(),
+            storage_root.clone(),
+        ));
         let chat = Arc::new(ChatService::new(ChatServiceOptions {
             rooms: room_store.clone(),
             messages: message_store.clone(),
@@ -472,6 +479,7 @@ impl AppState {
             agent_service,
             agent_profile_service,
             agent_memory_service,
+            diagnostics_service,
             room_service,
             routine_service,
             session_service,
@@ -530,6 +538,7 @@ pub fn build_app(state: AppState) -> Router {
         .merge(routes::agents::router())
         .merge(routes::agent_profile::router())
         .merge(routes::agent_memory::router())
+        .merge(routes::diagnostics::router())
         .merge(routes::acp_registry::router())
         .merge(routes::custom_harnesses::router())
         .merge(routes::api_providers::router())

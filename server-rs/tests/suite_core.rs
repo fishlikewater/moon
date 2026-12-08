@@ -23,6 +23,9 @@ mod process_platform;
 #[path = "cases/cli_mcp.rs"]
 mod cli_mcp;
 
+#[path = "cases/diagnostics_api.rs"]
+mod diagnostics_api;
+
 #[path = "cases/tasks_module.rs"]
 mod tasks_module;
 

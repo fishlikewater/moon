@@ -379,6 +379,13 @@ describe("SettingsPage 分区导航与搜索", () => {
     expect(scrollIntoView).toHaveBeenCalled();
   });
 
+  it("关于分区提供诊断页入口", async () => {
+    renderPage();
+
+    const link = await screen.findByRole("link", { name: "打开诊断页" });
+    expect(link.getAttribute("href")).toBe("/diagnostics");
+  });
+
   it("搜索字段并点击结果后高亮目标", async () => {
     renderPage();
 

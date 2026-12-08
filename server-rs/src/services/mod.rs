@@ -13,6 +13,7 @@ pub mod checkpoints;
 pub mod collaborations;
 pub mod context_compaction;
 pub mod custom_harnesses;
+pub mod diagnostics;
 pub mod discussion;
 pub mod files;
 pub mod harness_binaries;

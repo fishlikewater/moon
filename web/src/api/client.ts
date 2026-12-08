@@ -19,6 +19,7 @@ import type {
   CustomHarnessCreateInput,
   CustomHarnessLoginResponse,
   CustomHarnessUpdateInput,
+  DiagnosticsResponse,
   Discussion,
   HarnessBinariesResponse,
   HarnessCapabilityList,
@@ -363,6 +364,11 @@ export const api = {
     /** 远程监听状态；仅本机可用。 */
     server: (): Promise<RemoteServerStatus> =>
       requestJson<RemoteServerStatus>("/api/remote/server"),
+  },
+  diagnostics: {
+    /** 本机诊断聚合；远程设备会被服务端拒绝。 */
+    get: (): Promise<DiagnosticsResponse> =>
+      requestJson<DiagnosticsResponse>("/api/diagnostics"),
   },
   usage: {
     summary: (from: number, to: number): Promise<UsageSummary> =>
