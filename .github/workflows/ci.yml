@@ -84,19 +84,54 @@ jobs:
           [System.IO.File]::WriteAllText($path, '{"config":{}}', [System.Text.UTF8Encoding]::new($false))
           "ZCODE_PERSONAL_PROVIDER_CONFIG_FILE=$path" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
+      # 失败清单写进 job summary，匿名查看 run 页面也能读到（日志需登录）。
+      # 步骤级 CARGO_TERM_COLOR=never 覆盖作业级 always：ANSI 颜色会让
+      # 行首锚定（^failures/^error）失效，Windows 也依赖它避免 pwsh 剥离差异。
       - name: Test Rust backend
         if: matrix.kind == 'full'
-        run: npm run test:rust
+        shell: pwsh
+        env:
+          CARGO_TERM_COLOR: never
+        run: |
+          cargo test --manifest-path server-rs/Cargo.toml --no-fail-fast 2>&1 | Tee-Object -FilePath rust-test.log
+          $status = $LASTEXITCODE
+          if ($status -ne 0) {
+            "### Rust 测试失败清单（Windows）" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            Select-String -Path rust-test.log -Pattern '^failures:$','^    [A-Za-z0-9_:-]+$','^error(\[|:)' |
+              Select-Object -First 80 |
+              ForEach-Object { $_.Line } |
+              Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+          exit $status
 
       # Unix 先验证编译（含测试目标），再跑全量测试；失败清单写进
       # job summary，匿名查看 run 页面也能读到（日志需登录）。
       - name: Check Rust backend (Unix)
         if: matrix.kind == 'check'
-        run: cargo check --all-targets --manifest-path server-rs/Cargo.toml
+        shell: bash
+        env:
+          CARGO_TERM_COLOR: never
+        run: |
+          set +e
+          cargo check --all-targets --manifest-path server-rs/Cargo.toml 2>&1 | tee rust-check.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            {
+              echo "### Rust 编译失败清单（Unix）"
+              echo '```'
+              grep -E '^error(\[|:)' rust-check.log | sort -u | head -40
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
 
       - name: Test Rust backend (Unix)
         if: matrix.kind == 'check'
         shell: bash
+        env:
+          CARGO_TERM_COLOR: never
         run: |
           set +e
           cargo test --manifest-path server-rs/Cargo.toml --no-fail-fast 2>&1 | tee rust-test.log
@@ -105,7 +140,7 @@ jobs:
             {
               echo "### Rust 测试失败清单（Unix）"
               echo '```'
-              grep -E '^failures:$|^    [A-Za-z0-9_:-]+$' rust-test.log | sort -u | head -80
+              grep -E '^failures:$|^    [A-Za-z0-9_:-]+$|^error(\[|:)' rust-test.log | sort -u | head -80
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
           fi
