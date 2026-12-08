@@ -28,6 +28,30 @@ export function providerModelChoices(
   return provider?.models ?? [];
 }
 
+/**
+ * 该自定义 ACP agent 是否支持供应商注入。
+ *
+ * 与后端 `detect_bridge_kind` 保持一致：只有 Kimi Code / Codex ACP /
+ * Claude Code ACP 会写入隔离配置并注册供应商模型；其他 agent 不读取
+ * Moon 的供应商配置，模型候选必须回退到 agent 自己宣告的列表。
+ */
+export function supportsProviderBridge(
+  command: string,
+  args: string[],
+): boolean {
+  // 与后端一致：只看命令 basename，目录名里的关键字不参与判定。
+  const commandName = (command.split(/[\\/]/).pop() ?? command).toLowerCase();
+  const tokens = [commandName, ...args.map((arg) => arg.toLowerCase())];
+  const hits = (needle: string) =>
+    tokens.some((token) => token.includes(needle));
+  if (hits("claude-code-acp") || hits("codex-acp")) {
+    return true;
+  }
+  return (
+    hits("kimi-code") || hits("kimi_code") || commandName.includes("kimi")
+  );
+}
+
 /** 所选供应商模型的思考等级候选；模型未声明时为空。 */
 export function providerReasoningChoices(
   provider: ApiProvider | undefined,

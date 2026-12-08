@@ -130,7 +130,7 @@ impl AcpAdapter {
                 Some(id) => match store.get_by_id(id).await {
                     Ok(Some(harness)) => {
                         run_with_harness(
-                            &harness, &providers, input, &sender, interactions, cancel,
+                            &store, &harness, &providers, input, &sender, interactions, cancel,
                         )
                         .await
                     }
@@ -153,6 +153,7 @@ impl AcpAdapter {
 
 /// 一次 ACP 运行的完整流程：spawn → 握手 → prompt → 映射 → 收尾。
 async fn run_with_harness(
+    store: &CustomHarnessStore,
     harness: &CustomHarness,
     providers: &ApiProviderStore,
     input: RunInput,
@@ -246,6 +247,8 @@ async fn run_with_harness(
             model_override,
             interactions.as_deref(),
             &clock,
+            store,
+            harness.id,
         ),
     )
     .await;
@@ -575,6 +578,8 @@ async fn run_protocol(
     model_override: Option<&str>,
     interactions: Option<&dyn InteractionBroker>,
     clock: &super::RunClock,
+    store: &CustomHarnessStore,
+    harness_id: i64,
 ) -> AppResult<RunOutcome> {
     // prompt 期间的文本增量在通知处理器里累积，prompt 响应返回后拼装 Final。
     let final_text = Arc::new(Mutex::new(String::new()));
@@ -674,6 +679,8 @@ async fn run_protocol(
                     &final_text,
                     &accept_updates,
                     model_override,
+                    store,
+                    harness_id,
                 )
                 .await
             },
@@ -691,6 +698,8 @@ async fn run_session(
     final_text: &Arc<Mutex<String>>,
     accept_updates: &Arc<AtomicBool>,
     model_override: Option<&str>,
+    store: &CustomHarnessStore,
+    harness_id: i64,
 ) -> Result<RunOutcome, SdkError> {
     // 1. initialize：宣告客户端能力；fs 反向读写按需开启。
     let init_response = connection
@@ -706,6 +715,9 @@ async fn run_session(
         .session_capabilities
         .system_prompt
         .is_some();
+    // initialize 的声明不属于 session/new 响应；回写快照前必须一并带上，
+    // 否则认证引导与恢复会话能力会被空快照覆盖。
+    let initialize_auth_methods = auth_methods_from(&init_response.auth_methods);
     let system_prompt = input.system_prompt.as_ref().map(|text| {
         SystemPrompt::new(vec![ContentBlock::Text(TextContent::new(text.clone()))])
     });
@@ -723,15 +735,33 @@ async fn run_session(
             match load_session_message(&connection, &existing, input, request_system_prompt).await {
                 Ok(value) => (existing, parse_capabilities(&value), true),
                 Err(_) => {
-                    let (session_id, capabilities) =
-                        create_session(&connection, input, request_system_prompt).await?;
+                    let (session_id, capabilities) = create_session(
+                        &connection,
+                        input,
+                        request_system_prompt,
+                        store,
+                        harness_id,
+                        load_session,
+                        supports_system_prompt,
+                        &initialize_auth_methods,
+                    )
+                    .await?;
                     (session_id, capabilities, false)
                 }
             }
         }
         _ => {
-            let (session_id, capabilities) =
-                create_session(&connection, input, request_system_prompt).await?;
+            let (session_id, capabilities) = create_session(
+                &connection,
+                input,
+                request_system_prompt,
+                store,
+                harness_id,
+                load_session,
+                supports_system_prompt,
+                &initialize_auth_methods,
+            )
+            .await?;
             (session_id, capabilities, false)
         }
     };
@@ -816,6 +846,11 @@ async fn create_session(
     connection: &ConnectionTo<Agent>,
     input: &RunInput,
     system_prompt: Option<&SystemPrompt>,
+    store: &CustomHarnessStore,
+    harness_id: i64,
+    load_session: bool,
+    native_system_prompt: bool,
+    auth_methods: &[AcpAuthMethod],
 ) -> Result<(String, AcpCapabilities), SdkError> {
     let mut request = NewSessionRequest::new(PathBuf::from(&input.workspace_dir))
         .mcp_servers(Vec::new())
@@ -841,7 +876,27 @@ async fn create_session(
         .get("sessionId")
         .and_then(Value::as_str)
         .ok_or_else(|| SdkError::new(ErrorCode::INTERNAL_ERROR, "ACP agent 未返回 sessionId"))?;
-    Ok((session_id.to_string(), parse_capabilities(&value)))
+    let mut capabilities = parse_capabilities(&value);
+    apply_initialize_declaration(
+        &mut capabilities,
+        load_session,
+        native_system_prompt,
+        auth_methods.to_vec(),
+    );
+    // 运行时快照回写：UI 的模型候选来自注册表，旧探测快照可能已过期。
+    // initialize 声明必须随快照保留，避免认证引导与恢复会话能力被清空。
+    // 回写失败只记日志，不影响本次运行。
+    if let Err(error) = store
+        .save_capabilities(harness_id, &capabilities, crate::domain::now_ms())
+        .await
+    {
+        tracing::warn!(
+            harness_id,
+            error = %error.message,
+            "ACP 运行时能力快照回写失败"
+        );
+    }
+    Ok((session_id.to_string(), capabilities))
 }
 
 /// 续接既有会话；响应保持原始 JSON 以复用容错解析。

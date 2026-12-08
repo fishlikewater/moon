@@ -10,7 +10,8 @@ use moon_server::adapters::acp::probe_capabilities;
 use moon_server::adapters::{AcpAdapter, AdapterFactory, HarnessAdapter};
 use moon_server::db::Db;
 use moon_server::domain::harness::{
-    CreateCustomHarnessInput, CustomHarness, UpdateCustomHarnessInput,
+    AcpCapabilities, AcpModelOption, CreateCustomHarnessInput, CustomHarness,
+    UpdateCustomHarnessInput,
 };
 use moon_server::domain::room::RoomPermissionMode;
 use moon_server::domain::run_event::{RunEvent, RunInput};
@@ -211,6 +212,132 @@ async fn acp_adapter_emits_expected_event_sequence() {
     let final_text = final_text(&events).expect("应有 Final 事件");
     assert_eq!(streamed, final_text);
     assert!(final_text.contains("我是自定义 ACP agent"));
+}
+
+#[tokio::test]
+async fn runtime_session_new_overwrites_stale_capability_snapshot() {
+    require_node();
+    let harness = setup_fake_harness(vec![
+        "--auth-method".to_string(),
+        "agent:oauth-personal:Sign in".to_string(),
+        "--system-prompt".to_string(),
+    ])
+    .await;
+    let stale = AcpCapabilities {
+        models: vec![AcpModelOption {
+            value: "old-model".to_string(),
+            name: "Old Model".to_string(),
+        }],
+        current_model_id: Some("old-model".to_string()),
+        ..AcpCapabilities::default()
+    };
+    harness
+        .state
+        .custom_harness_store
+        .save_capabilities(harness.custom_harness_id, &stale, 1)
+        .await
+        .unwrap();
+    let adapter: Arc<dyn HarnessAdapter> = Arc::new(AcpAdapter::new(
+        harness.state.custom_harness_store.clone(),
+        harness.state.api_provider_store.clone(),
+        Some(harness.custom_harness_id),
+    ));
+
+    let events = collect_events(adapter, run_input(&harness, "打个招呼", None)).await;
+    assert!(final_text(&events).is_some());
+
+    let saved = harness
+        .state
+        .custom_harness_store
+        .get_by_id(harness.custom_harness_id)
+        .await
+        .unwrap()
+        .expect("harness 应存在");
+    let capabilities = saved.capabilities.expect("运行时快照应回写");
+    assert_eq!(capabilities.current_model_id.as_deref(), Some("m1"));
+    assert_eq!(
+        capabilities
+            .models
+            .iter()
+            .map(|model| model.value.as_str())
+            .collect::<Vec<_>>(),
+        vec!["m1", "m2"]
+    );
+    // initialize 声明不属于 session/new 响应，回写时必须保留。
+    assert!(capabilities.load_session, "loadSession 应保留");
+    assert!(
+        capabilities.native_system_prompt,
+        "systemPrompt 声明应保留"
+    );
+    assert_eq!(capabilities.auth_methods.len(), 1);
+    assert_eq!(capabilities.auth_methods[0].id, "oauth-personal");
+    assert!(saved.probed_at.unwrap_or(0) > 1, "probed_at 应更新");
+}
+
+#[tokio::test]
+async fn runtime_session_load_keeps_snapshot_untouched() {
+    require_node();
+    let harness = setup_fake_harness(Vec::new()).await;
+    let adapter: Arc<dyn HarnessAdapter> = Arc::new(AcpAdapter::new(
+        harness.state.custom_harness_store.clone(),
+        harness.state.api_provider_store.clone(),
+        Some(harness.custom_harness_id),
+    ));
+
+    let first = collect_events(adapter.clone(), run_input(&harness, "第一问", None)).await;
+    let first_session = first
+        .iter()
+        .find_map(|event| match event {
+            RunEvent::Session(id) => Some(id.clone()),
+            _ => None,
+        })
+        .expect("第一次运行应有会话事件");
+
+    let stale = AcpCapabilities {
+        models: vec![AcpModelOption {
+            value: "old-model".to_string(),
+            name: "Old Model".to_string(),
+        }],
+        current_model_id: Some("old-model".to_string()),
+        ..AcpCapabilities::default()
+    };
+    harness
+        .state
+        .custom_harness_store
+        .save_capabilities(harness.custom_harness_id, &stale, 7)
+        .await
+        .unwrap();
+
+    let storage_dir = harness.dir.path().join("session-storage");
+    std::fs::create_dir_all(&storage_dir).unwrap();
+    let second = collect_events(
+        adapter,
+        run_input(
+            &harness,
+            "第二问",
+            Some(RunSessionContext {
+                harness_session_id: Some(first_session),
+                storage_dir: storage_dir.to_string_lossy().to_string(),
+                last_context_message_id: 0,
+                system_prompt_hash: None,
+            }),
+        ),
+    )
+    .await;
+    assert!(final_text(&second).is_some());
+
+    let saved = harness
+        .state
+        .custom_harness_store
+        .get_by_id(harness.custom_harness_id)
+        .await
+        .unwrap()
+        .expect("harness 应存在");
+    assert_eq!(saved.probed_at, Some(7), "load 不应回写快照");
+    assert_eq!(
+        saved.capabilities.expect("快照").current_model_id.as_deref(),
+        Some("old-model")
+    );
 }
 
 #[tokio::test]

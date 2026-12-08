@@ -321,6 +321,130 @@ describe("useAgentForm submit", () => {
 });
 
 describe("useAgentForm 候选模型", () => {
+  const provider = {
+    id: 7,
+    name: "magpie",
+    protocol: "openai" as const,
+    baseUrl: "https://api.example.com",
+    apiKey: "key",
+    enabled: true,
+    models: [
+      {
+        id: "auto/deepseek-v4.1-flash",
+        name: "deepseek-v4.1-flash",
+        contextWindow: null,
+        reasoningLevels: ["high"],
+        inputTypes: ["text" as const],
+      },
+    ],
+    agentCount: 0,
+    createdAt: 1,
+    updatedAt: 1,
+  };
+
+  it("非桥接 ACP agent 绑定供应商时回退到 agent 宣告模型", async () => {
+    apiMock.providersList.mockResolvedValue([provider]);
+    apiMock.customList.mockResolvedValue([
+      customHarness({
+        id: 5,
+        name: "Qoder CLI",
+        command: "npx.cmd",
+        args: ["-y", "@qoder-ai/qodercli@1.1.107", "--acp"],
+        capabilities: {
+          models: [
+            {
+              value: "qoder-custom-9ca2/deepseek-v4.1-flash",
+              name: "deepseek-v4.1-flash",
+            },
+          ],
+          currentModelId: "auto",
+          modes: [],
+          currentModeId: null,
+          configOptions: [
+            {
+              id: "thinking",
+              name: "Thinking",
+              category: "thinking",
+              optionType: "select",
+              currentValue: "medium",
+              options: [
+                { value: "low", name: "Low" },
+                { value: "high", name: "High" },
+              ],
+            },
+          ],
+          loadSession: true,
+          nativeSystemPrompt: false,
+          authMethods: [],
+        },
+      }),
+    ]);
+    const { result } = setup();
+    await waitForLoads(result);
+    act(() =>
+      result.current.setForm({
+        ...EMPTY_FORM,
+        harness: "acp",
+        customHarnessId: "5",
+        apiProviderId: "7",
+      }),
+    );
+
+    expect(result.current.providerBound).toBe(false);
+    expect(
+      result.current.modelGroups.flatMap((group) =>
+        group.models.map((model) => model.modelId),
+      ),
+    ).toEqual(["qoder-custom-9ca2/deepseek-v4.1-flash"]);
+    // 思考等级同步回退到 ACP 宣告的 thinking 选项，而不是供应商模型声明。
+    expect(result.current.reasoningLevels).toEqual(["low", "high"]);
+    expect(result.current.canChooseReasoning).toBe(true);
+    expect(
+      result.current.modelHints.some((hint) =>
+        hint.includes("不读取 Moon 的供应商配置"),
+      ),
+    ).toBe(true);
+  });
+
+  it("桥接 ACP agent 绑定供应商时仍使用供应商模型候选", async () => {
+    apiMock.providersList.mockResolvedValue([provider]);
+    apiMock.customList.mockResolvedValue([
+      customHarness({
+        id: 6,
+        name: "Kimi Code",
+        command: "npx.cmd",
+        args: ["-y", "@moonshot-ai/kimi-code@2.7.3", "acp"],
+        capabilities: {
+          models: [{ value: "moon-7/other-model", name: "Other Model" }],
+          currentModelId: null,
+          modes: [],
+          currentModeId: null,
+          configOptions: [],
+          loadSession: true,
+          nativeSystemPrompt: false,
+          authMethods: [],
+        },
+      }),
+    ]);
+    const { result } = setup();
+    await waitForLoads(result);
+    act(() =>
+      result.current.setForm({
+        ...EMPTY_FORM,
+        harness: "acp",
+        customHarnessId: "6",
+        apiProviderId: "7",
+      }),
+    );
+
+    expect(result.current.providerBound).toBe(true);
+    expect(
+      result.current.modelGroups.flatMap((group) =>
+        group.models.map((model) => model.modelId),
+      ),
+    ).toEqual(["auto/deepseek-v4.1-flash"]);
+  });
+
   const catalog = {
     harness: "zcode" as const,
     available: true,

@@ -7,6 +7,7 @@ import {
   providerModelChoices,
   providerReasoningChoices,
   resolveProviderOptions,
+  supportsProviderBridge,
 } from "./agentFormProvider";
 
 const PROVIDER = (id: number, enabled: boolean): ApiProvider => ({
@@ -87,5 +88,58 @@ describe("nextCustomHarnessSelection", () => {
       reasoningLevel: "",
       sessionMode: "",
     });
+  });
+});
+
+describe("supportsProviderBridge", () => {
+  it("只认后端可注入供应商的三种桥接 agent", () => {
+    expect(
+      supportsProviderBridge("npx.cmd", [
+        "-y",
+        "@moonshot-ai/kimi-code@2.7.3",
+        "acp",
+      ]),
+    ).toBe(true);
+    expect(
+      supportsProviderBridge("npx.cmd", ["-y", "@agentclientprotocol/codex-acp"]),
+    ).toBe(true);
+    expect(
+      supportsProviderBridge("npx.cmd", [
+        "-y",
+        "@zed-industries/claude-code-acp",
+      ]),
+    ).toBe(true);
+  });
+
+  it("其他 ACP agent 不注入供应商配置", () => {
+    expect(
+      supportsProviderBridge("npx.cmd", [
+        "-y",
+        "@qoder-ai/qodercli@1.1.107",
+        "--acp",
+      ]),
+    ).toBe(false);
+    expect(supportsProviderBridge("opencode", ["acp"])).toBe(false);
+  });
+
+  it("命令名自带 kimi 的本地程序也算桥接", () => {
+    expect(supportsProviderBridge("C:\\tools\\kimi.exe", ["acp"])).toBe(true);
+  });
+
+  it("只看命令 basename，目录名关键字不误判", () => {
+    expect(
+      supportsProviderBridge("C:\\tools\\kimi-helper\\npx.cmd", [
+        "-y",
+        "@qoder-ai/qodercli@1.1.107",
+        "--acp",
+      ]),
+    ).toBe(false);
+    expect(
+      supportsProviderBridge("/opt/kimi-tools/npx", [
+        "-y",
+        "@qoder-ai/qodercli@1.1.107",
+        "--acp",
+      ]),
+    ).toBe(false);
   });
 });

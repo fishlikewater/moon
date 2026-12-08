@@ -25,6 +25,7 @@ import {
   providerModelChoices,
   providerReasoningChoices,
   resolveProviderOptions,
+  supportsProviderBridge,
 } from "../components/agentFormProvider";
 import { PROBE_TIMEOUT_SECS } from "../components/AcpHarnessRegistry";
 import {
@@ -293,8 +294,16 @@ export function useAgentForm({
     [providers],
   );
   const selectedProvider = findProviderById(providers, form.apiProviderId);
-  const providerBound =
+  // 供应商模型只在桥接 agent 上生效；其他 ACP agent 不读取供应商配置，
+  // 绑定后仍使用 agent 宣告的模型候选，避免展示必然被拒绝的值。
+  const providerSelected =
     form.harness === "acp" && selectedProvider !== undefined;
+  const providerBound =
+    providerSelected &&
+    supportsProviderBridge(
+      selectedCustomHarness?.command ?? "",
+      selectedCustomHarness?.args ?? [],
+    );
   const providerCatalogModels = useMemo<HarnessModelOption[]>(() => {
     if (!providerBound) {
       return [];
@@ -409,7 +418,11 @@ export function useAgentForm({
       modelHints.push(
         count === 0
           ? `供应商「${selectedProvider?.name}」未配置模型；可手填模型 id，或回供应商编辑。`
-          : `模型候选来自供应商「${selectedProvider?.name}」（${count} 个）；Kimi Code / Codex ACP / Claude Code ACP 会写入隔离配置并注册该模型，其他 ACP agent 仅注入连接信息。`,
+          : `模型候选来自供应商「${selectedProvider?.name}」（${count} 个）；Kimi Code / Codex ACP / Claude Code ACP 会写入隔离配置并注册该模型。`,
+      );
+    } else if (providerSelected) {
+      modelHints.push(
+        `该 ACP agent 不读取 Moon 的供应商配置；模型候选来自 agent 宣告，供应商「${selectedProvider?.name}」仅在切换到 Kimi Code / Codex ACP / Claude Code ACP 后生效。`,
       );
     }
     const capabilities = selectedCustomHarness?.capabilities ?? null;
