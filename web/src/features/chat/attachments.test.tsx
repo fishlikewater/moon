@@ -45,7 +45,10 @@ describe("MessageAttachments", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
-        new Response(new Blob(["x"], { type: "image/png" }), { status: 200 }),
+        new Response(new Uint8Array([120]), {
+          status: 200,
+          headers: { "content-type": "image/png" },
+        }),
       ),
     );
     const originalCreate = URL.createObjectURL;
@@ -107,7 +110,10 @@ describe("MessageAttachments", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
-        new Response(new Blob(["x"], { type: "image/png" }), { status: 200 }),
+        new Response(new Uint8Array([120]), {
+          status: 200,
+          headers: { "content-type": "image/png" },
+        }),
       ),
     );
     const originalCreate = URL.createObjectURL;

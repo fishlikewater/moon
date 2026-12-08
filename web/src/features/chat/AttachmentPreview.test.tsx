@@ -27,7 +27,10 @@ function attachment(
 }
 
 function imageResponse(): Response {
-  return new Response(new Blob(["x"], { type: "image/png" }), { status: 200 });
+  return new Response(new Uint8Array([120]), {
+    status: 200,
+    headers: { "content-type": "image/png" },
+  });
 }
 
 const createObjectURL = vi.fn(() => "blob:mock");

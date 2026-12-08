@@ -198,6 +198,8 @@ describe("SessionsPage 右键菜单", () => {
       ).toContain("is-flash");
     });
     expect(screen.getByText("房间 B")).toBeTruthy();
-    expect(screen.getByTestId("location").dataset.search).toBe("");
+    await waitFor(() => {
+      expect(screen.getByTestId("location").dataset.search).toBe("");
+    });
   });
 });
