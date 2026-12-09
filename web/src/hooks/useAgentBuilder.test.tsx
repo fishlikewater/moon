@@ -65,6 +65,7 @@ function customHarness(overrides: Partial<CustomHarness> = {}): CustomHarness {
     probeError: null,
     probeFailedAt: null,
     authMethods: [],
+    providerBridge: null,
     ...overrides,
   };
 }

@@ -3,7 +3,7 @@
 //! 三级联动：供应商（仅启用）→ 模型（供应商 models + 手填）→ 思考等级
 //! （所选模型的 reasoningLevels）；切换供应商清空下游选择。
 
-import type { ApiProvider, ProviderModel } from "@moon/shared";
+import type { ApiProvider, CustomHarness, ProviderModel } from "@moon/shared";
 
 /** 表单下拉候选：仅启用的供应商（停用条目仍可能被旧绑定引用）。 */
 export function resolveProviderOptions(items: ApiProvider[]): ApiProvider[] {
@@ -29,32 +29,15 @@ export function providerModelChoices(
 }
 
 /**
- * 该自定义 ACP agent 是否支持供应商注入。
+ * 该自定义 ACP agent 是否支持供应商桥接。
  *
- * 与后端 `detect_bridge_kind` 保持一致：只有 Kimi Code / Codex ACP /
- * Claude Code ACP 会写入隔离配置并注册供应商模型；其他 agent 不读取
- * Moon 的供应商配置，模型候选必须回退到 agent 自己宣告的列表。
+ * 判定来自后端查询响应的派生字段 `providerBridge`（桥接展示名，查询期
+ * 实时计算）；前端不再维护命令指纹，识别能力由后端注册表保证。
  */
 export function supportsProviderBridge(
-  command: string,
-  args: string[],
+  harness: Pick<CustomHarness, "providerBridge">,
 ): boolean {
-  // 与后端一致：只看命令 basename，目录名里的关键字不参与判定。
-  // 字符类须同时含反斜杠与斜杠：[\\/] 在部分转译管线里会被折叠成
-  // 只匹配斜杠，Windows 路径切不开导致 basename 含 kimi 被误判。
-  const commandName = (command.split(/[\\\/]/).pop() ?? command).toLowerCase();
-  const tokens = [commandName, ...args.map((arg) => arg.toLowerCase())];
-  const hits = (needle: string) =>
-    tokens.some((token) => token.includes(needle));
-  if (hits("claude-agent-acp") || hits("claude-code-acp") || hits("codex-acp")) {
-    return true;
-  }
-  if (hits("qoder-ai/qodercli") || commandName.includes("qodercli")) {
-    return true;
-  }
-  return (
-    hits("kimi-code") || hits("kimi_code") || commandName.includes("kimi")
-  );
+  return harness.providerBridge !== null;
 }
 
 /** 所选供应商模型的思考等级候选；模型未声明时为空。 */

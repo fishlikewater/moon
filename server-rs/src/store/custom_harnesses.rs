@@ -14,6 +14,11 @@ const CUSTOM_HARNESS_COLUMNS: &str = "h.id, h.name, h.command, h.args_json, h.en
     h.capabilities_json, h.probed_at, h.probe_error, h.probe_failed_at, h.auth_methods_json,
     (SELECT COUNT(*) FROM agents a WHERE a.custom_harness_id = h.id) AS agent_count";
 
+/// 派生供应商桥接展示名；`agent_count` 同类的查询期字段，不落库。
+fn derive_provider_bridge(command: &str, args: &[String]) -> Option<String> {
+    crate::adapters::acp_provider::detect_bridge_kind(command, args).map(str::to_string)
+}
+
 #[derive(Debug, Clone)]
 pub struct CustomHarnessStore {
     db: Db,
@@ -45,6 +50,7 @@ impl CustomHarnessStore {
         .await?;
 
         Ok(CustomHarness {
+            provider_bridge: derive_provider_bridge(&input.command, &input.args),
             id: result.last_insert_rowid(),
             name: input.name,
             command: input.command,
@@ -121,6 +127,7 @@ impl CustomHarnessStore {
         }
 
         Ok(Some(CustomHarness {
+            provider_bridge: derive_provider_bridge(&command, &args),
             id,
             name,
             command,
@@ -284,8 +291,10 @@ fn map_row(row: CustomHarnessRow) -> AppResult<CustomHarness> {
         method.login_command =
             login_invocation(&row.command, &args, method).map(|invocation| invocation.display);
     }
+    let provider_bridge = derive_provider_bridge(&row.command, &args);
 
     Ok(CustomHarness {
+        provider_bridge,
         id: row.id,
         name: row.name,
         command: row.command,

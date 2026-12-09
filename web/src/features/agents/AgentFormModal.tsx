@@ -33,6 +33,7 @@ export function AgentFormModal({ controller, error }: AgentFormModalProps) {
     providerOptions,
     selectedProvider,
     providerBound,
+    bridgeNames,
     acpFormAvailability,
     effectiveCatalogLoading,
     modelGroups,
@@ -304,9 +305,10 @@ export function AgentFormModal({ controller, error }: AgentFormModalProps) {
                     </select>
                     <span className="field-hint">
                       绑定后启动智能体时按协议注入 Base URL / API
-                      Key；模型候选切换为供应商模型。Kimi Code / Codex ACP /
-                      Claude Code ACP 会写入隔离配置并注册该模型，其他 ACP
-                      agent 仅注入连接信息，模型需 agent 自身支持。
+                      Key；模型候选切换为供应商模型。
+                      {bridgeNames.length > 0
+                        ? `${bridgeNames.join(" / ")} 会写入隔离配置并注册该模型，其他 ACP agent 仅注入连接信息，模型需 agent 自身支持。`
+                        : "绑定支持桥接的 ACP agent 后会写入隔离配置并注册该模型。"}
                     </span>
                     {providerOptions.length === 0 && (
                       <span className="field-hint">

@@ -146,6 +146,8 @@ export interface CustomHarness {
   probeFailedAt: number | null;
   /** 最近一次 initialize 宣告的认证方式；从未宣告为空数组。 */
   authMethods: AcpAuthMethod[];
+  /** 供应商桥接展示名（如 "Qoder CLI"）；由 command/args 查询期实时计算，不可桥接为 null。 */
+  providerBridge: string | null;
 }
 
 /** `POST /api/custom-harnesses/:id/login` 响应；登录进程在可见终端中运行。 */

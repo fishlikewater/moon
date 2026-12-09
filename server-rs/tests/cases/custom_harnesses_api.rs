@@ -60,6 +60,11 @@ async fn custom_harness_crud_and_validation() {
     assert_eq!(created.body["args"][0], "agent.mjs");
     assert_eq!(created.body["env"]["ACP_DEBUG"], "1");
     assert_eq!(created.body["agentCount"].as_i64(), Some(0), "新条目没有引用");
+    assert_eq!(
+        created.body["providerBridge"],
+        Value::Null,
+        "普通 agent 不桥接供应商"
+    );
 
     // 再建一条验证列表按 id 升序。
     let second = post(
@@ -83,6 +88,62 @@ async fn custom_harness_crud_and_validation() {
     assert_eq!(ids, vec![harness_id, second_id], "列表应按 id 升序");
     assert_eq!(agent_count(&list.body, harness_id), 0);
     assert_eq!(agent_count(&list.body, second_id), 0);
+
+    // 供应商桥接展示名由 command/args 查询期实时派生（不落库）：
+    // 改成 Qoder CLI 指纹即带出，清除指纹即回 null。
+    let bridged = patch(
+        &app,
+        &format!("/api/custom-harnesses/{second_id}"),
+        json!({
+            "command": "npx.cmd",
+            "args": ["-y", "@qoder-ai/qodercli@1.1.107", "--acp"]
+        }),
+    )
+    .await;
+    assert_eq!(bridged.status, StatusCode::OK, "{:?}", bridged.body);
+    assert_eq!(
+        bridged.body["providerBridge"], "Qoder CLI",
+        "桥接展示名应由 command/args 实时派生"
+    );
+    // 读路径（GET 详情与列表走 map_row）同样必须带出派生字段：
+    // 前端唯一数据源是查询响应，缺失会让桥接判定静默失效。
+    let fetched = get(&app, &format!("/api/custom-harnesses/{second_id}")).await;
+    assert_eq!(fetched.status, StatusCode::OK, "{:?}", fetched.body);
+    assert_eq!(
+        fetched.body["providerBridge"], "Qoder CLI",
+        "GET 详情应带出桥接展示名"
+    );
+    let list_after = get(&app, "/api/custom-harnesses").await;
+    assert_eq!(list_after.status, StatusCode::OK);
+    assert_eq!(
+        list_after
+            .body
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"].as_i64() == Some(second_id))
+            .expect("列表应包含该条目")["providerBridge"],
+        "Qoder CLI",
+        "列表应带出桥接展示名"
+    );
+    let unbridged = patch(
+        &app,
+        &format!("/api/custom-harnesses/{second_id}"),
+        json!({"command": "npx", "args": []}),
+    )
+    .await;
+    assert_eq!(unbridged.status, StatusCode::OK, "{:?}", unbridged.body);
+    assert_eq!(
+        unbridged.body["providerBridge"],
+        Value::Null,
+        "清除桥接指纹后应不再桥接"
+    );
+    let fetched_again = get(&app, &format!("/api/custom-harnesses/{second_id}")).await;
+    assert_eq!(
+        fetched_again.body["providerBridge"],
+        Value::Null,
+        "清除指纹后 GET 详情应回 null"
+    );
 
     // 更新：部分字段。
     let updated = patch(

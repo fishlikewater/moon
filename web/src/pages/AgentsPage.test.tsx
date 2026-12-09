@@ -9,7 +9,13 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import type { Agent, AgentRun, HarnessModelCatalog } from "@moon/shared";
+import type {
+  Agent,
+  ApiProvider,
+  CustomHarness,
+  AgentRun,
+  HarnessModelCatalog,
+} from "@moon/shared";
 import { api } from "../api/client";
 import { CUSTOM_MODEL_VALUE } from "../hooks/useAgentForm";
 import AgentsPage from "./AgentsPage";
@@ -482,5 +488,148 @@ describe("AgentsPage 智能体表单", () => {
     );
     expect(fallbackModel.value).toBe(CUSTOM_MODEL_VALUE);
     expect(fallbackReasoning.disabled).toBe(true);
+  });
+
+  // 供应商 hint 的桥接名单来自注册表 providerBridge 派生字段（后端实时计算）；
+  // 组件层回归保护：改回硬编码名单或破坏去重时这里必须失败。
+  describe("供应商 hint 桥接名单", () => {
+    const provider: ApiProvider = {
+      id: 7,
+      name: "magpie",
+      protocol: "openai",
+      baseUrl: "https://api.example.com",
+      apiKey: "key",
+      enabled: true,
+      models: [],
+      agentCount: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    function acpHarness(
+      id: number,
+      name: string,
+      args: string[],
+      providerBridge: string | null,
+    ): CustomHarness {
+      return {
+        id,
+        name,
+        command: "npx.cmd",
+        args,
+        env: {},
+        createdAt: 1,
+        agentCount: 0,
+        capabilities: {
+          models: [{ value: "declared-model", name: "Declared Model" }],
+          currentModelId: null,
+          modes: [],
+          currentModeId: null,
+          configOptions: [],
+          loadSession: true,
+          nativeSystemPrompt: false,
+          authMethods: [],
+        },
+        probedAt: null,
+        probeError: null,
+        probeFailedAt: null,
+        authMethods: [],
+        providerBridge,
+      };
+    }
+
+    async function openAcpFormWith(
+      providers: ApiProvider[],
+      harnesses: CustomHarness[],
+    ) {
+      vi.mocked(api.agents.list).mockResolvedValue([]);
+      vi.mocked(api.runs.active).mockResolvedValue([]);
+      vi.mocked(api.apiProviders.list).mockResolvedValue(providers);
+      vi.mocked(api.customHarnesses.list).mockResolvedValue(harnesses);
+      vi.mocked(api.harnesses.models).mockResolvedValue(catalog);
+      vi.mocked(api.acpRegistry.list).mockResolvedValue({
+        agents: [],
+        source: "snapshot",
+        fetchedAt: 1,
+      });
+      render(
+        <MemoryRouter initialEntries={["/agents"]}>
+          <AgentsPage />
+        </MemoryRouter>,
+      );
+
+      fireEvent.click(
+        await screen.findByRole("button", { name: "新建智能体" }),
+      );
+      const dialog = await screen.findByRole("dialog");
+      const harnessSelect = within(dialog).getByLabelText(
+        "harness",
+      ) as HTMLSelectElement;
+      fireEvent.change(harnessSelect, { target: { value: "acp" } });
+      const customSelect = await within(dialog).findByLabelText(
+        "选择自定义 ACP agent",
+      ) as HTMLSelectElement;
+      fireEvent.change(customSelect, { target: { value: "8" } });
+      const providerSelect = within(dialog).getByLabelText(
+        "选择模型供应商",
+      ) as HTMLSelectElement;
+      fireEvent.change(providerSelect, { target: { value: "7" } });
+      return dialog;
+    }
+
+    it("hint 名单来自 providerBridge 去重而非硬编码", async () => {
+      const dialog = await openAcpFormWith(
+        [provider],
+        [
+          acpHarness(5, "Qoder CLI", ["-y", "@qoder-ai/qodercli", "--acp"], "Qoder CLI"),
+          acpHarness(6, "Kimi Code", ["-y", "@moonshot-ai/kimi-code", "acp"], "Kimi Code"),
+          acpHarness(7, "Qoder 副本", ["-y", "@qoder-ai/qodercli", "--acp"], "Qoder CLI"),
+          acpHarness(8, "Other ACP", ["-y", "@example/other-acp", "--acp"], null),
+        ],
+      );
+
+      // hook 层 modelHints 的名单句（非桥接 agent 绑定供应商时的提示）。
+      const hint = await waitFor(() => {
+        const found = [...dialog.querySelectorAll(".field-hint")].find((el) =>
+          (el.textContent ?? "").includes("仅在切换到"),
+        );
+        expect(found).toBeDefined();
+        return found;
+      });
+      const hint_text = hint?.textContent ?? "";
+      expect(hint_text).toContain("仅在切换到 Qoder CLI / Kimi Code 后生效");
+      // 去重必须精确：重复的 Qoder 条目只能在名单里出现一次。
+      expect((hint_text.match(/Qoder CLI/g) ?? []).length).toBe(1);
+      expect(hint_text).not.toContain("Claude");
+
+      // AgentFormModal 可见 provider 字段 hint（真分支模板串）：
+      // 非桥接场景 hook 不产出「写入隔离配置」句，此 hint 只能来自组件。
+      const providerHint = await waitFor(() => {
+        const found = [...dialog.querySelectorAll(".field-hint")].find((el) =>
+          (el.textContent ?? "").includes("会写入隔离配置并注册该模型"),
+        );
+        expect(found).toBeDefined();
+        return found;
+      });
+      const provider_text = providerHint?.textContent ?? "";
+      expect(provider_text).toContain(
+        "Qoder CLI / Kimi Code 会写入隔离配置并注册该模型",
+      );
+      expect((provider_text.match(/Qoder CLI/g) ?? []).length).toBe(1);
+      expect(provider_text).not.toContain("Claude");
+      expect(provider_text).not.toContain("Codex ACP");
+    });
+
+    it("注册表无桥接 agent 时 hint 回退到无名单版本", async () => {
+      const dialog = await openAcpFormWith([provider], [
+        acpHarness(8, "Other ACP", ["-y", "@example/other-acp", "--acp"], null),
+      ]);
+
+      await waitFor(() => {
+        expect(dialog.textContent).toContain(
+          "绑定支持桥接的 ACP agent 后会写入隔离配置并注册该模型",
+        );
+      });
+    });
   });
 });

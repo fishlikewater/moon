@@ -69,7 +69,7 @@ use crate::domain::run_event::{RunEvent, RunInput};
 use crate::error::{AppError, AppResult};
 use crate::store::{ApiProviderStore, CustomHarnessStore};
 
-use super::acp_provider::{detect_bridge_kind, BridgeKind, ProviderBridgePlan};
+use super::acp_provider::{detect_bridge_is, ProviderBridgePlan};
 use super::frame_recording::{FrameRecorder, RecordingReader, RecordingWriter};
 
 use super::types::EventStream;
@@ -323,13 +323,13 @@ async fn run_with_harness(
 /// Kimi 的配置根：桥接计划优先，其次 harness env / 进程 env / 默认目录。
 fn kimi_home(harness: &CustomHarness, bridge: &Option<ProviderBridgePlan>) -> Option<PathBuf> {
     if let Some(plan) = bridge {
-        if plan.kind == BridgeKind::Kimi {
+        if plan.kind == "kimi" {
             if let Some((_, home)) = plan.env.iter().find(|(key, _)| key == "KIMI_CODE_HOME") {
                 return Some(PathBuf::from(home));
             }
         }
     }
-    if detect_bridge_kind(&harness.command, &harness.args) != Some(BridgeKind::Kimi) {
+    if !detect_bridge_is(&harness.command, &harness.args, "kimi") {
         return None;
     }
     if let Some(home) = harness.env.get("KIMI_CODE_HOME") {

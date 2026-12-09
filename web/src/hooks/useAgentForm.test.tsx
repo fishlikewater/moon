@@ -56,6 +56,7 @@ function customHarness(overrides: Partial<CustomHarness> = {}): CustomHarness {
     probeError: null,
     probeFailedAt: null,
     authMethods: [],
+    providerBridge: null,
     ...overrides,
   };
 }
@@ -350,6 +351,7 @@ describe("useAgentForm 候选模型", () => {
         name: "Qoder CLI",
         command: "npx.cmd",
         args: ["-y", "@qoder-ai/qodercli@1.1.107", "--acp"],
+        providerBridge: "Qoder CLI",
         capabilities: {
           models: [
             {
@@ -461,6 +463,77 @@ describe("useAgentForm 候选模型", () => {
         hint.includes("不读取 Moon 的供应商配置"),
       ),
     ).toBe(true);
+    // 注册表里没有任何桥接 agent 时，名单句回退到无名单版本。
+    expect(
+      result.current.modelHints.some((hint) =>
+        hint.includes("仅在绑定支持桥接的 ACP agent 后生效"),
+      ),
+    ).toBe(true);
+  });
+
+  it("提示名单来自 providerBridge 去重而非硬编码", async () => {
+    apiMock.providersList.mockResolvedValue([provider]);
+    apiMock.customList.mockResolvedValue([
+      // 重复的 Qoder 条目验证去重；顺序即注册表返回顺序。
+      customHarness({
+        id: 5,
+        name: "Qoder CLI",
+        command: "npx.cmd",
+        args: ["-y", "@qoder-ai/qodercli", "--acp"],
+        providerBridge: "Qoder CLI",
+      }),
+      customHarness({
+        id: 6,
+        name: "Kimi Code",
+        command: "npx.cmd",
+        args: ["-y", "@moonshot-ai/kimi-code", "acp"],
+        providerBridge: "Kimi Code",
+      }),
+      customHarness({
+        id: 7,
+        name: "Qoder 副本",
+        command: "npx.cmd",
+        args: ["-y", "@qoder-ai/qodercli", "--acp"],
+        providerBridge: "Qoder CLI",
+      }),
+      // 当前选中的非桥接 agent。
+      customHarness({
+        id: 8,
+        name: "Other ACP",
+        command: "npx.cmd",
+        args: ["-y", "@example/other-acp", "--acp"],
+        capabilities: {
+          models: [{ value: "declared-model", name: "Declared Model" }],
+          currentModelId: null,
+          modes: [],
+          currentModeId: null,
+          configOptions: [],
+          loadSession: true,
+          nativeSystemPrompt: false,
+          authMethods: [],
+        },
+      }),
+    ]);
+    const { result } = setup();
+    await waitForLoads(result);
+    act(() =>
+      result.current.setForm({
+        ...EMPTY_FORM,
+        harness: "acp",
+        customHarnessId: "8",
+        apiProviderId: "7",
+      }),
+    );
+
+    expect(result.current.providerBound).toBe(false);
+    // 空串兜底收窄类型；后续断言对空串必然失败，不用 ! 掩盖。
+    const nameHint =
+      result.current.modelHints.find((hint) => hint.includes("仅在切换到")) ??
+      "";
+    expect(nameHint).toContain("仅在切换到 Qoder CLI / Kimi Code 后生效");
+    // 去重必须精确：重复的 Qoder 条目只能出现一次。
+    expect((nameHint.match(/Qoder CLI/g) ?? []).length).toBe(1);
+    expect(nameHint).not.toContain("Claude");
   });
 
   it("桥接 ACP agent 绑定供应商时仍使用供应商模型候选", async () => {
@@ -471,6 +544,7 @@ describe("useAgentForm 候选模型", () => {
         name: "Kimi Code",
         command: "npx.cmd",
         args: ["-y", "@moonshot-ai/kimi-code@2.7.3", "acp"],
+        providerBridge: "Kimi Code",
         capabilities: {
           models: [{ value: "moon-7/other-model", name: "Other Model" }],
           currentModelId: null,

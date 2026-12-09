@@ -33,6 +33,10 @@ pub struct CustomHarness {
     pub probe_failed_at: Option<i64>,
     /// 最近一次 initialize 宣告的认证方式；从未宣告为空数组。
     pub auth_methods: Vec<AcpAuthMethod>,
+    /// 供应商桥接支持与展示名（如 "Qoder CLI"）；由 command/args 在查询时
+    /// 实时计算，不落库；不可桥接为 `None`。反序列化缺字段按 `None` 读。
+    #[serde(default)]
+    pub provider_bridge: Option<String>,
 }
 
 /// `POST /api/custom-harnesses/:id/login` 响应：可见终端中的登录进程。

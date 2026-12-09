@@ -58,6 +58,7 @@ describe("acpHarnessForm", () => {
       probeError: null,
       probeFailedAt: null,
       authMethods: [],
+      providerBridge: null,
     };
 
     expect(harnessFormFromItem(item)).toEqual({

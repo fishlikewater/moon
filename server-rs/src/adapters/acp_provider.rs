@@ -4,15 +4,20 @@
 //! 只读自身配置的 ACP agent 不够：agent 不会把供应商模型宣告给协议层，
 //! Moon 的模型偏好就永远只能回退到 agent 默认值。
 //!
-//! 本模块识别三类可桥接的 ACP agent，在**隔离目录**里写入它们各自的配置：
+//! 本模块以**策略注册表**组织供应商桥接：每个可桥接的 ACP agent 是一个
+//! `ProviderBridge` 实现（识别指纹、支持协议、隔离配置写入），全部条目登记
+//! 在 `BRIDGES` 常量注册表里。新增桥接 = 实现 trait + 注册表追加一项，
+//! 识别、协议校验与 plan 生成遍历注册表完成，不再有按 agent 发散的 match：
 //!
-//! - Kimi Code（`@moonshot-ai/kimi-code`）：`KIMI_CODE_HOME/config.toml`，
-//!   把供应商模型注册成 `moon-{providerId}/{modelId}` 并设为默认模型；
-//! - Codex ACP（`@zed-industries/codex-acp`）：`CODEX_HOME/config.toml`，
-//!   写根级 `model` / `model_provider`，密钥经 `env_key` 传递；
 //! - Claude Code ACP（`@agentclientprotocol/claude-agent-acp`，兼容旧名
 //!   `claude-code-acp`）：不写配置文件，
-//!   用 `CLAUDE_CONFIG_DIR` 隔离会话目录并注入 `ANTHROPIC_*` 与 `ANTHROPIC_MODEL`。
+//!   用 `CLAUDE_CONFIG_DIR` 隔离会话目录并注入 `ANTHROPIC_*` 与 `ANTHROPIC_MODEL`；
+//! - Codex ACP（`@zed-industries/codex-acp`）：`CODEX_HOME/config.toml`，
+//!   写根级 `model` / `model_provider`，密钥经 `env_key` 传递；
+//! - Kimi Code（`@moonshot-ai/kimi-code`）：`KIMI_CODE_HOME/config.toml`，
+//!   把供应商模型注册成 `moon-{providerId}/{modelId}` 并设为默认模型；
+//! - Qoder CLI（`@qoder-ai/qodercli`）：隔离 `settings.json` 注册
+//!   `providers.moon`，spawn 追加 `--config-dir`。
 //!
 //! 不识别或未选择供应商模型时返回 `None`，调用方保持原有 env 注入行为。
 
@@ -27,25 +32,55 @@ use crate::domain::provider::{ApiProvider, ProviderModel, ProviderProtocol};
 use crate::domain::session::RunSessionContext;
 use crate::error::{AppError, AppResult, ErrorCode};
 
-/// 可桥接的 ACP agent 类型。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BridgeKind {
-    Kimi,
-    Codex,
-    Claude,
-    Qoder,
+/// 单个桥接策略：识别一类 ACP agent 并为其生成供应商桥接计划。
+///
+/// 实现应为零大小结构体；全部条目登记在 `BRIDGES`。
+pub trait ProviderBridge: Sync {
+    /// 稳定策略 id（`"kimi"` 等）；`ProviderBridgePlan.kind` 与调用方分支用。
+    fn id(&self) -> &'static str;
+    /// 展示名（`"Kimi Code"` 等）；错误信息与 harness 派生字段来源。
+    fn display_name(&self) -> &'static str;
+    /// 该 agent 可接受的供应商协议；列表外协议在 spawn 前报可操作错误。
+    fn supported_protocols(&self) -> &'static [ProviderProtocol];
+    /// 按命令与参数识别；与前端无共享，识别能力由后端保证。
+    fn matches(&self, command_name: &str, tokens: &[String]) -> bool;
+    /// 在隔离目录写好该 agent 的供应商配置，产出 env / 模型 / 启动参数。
+    fn plan(
+        &self,
+        home: &Path,
+        provider: &ApiProvider,
+        model: &ProviderModel,
+        reasoning: Option<&str>,
+    ) -> AppResult<BridgeOutputs>;
 }
 
-impl BridgeKind {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            BridgeKind::Kimi => "Kimi Code",
-            BridgeKind::Codex => "Codex ACP",
-            BridgeKind::Claude => "Claude Code ACP",
-            BridgeKind::Qoder => "Qoder CLI",
-        }
-    }
+/// `ProviderBridge::plan` 的产出；`prepare_provider_bridge` 装配成完整计划。
+#[derive(Debug)]
+pub struct BridgeOutputs {
+    pub env: Vec<(String, String)>,
+    /// 协议层应下发的模型 id；Kimi 为注册后的 `moon-{providerId}/{modelId}`。
+    pub effective_model: Option<String>,
+    /// 模型已通过进程环境注入（Claude 的 `ANTHROPIC_MODEL`），
+    /// 协议层不再协商 `set_model`，也不产生「未宣告模型」提示。
+    pub model_via_env: bool,
+    /// 追加到 harness.args 之后的启动参数（Qoder 的 `--config-dir <home>`）。
+    pub extra_args: Vec<String>,
 }
+
+/// 全部桥接策略；顺序即识别顺序（原指纹检查顺序，互不重叠）。
+const BRIDGES: &[&dyn ProviderBridge] = &[&ClaudeBridge, &CodexBridge, &KimiBridge, &QoderBridge];
+
+/// 桥接策略零大小实现：Claude Code ACP。
+struct ClaudeBridge;
+
+/// 桥接策略零大小实现：Codex ACP。
+struct CodexBridge;
+
+/// 桥接策略零大小实现：Kimi Code。
+struct KimiBridge;
+
+/// 桥接策略零大小实现：Qoder CLI。
+struct QoderBridge;
 
 /// Codex 桥接的密钥环境变量；配置文件只引用键名，不落盘密钥。
 pub const CODEX_PROVIDER_KEY_ENV: &str = "MOON_ACP_PROVIDER_KEY";
@@ -53,7 +88,8 @@ pub const CODEX_PROVIDER_KEY_ENV: &str = "MOON_ACP_PROVIDER_KEY";
 /// 桥接计划：env 注入内容、需下发的模型 id，以及临时目录清理守卫。
 #[derive(Debug)]
 pub struct ProviderBridgePlan {
-    pub kind: BridgeKind,
+    /// 命中的桥接策略 id（[`ProviderBridge::id`]）。
+    pub kind: &'static str,
     pub env: Vec<(String, String)>,
     /// 协议层应下发的模型 id；Kimi 为注册后的 `moon-{providerId}/{modelId}`。
     pub effective_model: Option<String>,
@@ -77,11 +113,8 @@ impl Drop for Cleanup {
     }
 }
 
-/// 纯函数：按命令与参数识别可桥接的 ACP agent。
-///
-/// 先看完整包名（`@moonshot-ai/kimi-code`、`@zed-industries/codex-acp`），
-/// 再退回可执行文件名；不匹配普通 `npx` / `node`，避免误伤其他 agent。
-pub fn detect_bridge_kind(command: &str, args: &[String]) -> Option<BridgeKind> {
+/// 按命令与参数识别桥接策略（内部）。
+fn detect_bridge(command: &str, args: &[String]) -> Option<&'static dyn ProviderBridge> {
     let command_name = Path::new(command)
         .file_name()
         .map(|name| name.to_string_lossy().to_lowercase())
@@ -89,21 +122,25 @@ pub fn detect_bridge_kind(command: &str, args: &[String]) -> Option<BridgeKind> 
     let tokens: Vec<String> = std::iter::once(command_name.clone())
         .chain(args.iter().map(|arg| arg.to_lowercase()))
         .collect();
-    let hits = |needle: &str| tokens.iter().any(|token| token.contains(needle));
+    BRIDGES
+        .iter()
+        .copied()
+        .find(|bridge| bridge.matches(&command_name, &tokens))
+}
 
-    if hits("claude-agent-acp") || hits("claude-code-acp") {
-        return Some(BridgeKind::Claude);
-    }
-    if hits("codex-acp") {
-        return Some(BridgeKind::Codex);
-    }
-    if hits("kimi-code") || hits("kimi_code") || command_name.contains("kimi") {
-        return Some(BridgeKind::Kimi);
-    }
-    if hits("qoder-ai/qodercli") || command_name.contains("qodercli") {
-        return Some(BridgeKind::Qoder);
-    }
-    None
+/// 纯函数：按命令与参数识别可桥接的 ACP agent，返回桥接展示名。
+///
+/// 先看完整包名（`@moonshot-ai/kimi-code`、`@zed-industries/codex-acp`），
+/// 再退回可执行文件名；不匹配普通 `npx` / `node`，避免误伤其他 agent。
+/// harness 派生字段（`provider_bridge`）与测试断言共用本入口。
+pub fn detect_bridge_kind(command: &str, args: &[String]) -> Option<&'static str> {
+    detect_bridge(command, args).map(|bridge| bridge.display_name())
+}
+
+/// 纯函数：命令是否命中指定 id（[`ProviderBridge::id`]）的桥接策略；
+/// 调用方按 agent 类型分支（如 Kimi 会话目录解析）用它避免显示名耦合。
+pub fn detect_bridge_is(command: &str, args: &[String], bridge_id: &str) -> bool {
+    detect_bridge(command, args).is_some_and(|bridge| bridge.id() == bridge_id)
 }
 
 /// 读取表单里的模型 id；空值视为未选择。
@@ -130,7 +167,7 @@ pub fn prepare_provider_bridge(
     config: Option<&ModelConfig>,
     session: Option<&RunSessionContext>,
 ) -> AppResult<Option<ProviderBridgePlan>> {
-    let Some(kind) = detect_bridge_kind(&harness.command, &harness.args) else {
+    let Some(bridge) = detect_bridge(&harness.command, &harness.args) else {
         return Ok(None);
     };
     let Some(model_id) = requested_model(config) else {
@@ -147,23 +184,13 @@ pub fn prepare_provider_bridge(
             ))
         })?;
 
-    match (kind, provider.protocol) {
-        (BridgeKind::Codex, ProviderProtocol::Anthropic) => {
-            return Err(AppError::validation(
-                "Codex ACP 只支持 OpenAI 兼容供应商（responses 协议）；请把供应商协议改为 OpenAI，或为该智能体更换 ACP agent",
-            ));
-        }
-        (BridgeKind::Claude, ProviderProtocol::Openai) => {
-            return Err(AppError::validation(
-                "Claude Code ACP 只支持 Anthropic 兼容供应商；请把供应商协议改为 Anthropic，或为该智能体更换 ACP agent",
-            ));
-        }
-        (BridgeKind::Qoder, ProviderProtocol::Anthropic) => {
-            return Err(AppError::validation(
-                "Qoder CLI 桥接当前只支持 OpenAI 兼容供应商；请把供应商协议改为 OpenAI，或为该智能体更换 Codex ACP",
-            ));
-        }
-        _ => {}
+    if !bridge.supported_protocols().contains(&provider.protocol) {
+        return Err(AppError::validation(format!(
+            "{} 桥接只支持{}；请把供应商协议改为 {}，或为该智能体更换 ACP agent",
+            bridge.display_name(),
+            protocols_description(bridge.supported_protocols()),
+            wanted_protocol(bridge.supported_protocols()),
+        )));
     }
 
     let (home, cleanup) = match session {
@@ -191,55 +218,195 @@ pub fn prepare_provider_bridge(
     })?;
 
     let reasoning = requested_reasoning(config);
-    let (env, effective_model, model_via_env, extra_args) = match kind {
-        BridgeKind::Kimi => {
-            write_kimi_config(&home, provider, model, reasoning)?;
-            (
-                vec![(
-                    "KIMI_CODE_HOME".to_string(),
-                    home.to_string_lossy().to_string(),
-                )],
-                Some(kimi_model_id(provider.id, &model.id)),
-                false,
-                Vec::new(),
-            )
-        }
-        BridgeKind::Codex => {
-            write_codex_config(&home, provider, model)?;
-            let mut env = vec![("CODEX_HOME".to_string(), home.to_string_lossy().to_string())];
-            if !provider.api_key.trim().is_empty() {
-                env.push((CODEX_PROVIDER_KEY_ENV.to_string(), provider.api_key.clone()));
-            }
-            (env, Some(model.id.clone()), false, Vec::new())
-        }
-        BridgeKind::Claude => (
-            claude_env(&home, provider, &model.id),
-            Some(model.id.clone()),
-            true,
-            Vec::new(),
-        ),
-        BridgeKind::Qoder => {
-            write_qoder_settings(&home, provider, model)?;
-            (
-                Vec::new(),
-                Some(model.id.clone()),
-                false,
-                vec![
-                    "--config-dir".to_string(),
-                    home.to_string_lossy().to_string(),
-                ],
-            )
-        }
-    };
+    let BridgeOutputs {
+        env,
+        effective_model,
+        model_via_env,
+        extra_args,
+    } = bridge.plan(&home, provider, model, reasoning)?;
 
     Ok(Some(ProviderBridgePlan {
-        kind,
+        kind: bridge.id(),
         env,
         effective_model,
         model_via_env,
         extra_args,
         _cleanup: cleanup,
     }))
+}
+
+/// 协议校验错误里的已支持协议描述：带前导空格接在「只支持」之后；
+/// 多协议用「 / 」连接。
+fn protocols_description(protocols: &[ProviderProtocol]) -> String {
+    let names: Vec<&str> = protocols
+        .iter()
+        .map(|protocol| match protocol {
+            ProviderProtocol::Anthropic => "Anthropic 兼容供应商",
+            ProviderProtocol::Openai => "OpenAI 兼容供应商",
+        })
+        .collect();
+    format!(" {}", names.join(" / "))
+}
+
+/// 协议校验错误里「请改为」的目标协议名：取自桥接支持列表。
+///
+/// 多协议桥接（如 Kimi 两种协议都接受）永远不会进入报错分支，
+/// 因此列表首项就是要改的目标。
+fn wanted_protocol(protocols: &[ProviderProtocol]) -> &'static str {
+    match protocols.first() {
+        Some(ProviderProtocol::Anthropic) => "Anthropic",
+        Some(ProviderProtocol::Openai) => "OpenAI",
+        None => "受支持的协议",
+    }
+}
+
+impl ProviderBridge for ClaudeBridge {
+    fn id(&self) -> &'static str {
+        "claude"
+    }
+
+    fn display_name(&self) -> &'static str {
+        "Claude Code ACP"
+    }
+
+    fn supported_protocols(&self) -> &'static [ProviderProtocol] {
+        &[ProviderProtocol::Anthropic]
+    }
+
+    fn matches(&self, _command_name: &str, tokens: &[String]) -> bool {
+        tokens
+            .iter()
+            .any(|token| token.contains("claude-agent-acp") || token.contains("claude-code-acp"))
+    }
+
+    fn plan(
+        &self,
+        home: &Path,
+        provider: &ApiProvider,
+        model: &ProviderModel,
+        _reasoning: Option<&str>,
+    ) -> AppResult<BridgeOutputs> {
+        Ok(BridgeOutputs {
+            env: claude_env(home, provider, &model.id),
+            effective_model: Some(model.id.clone()),
+            model_via_env: true,
+            extra_args: Vec::new(),
+        })
+    }
+}
+
+impl ProviderBridge for CodexBridge {
+    fn id(&self) -> &'static str {
+        "codex"
+    }
+
+    fn display_name(&self) -> &'static str {
+        "Codex ACP"
+    }
+
+    fn supported_protocols(&self) -> &'static [ProviderProtocol] {
+        &[ProviderProtocol::Openai]
+    }
+
+    fn matches(&self, _command_name: &str, tokens: &[String]) -> bool {
+        tokens.iter().any(|token| token.contains("codex-acp"))
+    }
+
+    fn plan(
+        &self,
+        home: &Path,
+        provider: &ApiProvider,
+        model: &ProviderModel,
+        _reasoning: Option<&str>,
+    ) -> AppResult<BridgeOutputs> {
+        write_codex_config(home, provider, model)?;
+        let mut env = vec![("CODEX_HOME".to_string(), home.to_string_lossy().to_string())];
+        if !provider.api_key.trim().is_empty() {
+            env.push((CODEX_PROVIDER_KEY_ENV.to_string(), provider.api_key.clone()));
+        }
+        Ok(BridgeOutputs {
+            env,
+            effective_model: Some(model.id.clone()),
+            model_via_env: false,
+            extra_args: Vec::new(),
+        })
+    }
+}
+
+impl ProviderBridge for KimiBridge {
+    fn id(&self) -> &'static str {
+        "kimi"
+    }
+
+    fn display_name(&self) -> &'static str {
+        "Kimi Code"
+    }
+
+    fn supported_protocols(&self) -> &'static [ProviderProtocol] {
+        &[ProviderProtocol::Openai, ProviderProtocol::Anthropic]
+    }
+
+    fn matches(&self, command_name: &str, tokens: &[String]) -> bool {
+        let hits = |needle: &str| tokens.iter().any(|token| token.contains(needle));
+        hits("kimi-code") || hits("kimi_code") || command_name.contains("kimi")
+    }
+
+    fn plan(
+        &self,
+        home: &Path,
+        provider: &ApiProvider,
+        model: &ProviderModel,
+        reasoning: Option<&str>,
+    ) -> AppResult<BridgeOutputs> {
+        write_kimi_config(home, provider, model, reasoning)?;
+        Ok(BridgeOutputs {
+            env: vec![(
+                "KIMI_CODE_HOME".to_string(),
+                home.to_string_lossy().to_string(),
+            )],
+            effective_model: Some(kimi_model_id(provider.id, &model.id)),
+            model_via_env: false,
+            extra_args: Vec::new(),
+        })
+    }
+}
+
+impl ProviderBridge for QoderBridge {
+    fn id(&self) -> &'static str {
+        "qoder"
+    }
+
+    fn display_name(&self) -> &'static str {
+        "Qoder CLI"
+    }
+
+    fn supported_protocols(&self) -> &'static [ProviderProtocol] {
+        &[ProviderProtocol::Openai]
+    }
+
+    fn matches(&self, command_name: &str, tokens: &[String]) -> bool {
+        let hits = |needle: &str| tokens.iter().any(|token| token.contains(needle));
+        hits("qoder-ai/qodercli") || command_name.contains("qodercli")
+    }
+
+    fn plan(
+        &self,
+        home: &Path,
+        provider: &ApiProvider,
+        model: &ProviderModel,
+        _reasoning: Option<&str>,
+    ) -> AppResult<BridgeOutputs> {
+        write_qoder_settings(home, provider, model)?;
+        Ok(BridgeOutputs {
+            env: Vec::new(),
+            effective_model: Some(model.id.clone()),
+            model_via_env: false,
+            extra_args: vec![
+                "--config-dir".to_string(),
+                home.to_string_lossy().to_string(),
+            ],
+        })
+    }
 }
 
 /// Kimi 注册后的模型 id；协议层使用它精确命中 `session/set_config_option`。
@@ -346,20 +513,29 @@ fn anthropic_base_url(raw: &str) -> String {
 ///
 /// schema 来自 Qoder CLI settings 定义：`protocol`/`authType`/`baseUrl`/
 /// `apiKey`/`displayName`/`models[]`；空密钥省略字段而不是写空串。
+/// 模型 capabilities 按供应商模型推导：tools 恒真、thinking=有思考等级、
+/// vision=支持图像输入；思考等级枚举本身无 schema 字段，只以布尔能力声明。
 fn write_qoder_settings(
     home: &Path,
     provider: &ApiProvider,
     model: &ProviderModel,
 ) -> AppResult<()> {
+    let mut capabilities = serde_json::json!({ "tools": true });
+    if !model.reasoning_levels.is_empty() {
+        capabilities["thinking"] = Value::Bool(true);
+    }
+    if model.input_types.iter().any(|kind| kind == "image") {
+        capabilities["vision"] = Value::Bool(true);
+    }
     let mut provider_entry = serde_json::json!({
         "protocol": "openai",
         "authType": "api-key",
         "baseUrl": provider.base_url,
-        "displayName": format!("Moon {}", provider.name),
+        "displayName": moon_display_name(&provider.name),
         "models": [{
             "model": model.id,
             "displayName": model.name,
-            "capabilities": { "tools": true },
+            "capabilities": capabilities,
         }],
     });
     if !provider.api_key.trim().is_empty() {
@@ -376,6 +552,16 @@ fn write_qoder_settings(
             error,
         )
     })
+}
+
+/// displayName 的「Moon」前缀去重：供应商名已带 Moon 前缀则原样返回。
+fn moon_display_name(provider_name: &str) -> String {
+    let trimmed = provider_name.trim();
+    if trimmed == "Moon" || trimmed.starts_with("Moon ") {
+        trimmed.to_string()
+    } else {
+        format!("Moon {trimmed}")
+    }
 }
 
 fn claude_env(home: &Path, provider: &ApiProvider, model_id: &str) -> Vec<(String, String)> {
@@ -434,6 +620,7 @@ mod tests {
             probe_error: None,
             probe_failed_at: None,
             auth_methods: Vec::new(),
+            provider_bridge: None,
         }
     }
 
@@ -497,18 +684,18 @@ mod tests {
                     "acp".to_string()
                 ]
             ),
-            Some(BridgeKind::Kimi)
+            Some("Kimi Code")
         );
         assert_eq!(
             detect_bridge_kind(
                 "node",
                 &[r"C:\cache\@zed-industries\codex-acp\bin\codex-acp.js".to_string()]
             ),
-            Some(BridgeKind::Codex)
+            Some("Codex ACP")
         );
         assert_eq!(
             detect_bridge_kind("claude-code-acp", &[]),
-            Some(BridgeKind::Claude)
+            Some("Claude Code ACP")
         );
         assert_eq!(
             detect_bridge_kind(
@@ -518,7 +705,7 @@ mod tests {
                     "@agentclientprotocol/claude-agent-acp@0.115.1".to_string()
                 ]
             ),
-            Some(BridgeKind::Claude)
+            Some("Claude Code ACP")
         );
         assert_eq!(
             detect_bridge_kind(
@@ -529,11 +716,11 @@ mod tests {
                     "--acp".to_string()
                 ]
             ),
-            Some(BridgeKind::Qoder)
+            Some("Qoder CLI")
         );
         assert_eq!(
             detect_bridge_kind("qodercli", &[]),
-            Some(BridgeKind::Qoder)
+            Some("Qoder CLI")
         );
         assert_eq!(
             detect_bridge_kind("npx", &["-y".to_string(), "some-agent".to_string()]),
@@ -557,7 +744,7 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        assert_eq!(plan.kind, BridgeKind::Kimi);
+        assert_eq!(plan.kind, "kimi");
         assert_eq!(
             plan.effective_model.as_deref(),
             Some("moon-7/deepseek-v4.1-flash")
@@ -587,7 +774,7 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        assert_eq!(plan.kind, BridgeKind::Codex);
+        assert_eq!(plan.kind, "codex");
         let home = env_value(&plan, "CODEX_HOME").unwrap().to_string();
         let text = fs::read_to_string(Path::new(&home).join("config.toml")).unwrap();
         assert!(text.contains("model = \"deepseek-v4.1-flash\""));
@@ -615,7 +802,7 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        assert_eq!(plan.kind, BridgeKind::Claude);
+        assert_eq!(plan.kind, "claude");
         assert!(plan.model_via_env);
         assert_eq!(
             env_value(&plan, "ANTHROPIC_BASE_URL"),
@@ -641,7 +828,7 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        assert_eq!(plan.kind, BridgeKind::Qoder);
+        assert_eq!(plan.kind, "qoder");
         assert_eq!(plan.effective_model.as_deref(), Some("deepseek-v4.1-flash"));
         assert!(!plan.model_via_env);
         assert!(plan.env.is_empty());
@@ -656,11 +843,42 @@ mod tests {
         assert_eq!(moon["protocol"], "openai");
         assert_eq!(moon["authType"], "api-key");
         assert_eq!(moon["baseUrl"], "https://opencode.ai/zen/go/v1");
-        assert_eq!(moon["displayName"], "Moon Moon Provider");
+        assert_eq!(moon["displayName"], "Moon Provider");
         assert_eq!(moon["apiKey"], "secret");
         assert_eq!(moon["models"][0]["model"], "deepseek-v4.1-flash");
         assert_eq!(moon["models"][0]["displayName"], "DeepSeek V4.1 Flash");
         assert_eq!(moon["models"][0]["capabilities"]["tools"], true);
+        assert_eq!(moon["models"][0]["capabilities"]["thinking"], true);
+        assert_eq!(moon["models"][0]["capabilities"]["vision"], true);
+    }
+
+    #[test]
+    fn qoder_capabilities_default_to_tools_only_without_reasoning_or_image() {
+        let h = harness("Qoder", "npx.cmd", &["-y", "@qoder-ai/qodercli", "--acp"]);
+        let mut minimal = provider(ProviderProtocol::Openai, "secret");
+        minimal.models[0].reasoning_levels = Vec::new();
+        minimal.models[0].input_types = vec!["text".to_string()];
+        let plan = prepare_provider_bridge(
+            &h,
+            &minimal,
+            Some(&config("deepseek-v4.1-flash", None)),
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        let home = PathBuf::from(&plan.extra_args[1]);
+        let text = fs::read_to_string(home.join("settings.json")).unwrap();
+        let settings: Value = serde_json::from_str(&text).unwrap();
+        let capabilities = &settings["providers"]["moon"]["models"][0]["capabilities"];
+        assert_eq!(capabilities["tools"], true);
+        assert!(
+            capabilities.get("thinking").is_none(),
+            "无思考等级不得写 thinking：{capabilities}"
+        );
+        assert!(
+            capabilities.get("vision").is_none(),
+            "无图像输入不得写 vision：{capabilities}"
+        );
     }
 
     #[test]
@@ -714,6 +932,11 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.message.contains("OpenAI 兼容"));
+        assert!(
+            error.message.contains("请把供应商协议改为 OpenAI"),
+            "目标协议必须指向桥接支持的协议而非当前被拒协议：{}",
+            error.message
+        );
 
         let claude = harness("Claude", "npx.cmd", &["@zed-industries/claude-code-acp"]);
         let error = prepare_provider_bridge(
@@ -724,6 +947,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.message.contains("Anthropic 兼容"));
+        assert!(error.message.contains("请把供应商协议改为 Anthropic"));
 
         let qoder = harness("Qoder", "npx.cmd", &["-y", "@qoder-ai/qodercli", "--acp"]);
         let error = prepare_provider_bridge(
@@ -734,6 +958,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.message.contains("Qoder CLI"));
+        assert!(error.message.contains("请把供应商协议改为 OpenAI"));
     }
 
     #[test]
@@ -772,5 +997,13 @@ mod tests {
         drop(temp);
         assert!(!Path::new(&temp_home).exists());
         let _ = fs::remove_dir_all(storage);
+    }
+
+    #[test]
+    fn moon_display_name_dedupes_moon_prefix() {
+        assert_eq!(moon_display_name("Moon Provider"), "Moon Provider");
+        assert_eq!(moon_display_name("  Moon "), "Moon");
+        assert_eq!(moon_display_name("OpenRouter"), "Moon OpenRouter");
+        assert_eq!(moon_display_name("月亮供应商"), "Moon 月亮供应商");
     }
 }

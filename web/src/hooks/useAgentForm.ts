@@ -300,10 +300,9 @@ export function useAgentForm({
     form.harness === "acp" && selectedProvider !== undefined;
   const providerBound =
     providerSelected &&
-    supportsProviderBridge(
-      selectedCustomHarness?.command ?? "",
-      selectedCustomHarness?.args ?? [],
-    );
+    supportsProviderBridge({
+      providerBridge: selectedCustomHarness?.providerBridge ?? null,
+    });
   const providerCatalogModels = useMemo<HarnessModelOption[]>(() => {
     if (!providerBound) {
       return [];
@@ -411,18 +410,31 @@ export function useAgentForm({
         : (acpReasoningChoices ?? []).length > 0
       : selectedModel !== null && reasoningLevels.length > 0);
 
+  // 支持桥接的 agent 展示名名单：注册表里 providerBridge 非空去重；
+  // 名单随注册表数据变化，不再硬编码；modelHints 与表单 hint 共用。
+  const bridgeNames = Array.from(
+    new Set(
+      customHarnesses
+        .map((harness) => harness.providerBridge)
+        .filter((name): name is string => name !== null),
+    ),
+  );
+
   const modelHints: string[] = [];
   if (form.harness === "acp") {
     if (providerBound) {
       const count = providerModelChoices(selectedProvider).length;
+      const bridgeName = selectedCustomHarness?.providerBridge ?? "";
       modelHints.push(
         count === 0
           ? `供应商「${selectedProvider?.name}」未配置模型；可手填模型 id，或回供应商编辑。`
-          : `模型候选来自供应商「${selectedProvider?.name}」（${count} 个）；Kimi Code / Codex ACP / Claude Code ACP / Qoder CLI 会写入隔离配置并注册该模型。`,
+          : `模型候选来自供应商「${selectedProvider?.name}」（${count} 个）；${bridgeName} 会写入隔离配置并注册该模型。`,
       );
     } else if (providerSelected) {
       modelHints.push(
-        `该 ACP agent 不读取 Moon 的供应商配置；模型候选来自 agent 宣告，供应商「${selectedProvider?.name}」仅在切换到 Kimi Code / Codex ACP / Claude Code ACP / Qoder CLI 后生效。`,
+        bridgeNames.length === 0
+          ? `该 ACP agent 不读取 Moon 的供应商配置；模型候选来自 agent 宣告，供应商「${selectedProvider?.name}」仅在绑定支持桥接的 ACP agent 后生效。`
+          : `该 ACP agent 不读取 Moon 的供应商配置；模型候选来自 agent 宣告，供应商「${selectedProvider?.name}」仅在切换到 ${bridgeNames.join(" / ")} 后生效。`,
       );
     }
     const capabilities = selectedCustomHarness?.capabilities ?? null;
@@ -885,6 +897,7 @@ export function useAgentForm({
     providerOptions,
     selectedProvider,
     providerBound,
+    bridgeNames,
     acpFormAvailability,
     selectedCustomHarness,
     catalogModels,
