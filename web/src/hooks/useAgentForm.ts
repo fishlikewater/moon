@@ -418,11 +418,11 @@ export function useAgentForm({
       modelHints.push(
         count === 0
           ? `供应商「${selectedProvider?.name}」未配置模型；可手填模型 id，或回供应商编辑。`
-          : `模型候选来自供应商「${selectedProvider?.name}」（${count} 个）；Kimi Code / Codex ACP / Claude Code ACP 会写入隔离配置并注册该模型。`,
+          : `模型候选来自供应商「${selectedProvider?.name}」（${count} 个）；Kimi Code / Codex ACP / Claude Code ACP / Qoder CLI 会写入隔离配置并注册该模型。`,
       );
     } else if (providerSelected) {
       modelHints.push(
-        `该 ACP agent 不读取 Moon 的供应商配置；模型候选来自 agent 宣告，供应商「${selectedProvider?.name}」仅在切换到 Kimi Code / Codex ACP / Claude Code ACP 后生效。`,
+        `该 ACP agent 不读取 Moon 的供应商配置；模型候选来自 agent 宣告，供应商「${selectedProvider?.name}」仅在切换到 Kimi Code / Codex ACP / Claude Code ACP / Qoder CLI 后生效。`,
       );
     }
     const capabilities = selectedCustomHarness?.capabilities ?? null;

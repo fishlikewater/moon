@@ -342,7 +342,7 @@ describe("useAgentForm 候选模型", () => {
     updatedAt: 1,
   };
 
-  it("非桥接 ACP agent 绑定供应商时回退到 agent 宣告模型", async () => {
+  it("Qoder 桥接绑定供应商时使用供应商模型候选与提示", async () => {
     apiMock.providersList.mockResolvedValue([provider]);
     apiMock.customList.mockResolvedValue([
       customHarness({
@@ -350,6 +350,63 @@ describe("useAgentForm 候选模型", () => {
         name: "Qoder CLI",
         command: "npx.cmd",
         args: ["-y", "@qoder-ai/qodercli@1.1.107", "--acp"],
+        capabilities: {
+          models: [
+            {
+              value: "auto",
+              name: "Auto",
+            },
+          ],
+          currentModelId: "auto",
+          modes: [],
+          currentModeId: null,
+          configOptions: [],
+          loadSession: true,
+          nativeSystemPrompt: false,
+          authMethods: [],
+        },
+      }),
+    ]);
+    const { result } = setup();
+    await waitForLoads(result);
+    act(() =>
+      result.current.setForm({
+        ...EMPTY_FORM,
+        harness: "acp",
+        customHarnessId: "5",
+        apiProviderId: "7",
+      }),
+    );
+
+    expect(result.current.providerBound).toBe(true);
+    expect(
+      result.current.modelGroups.flatMap((group) =>
+        group.models.map((model) => model.modelId),
+      ),
+    ).toEqual(["auto/deepseek-v4.1-flash"]);
+    act(() =>
+      result.current.setForm((prev) => ({
+        ...prev,
+        model: "auto/deepseek-v4.1-flash",
+      })),
+    );
+    // 思考等级来自供应商模型的 reasoningLevels。
+    expect(result.current.reasoningLevels).toEqual(["high"]);
+    expect(
+      result.current.modelHints.some((hint) =>
+        hint.includes("写入隔离配置并注册该模型"),
+      ),
+    ).toBe(true);
+  });
+
+  it("非桥接 ACP agent 绑定供应商时回退到 agent 宣告模型", async () => {
+    apiMock.providersList.mockResolvedValue([provider]);
+    apiMock.customList.mockResolvedValue([
+      customHarness({
+        id: 5,
+        name: "Other ACP",
+        command: "npx.cmd",
+        args: ["-y", "@example/other-acp@1.0.0", "--acp"],
         capabilities: {
           models: [
             {

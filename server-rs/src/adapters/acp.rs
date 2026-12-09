@@ -185,11 +185,18 @@ async fn run_with_harness(
             })
             .unwrap_or_default(),
     };
+    // 桥接的启动参数（Qoder 的 --config-dir）追加在 harness.args 之后；
+    // 不修改注册表定义本身。
+    let bridge_extra_args: Vec<String> = match &bridge {
+        Some(plan) => plan.extra_args.clone(),
+        None => Vec::new(),
+    };
 
     let (program, source) = resolved_program(&harness.command);
     let mut command = crate::process::command(&program);
     command
         .args(&harness.args)
+        .args(&bridge_extra_args)
         .current_dir(&input.workspace_dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -236,6 +243,9 @@ async fn run_with_harness(
     let model_via_env = bridge
         .as_ref()
         .is_some_and(|plan| plan.model_via_env);
+    // 桥接供应商模型来自 Moon 注入的隔离配置，agent 宣告列表必然不含它；
+    // 模型链命中不了宣告值时不得提示「未宣告模型」（与 model_via_env 同理）。
+    let model_from_bridge = model_override.is_some();
     let clock = super::RunClock::new();
     let result = super::with_run_timeout(
         input.timeout,
@@ -249,6 +259,7 @@ async fn run_with_harness(
             sender,
             model_override,
             model_via_env,
+            model_from_bridge,
             interactions.as_deref(),
             &clock,
             store,
@@ -581,6 +592,7 @@ async fn run_protocol(
     sender: &mpsc::Sender<AppResult<RunEvent>>,
     model_override: Option<&str>,
     model_via_env: bool,
+    model_from_bridge: bool,
     interactions: Option<&dyn InteractionBroker>,
     clock: &super::RunClock,
     store: &CustomHarnessStore,
@@ -685,6 +697,7 @@ async fn run_protocol(
                     &accept_updates,
                     model_override,
                     model_via_env,
+                    model_from_bridge,
                     store,
                     harness_id,
                 )
@@ -705,6 +718,7 @@ async fn run_session(
     accept_updates: &Arc<AtomicBool>,
     model_override: Option<&str>,
     model_via_env: bool,
+    model_from_bridge: bool,
     store: &CustomHarnessStore,
     harness_id: i64,
 ) -> Result<RunOutcome, SdkError> {
@@ -786,6 +800,7 @@ async fn run_session(
         sender,
         model_override,
         model_via_env,
+        model_from_bridge,
     )
     .await?;
 
@@ -1217,6 +1232,7 @@ async fn apply_session_preferences(
     sender: &mpsc::Sender<AppResult<RunEvent>>,
     model_override: Option<&str>,
     model_via_env: bool,
+    model_from_bridge: bool,
 ) -> Result<(), SdkError> {
     let config = input.config.as_ref();
     let session_mode = config
@@ -1367,6 +1383,7 @@ async fn apply_session_preferences(
         connection,
         sender,
         model_override,
+        model_from_bridge,
     )
     .await
 }
@@ -1462,6 +1479,7 @@ async fn apply_model_preference(
     connection: &ConnectionTo<Agent>,
     sender: &mpsc::Sender<AppResult<RunEvent>>,
     model_override: Option<&str>,
+    model_from_bridge: bool,
 ) -> Result<(), SdkError> {
     let requested = model_override
         .map(str::trim)
@@ -1486,14 +1504,18 @@ async fn apply_model_preference(
 
     if let Some(option) = model_config_option(capabilities) {
         if !option.options.iter().any(|choice| choice.value == resolved) {
-            send_event(
-                sender,
-                RunEvent::Status(format!(
-                    "ACP agent 未宣告模型「{requested}」，沿用 agent 默认模型"
-                )),
-            )
-            .await
-            .map_err(sdk_internal)?;
+            // 桥接供应商模型经 Moon 注入的隔离配置生效，agent 宣告列表不含
+            // 它属预期；提示只会误导，静默沿用即可。
+            if !model_from_bridge {
+                send_event(
+                    sender,
+                    RunEvent::Status(format!(
+                        "ACP agent 未宣告模型「{requested}」，沿用 agent 默认模型"
+                    )),
+                )
+                .await
+                .map_err(sdk_internal)?;
+            }
         } else if option.current_value.as_deref() != Some(resolved.as_str()) {
             let result = connection
                 .send_request(SetSessionConfigOptionRequest::new(
@@ -1535,14 +1557,17 @@ async fn apply_model_preference(
             }
         }
     } else {
-        send_event(
-            sender,
-            RunEvent::Status(format!(
-                "ACP agent 未宣告模型「{requested}」，沿用 agent 默认模型"
-            )),
-        )
-        .await
-        .map_err(sdk_internal)?;
+        // 桥接模型不要求 agent 宣告：注入配置里模型已可用。
+        if !model_from_bridge {
+            send_event(
+                sender,
+                RunEvent::Status(format!(
+                    "ACP agent 未宣告模型「{requested}」，沿用 agent 默认模型"
+                )),
+            )
+            .await
+            .map_err(sdk_internal)?;
+        }
     }
 
     Ok(())

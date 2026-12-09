@@ -34,6 +34,17 @@ fn require_node() {
     assert!(ok, "集成测试需要 PATH 中可用的 node 来运行 fake ACP agent");
 }
 
+/// node 绝对路径：桥接检测需要 command basename 或参数 token 命中，
+/// 用绝对路径绕过 PATH 解析并保持命令可执行。
+fn node_executable() -> String {
+    let output = std::process::Command::new("node")
+        .arg("-p")
+        .arg("process.execPath")
+        .output()
+        .expect("node 应可执行");
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
 struct TestHarness {
     state: AppState,
     workspace: PathBuf,
@@ -1254,6 +1265,91 @@ async fn acp_adapter_applies_agent_model_and_skips_unknown() {
     assert!(
         !unknown_recorded.contains("session/set_config_option"),
         "未知模型不应发送设置请求：{unknown_recorded}"
+    );
+}
+
+/// 桥接供应商模型经注入配置生效，agent 宣告列表不含它属预期：
+/// 模型协商未命中宣告值时不得提示「未宣告模型」，但仍尝试下发 configOption。
+#[tokio::test]
+async fn acp_adapter_bridge_model_skips_unadvertised_warning() {
+    require_node();
+
+    let record_dir = tempfile::tempdir().unwrap();
+    let record_file = record_dir.path().join("requests.jsonl");
+    let harness = setup_fake_harness(vec![
+        "--mode".to_string(),
+        "record".to_string(),
+        "--record".to_string(),
+        record_file.to_string_lossy().to_string(),
+    ])
+    .await;
+
+    // 桥接检测只看命令 basename 与参数 token：把 node 的绝对路径作为
+    // command（与 fake agent 运行方式一致），并在脚本路径之后追加
+    // qodercli 包 token（fake agent 忽略多余 argv），即可命中桥接分支，
+    // 同时进程仍按 fake agent 脚本运行。
+    let node = node_executable();
+    harness
+        .state
+        .custom_harness_store
+        .update(
+            harness.custom_harness_id,
+            moon_server::domain::harness::UpdateCustomHarnessInput {
+                command: Some(node),
+                args: Some(vec![
+                    FAKE_AGENT_SCRIPT.to_string(),
+                    "@qoder-ai/qodercli@9.9.9".to_string(),
+                    "--mode".to_string(),
+                    "record".to_string(),
+                    "--record".to_string(),
+                    record_file.to_string_lossy().to_string(),
+                ]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let provider = harness
+        .state
+        .api_provider_store
+        .create(
+            "Bridge Provider",
+            moon_server::domain::provider::ProviderProtocol::Openai,
+            "https://provider.example/v1",
+            "sk-bridge",
+            true,
+            &[moon_server::domain::provider::ProviderModel {
+                id: "m9".to_string(),
+                name: "Bridge Model".to_string(),
+                context_window: None,
+                reasoning_levels: Vec::new(),
+                input_types: vec!["text".to_string()],
+            }],
+        )
+        .await
+        .unwrap();
+
+    let adapter: Arc<dyn HarnessAdapter> = Arc::new(AcpAdapter::new(
+        harness.state.custom_harness_store.clone(),
+        harness.state.api_provider_store.clone(),
+        Some(harness.custom_harness_id),
+    ));
+
+    // 桥接路径：绑定供应商 + 选定其模型（m9 不在 fake agent 宣告的 m1/m2 里）。
+    let mut input = run_input(&harness, "桥接模型", None);
+    input.config = json!({ "apiProviderId": provider.id, "model": "m9" }).as_object().cloned();
+    let events = collect_events(adapter, input).await;
+    assert!(
+        final_text(&events).is_some(),
+        "桥接模型运行不应中断：{events:?}"
+    );
+    assert!(
+        !events.iter().any(|event| matches!(
+            event,
+            RunEvent::Status(text) if text.contains("未宣告模型")
+        )),
+        "桥接模型不得产生未宣告提示：{events:?}"
     );
 }
 

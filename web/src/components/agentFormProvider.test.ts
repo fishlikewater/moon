@@ -92,7 +92,7 @@ describe("nextCustomHarnessSelection", () => {
 });
 
 describe("supportsProviderBridge", () => {
-  it("只认后端可注入供应商的三种桥接 agent", () => {
+  it("只认后端可注入供应商的四种桥接 agent", () => {
     expect(
       supportsProviderBridge("npx.cmd", [
         "-y",
@@ -115,36 +115,56 @@ describe("supportsProviderBridge", () => {
         "@zed-industries/claude-code-acp",
       ]),
     ).toBe(true);
-  });
-
-  it("其他 ACP agent 不注入供应商配置", () => {
     expect(
       supportsProviderBridge("npx.cmd", [
         "-y",
         "@qoder-ai/qodercli@1.1.107",
         "--acp",
       ]),
-    ).toBe(false);
+    ).toBe(true);
+  });
+
+  it("其他 ACP agent 不注入供应商配置", () => {
     expect(supportsProviderBridge("opencode", ["acp"])).toBe(false);
   });
 
-  it("命令名自带 kimi 的本地程序也算桥接", () => {
+  it("命令名自带 kimi 或 qodercli 的本地程序也算桥接", () => {
     expect(supportsProviderBridge("C:\\tools\\kimi.exe", ["acp"])).toBe(true);
+    expect(supportsProviderBridge("C:\\tools\\qodercli.exe", ["acp"])).toBe(
+      true,
+    );
   });
 
   it("只看命令 basename，目录名关键字不误判", () => {
+    // 命令目录含 kimi、参数是无关包：桥接判定不得因目录名命中 kimi 规则。
     expect(
       supportsProviderBridge("C:\\tools\\kimi-helper\\npx.cmd", [
         "-y",
-        "@qoder-ai/qodercli@1.1.107",
-        "--acp",
+        "@example/other-acp",
+        "acp",
       ]),
     ).toBe(false);
     expect(
       supportsProviderBridge("/opt/kimi-tools/npx", [
         "-y",
-        "@qoder-ai/qodercli@1.1.107",
-        "--acp",
+        "@example/other-acp",
+        "acp",
+      ]),
+    ).toBe(false);
+  });
+
+  it("qodercli 只认包名 token，目录名里的 qoder 不误判", () => {
+    expect(
+      supportsProviderBridge("npx.cmd", [
+        "-y",
+        "@example/qoder-something",
+        "acp",
+      ]),
+    ).toBe(false);
+    expect(
+      supportsProviderBridge("C:\\tools\\qoder\\npx.cmd", [
+        "-y",
+        "@example/other",
       ]),
     ).toBe(false);
   });

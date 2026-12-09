@@ -33,6 +33,7 @@ pub enum BridgeKind {
     Kimi,
     Codex,
     Claude,
+    Qoder,
 }
 
 impl BridgeKind {
@@ -41,6 +42,7 @@ impl BridgeKind {
             BridgeKind::Kimi => "Kimi Code",
             BridgeKind::Codex => "Codex ACP",
             BridgeKind::Claude => "Claude Code ACP",
+            BridgeKind::Qoder => "Qoder CLI",
         }
     }
 }
@@ -58,6 +60,8 @@ pub struct ProviderBridgePlan {
     /// 模型已通过进程环境注入（Claude 的 `ANTHROPIC_MODEL`），
     /// 协议层不再协商 `set_model`，也不产生「未宣告模型」提示。
     pub model_via_env: bool,
+    /// 追加到 harness.args 之后的启动参数（Qoder 的 `--config-dir <home>`）。
+    pub extra_args: Vec<String>,
     _cleanup: Cleanup,
 }
 
@@ -95,6 +99,9 @@ pub fn detect_bridge_kind(command: &str, args: &[String]) -> Option<BridgeKind> 
     }
     if hits("kimi-code") || hits("kimi_code") || command_name.contains("kimi") {
         return Some(BridgeKind::Kimi);
+    }
+    if hits("qoder-ai/qodercli") || command_name.contains("qodercli") {
+        return Some(BridgeKind::Qoder);
     }
     None
 }
@@ -151,6 +158,11 @@ pub fn prepare_provider_bridge(
                 "Claude Code ACP 只支持 Anthropic 兼容供应商；请把供应商协议改为 Anthropic，或为该智能体更换 ACP agent",
             ));
         }
+        (BridgeKind::Qoder, ProviderProtocol::Anthropic) => {
+            return Err(AppError::validation(
+                "Qoder CLI 桥接当前只支持 OpenAI 兼容供应商；请把供应商协议改为 OpenAI，或为该智能体更换 Codex ACP",
+            ));
+        }
         _ => {}
     }
 
@@ -179,7 +191,7 @@ pub fn prepare_provider_bridge(
     })?;
 
     let reasoning = requested_reasoning(config);
-    let (env, effective_model, model_via_env) = match kind {
+    let (env, effective_model, model_via_env, extra_args) = match kind {
         BridgeKind::Kimi => {
             write_kimi_config(&home, provider, model, reasoning)?;
             (
@@ -189,6 +201,7 @@ pub fn prepare_provider_bridge(
                 )],
                 Some(kimi_model_id(provider.id, &model.id)),
                 false,
+                Vec::new(),
             )
         }
         BridgeKind::Codex => {
@@ -197,13 +210,26 @@ pub fn prepare_provider_bridge(
             if !provider.api_key.trim().is_empty() {
                 env.push((CODEX_PROVIDER_KEY_ENV.to_string(), provider.api_key.clone()));
             }
-            (env, Some(model.id.clone()), false)
+            (env, Some(model.id.clone()), false, Vec::new())
         }
         BridgeKind::Claude => (
             claude_env(&home, provider, &model.id),
             Some(model.id.clone()),
             true,
+            Vec::new(),
         ),
+        BridgeKind::Qoder => {
+            write_qoder_settings(&home, provider, model)?;
+            (
+                Vec::new(),
+                Some(model.id.clone()),
+                false,
+                vec![
+                    "--config-dir".to_string(),
+                    home.to_string_lossy().to_string(),
+                ],
+            )
+        }
     };
 
     Ok(Some(ProviderBridgePlan {
@@ -211,6 +237,7 @@ pub fn prepare_provider_bridge(
         env,
         effective_model,
         model_via_env,
+        extra_args,
         _cleanup: cleanup,
     }))
 }
@@ -313,6 +340,42 @@ fn write_codex_config(home: &Path, provider: &ApiProvider, model: &ProviderModel
 fn anthropic_base_url(raw: &str) -> String {
     let trimmed = raw.trim().trim_end_matches('/');
     trimmed.strip_suffix("/v1").unwrap_or(trimmed).to_string()
+}
+
+/// Qoder 隔离 settings.json：`providers.moon` 注册供应商与模型。
+///
+/// schema 来自 Qoder CLI settings 定义：`protocol`/`authType`/`baseUrl`/
+/// `apiKey`/`displayName`/`models[]`；空密钥省略字段而不是写空串。
+fn write_qoder_settings(
+    home: &Path,
+    provider: &ApiProvider,
+    model: &ProviderModel,
+) -> AppResult<()> {
+    let mut provider_entry = serde_json::json!({
+        "protocol": "openai",
+        "authType": "api-key",
+        "baseUrl": provider.base_url,
+        "displayName": format!("Moon {}", provider.name),
+        "models": [{
+            "model": model.id,
+            "displayName": model.name,
+            "capabilities": { "tools": true },
+        }],
+    });
+    if !provider.api_key.trim().is_empty() {
+        provider_entry["apiKey"] = Value::String(provider.api_key.clone());
+    }
+    let settings = serde_json::json!({ "providers": { "moon": provider_entry } });
+    let text = serde_json::to_string_pretty(&settings)
+        .map_err(|error| AppError::internal(format!("Qoder settings 序列化失败：{error}")))?;
+    let path = home.join("settings.json");
+    fs::write(&path, text).map_err(|error| {
+        AppError::with_source(
+            ErrorCode::HarnessRunFailed,
+            format!("无法写入 Qoder CLI 的供应商配置：{}", path.display()),
+            error,
+        )
+    })
 }
 
 fn claude_env(home: &Path, provider: &ApiProvider, model_id: &str) -> Vec<(String, String)> {
@@ -458,6 +521,21 @@ mod tests {
             Some(BridgeKind::Claude)
         );
         assert_eq!(
+            detect_bridge_kind(
+                "npx.cmd",
+                &[
+                    "-y".to_string(),
+                    "@qoder-ai/qodercli@1.1.107".to_string(),
+                    "--acp".to_string()
+                ]
+            ),
+            Some(BridgeKind::Qoder)
+        );
+        assert_eq!(
+            detect_bridge_kind("qodercli", &[]),
+            Some(BridgeKind::Qoder)
+        );
+        assert_eq!(
             detect_bridge_kind("npx", &["-y".to_string(), "some-agent".to_string()]),
             None
         );
@@ -553,6 +631,59 @@ mod tests {
     }
 
     #[test]
+    fn qoder_bridge_writes_settings_json_with_config_dir() {
+        let h = harness("Qoder", "npx.cmd", &["-y", "@qoder-ai/qodercli@1.1.107", "--acp"]);
+        let plan = prepare_provider_bridge(
+            &h,
+            &provider(ProviderProtocol::Openai, "secret"),
+            Some(&config("deepseek-v4.1-flash", Some("high"))),
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(plan.kind, BridgeKind::Qoder);
+        assert_eq!(plan.effective_model.as_deref(), Some("deepseek-v4.1-flash"));
+        assert!(!plan.model_via_env);
+        assert!(plan.env.is_empty());
+        assert_eq!(plan.extra_args.len(), 2);
+        assert_eq!(plan.extra_args[0], "--config-dir");
+        let home = PathBuf::from(&plan.extra_args[1]);
+        assert!(home.is_dir());
+
+        let text = fs::read_to_string(home.join("settings.json")).unwrap();
+        let settings: Value = serde_json::from_str(&text).unwrap();
+        let moon = &settings["providers"]["moon"];
+        assert_eq!(moon["protocol"], "openai");
+        assert_eq!(moon["authType"], "api-key");
+        assert_eq!(moon["baseUrl"], "https://opencode.ai/zen/go/v1");
+        assert_eq!(moon["displayName"], "Moon Moon Provider");
+        assert_eq!(moon["apiKey"], "secret");
+        assert_eq!(moon["models"][0]["model"], "deepseek-v4.1-flash");
+        assert_eq!(moon["models"][0]["displayName"], "DeepSeek V4.1 Flash");
+        assert_eq!(moon["models"][0]["capabilities"]["tools"], true);
+    }
+
+    #[test]
+    fn qoder_bridge_omits_empty_api_key() {
+        let h = harness("Qoder", "npx.cmd", &["-y", "@qoder-ai/qodercli", "--acp"]);
+        let plan = prepare_provider_bridge(
+            &h,
+            &provider(ProviderProtocol::Openai, ""),
+            Some(&config("deepseek-v4.1-flash", None)),
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        let home = PathBuf::from(&plan.extra_args[1]);
+        let text = fs::read_to_string(home.join("settings.json")).unwrap();
+        let settings: Value = serde_json::from_str(&text).unwrap();
+        assert!(
+            settings["providers"]["moon"].get("apiKey").is_none(),
+            "空密钥不得写入 settings：{settings}"
+        );
+    }
+
+    #[test]
     fn missing_model_or_unknown_agent_keeps_env_only() {
         let provider = provider(ProviderProtocol::Openai, "secret");
         let kimi = harness("Kimi", "npx.cmd", &["@moonshot-ai/kimi-code"]);
@@ -593,6 +724,16 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.message.contains("Anthropic 兼容"));
+
+        let qoder = harness("Qoder", "npx.cmd", &["-y", "@qoder-ai/qodercli", "--acp"]);
+        let error = prepare_provider_bridge(
+            &qoder,
+            &provider(ProviderProtocol::Anthropic, "secret"),
+            Some(&config("deepseek-v4.1-flash", None)),
+            None,
+        )
+        .unwrap_err();
+        assert!(error.message.contains("Qoder CLI"));
     }
 
     #[test]

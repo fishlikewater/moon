@@ -40,11 +40,16 @@ export function supportsProviderBridge(
   args: string[],
 ): boolean {
   // 与后端一致：只看命令 basename，目录名里的关键字不参与判定。
-  const commandName = (command.split(/[\\/]/).pop() ?? command).toLowerCase();
+  // 字符类须同时含反斜杠与斜杠：[\\/] 在部分转译管线里会被折叠成
+  // 只匹配斜杠，Windows 路径切不开导致 basename 含 kimi 被误判。
+  const commandName = (command.split(/[\\\/]/).pop() ?? command).toLowerCase();
   const tokens = [commandName, ...args.map((arg) => arg.toLowerCase())];
   const hits = (needle: string) =>
     tokens.some((token) => token.includes(needle));
   if (hits("claude-agent-acp") || hits("claude-code-acp") || hits("codex-acp")) {
+    return true;
+  }
+  if (hits("qoder-ai/qodercli") || commandName.includes("qodercli")) {
     return true;
   }
   return (
