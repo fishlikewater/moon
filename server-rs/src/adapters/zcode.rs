@@ -28,7 +28,8 @@ use crate::error::{AppError, AppResult, ErrorCode};
 
 use super::types::{EventStream, HarnessAdapter};
 use super::{
-    describe_spawn_failure, tail, unique_temp_dir, unique_temp_dir_in, Cleanup,
+    describe_spawn_failure, resolve_moon_provider, tail, unique_temp_dir, unique_temp_dir_in,
+    Cleanup,
 };
 
 /// 安装目录下的 zcode 脚本；由协议处理器/卸载注册表/App Paths 给出的目录推导。
@@ -555,51 +556,6 @@ impl ZcodeAdapter {
         });
         Box::pin(tokio_stream::wrappers::ReceiverStream::new(receiver))
     }
-}
-
-/// 解析 Moon 供应商 selection：`moon-` 前缀 id 时从注册表查供应商。
-///
-/// 供应商缺失或已停用都返回可操作错误，运行在 spawn 前终止。
-async fn resolve_moon_provider(
-    providers: Option<&crate::store::ApiProviderStore>,
-    selection: Option<&crate::adapters::zcode_config::ZcodeModelSelection>,
-) -> AppResult<Option<crate::domain::provider::ApiProvider>> {
-    use crate::domain::provider::{is_moon_provider_id, MOON_PROVIDER_ID_PREFIX};
-
-    let Some(selection) = selection else {
-        return Ok(None);
-    };
-    if !is_moon_provider_id(&selection.provider_id) {
-        return Ok(None);
-    }
-    let Some(providers) = providers else {
-        return Err(AppError::harness_run_failed(
-            "所选模型来自 Moon 供应商，但当前运行环境未接入供应商注册表；请升级 Moon 后重试",
-        ));
-    };
-    let raw = selection
-        .provider_id
-        .trim_start_matches(MOON_PROVIDER_ID_PREFIX);
-    let provider_id: i64 = raw.parse().map_err(|_| {
-        AppError::harness_run_failed(format!(
-            "Moon 供应商模型选择无效：{raw}；请编辑智能体重新选择模型"
-        ))
-    })?;
-    let provider = providers
-        .get_by_id(provider_id)
-        .await?
-        .ok_or_else(|| {
-            AppError::harness_run_failed(
-                "所选模型来自 Moon 供应商，但该供应商已不存在；请编辑智能体重新选择模型",
-            )
-        })?;
-    if !provider.enabled {
-        return Err(AppError::harness_run_failed(format!(
-            "所选模型来自已停用的 Moon 供应商「{}」；请重新启用该供应商或更换模型",
-            provider.name
-        )));
-    }
-    Ok(Some(provider))
 }
 
 async fn run_zcode(

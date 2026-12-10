@@ -404,6 +404,7 @@ impl AppState {
                 adapter_factory,
                 workspace_dir: storage_root.join("agent-builder"),
                 catalog_reader: None,
+                api_providers: Some(Arc::new(api_provider_store.clone())),
                 settings: settings_service.clone(),
             }));
         let timeline_service = Arc::new(TimelineService::new(

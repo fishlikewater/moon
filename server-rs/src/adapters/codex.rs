@@ -27,7 +27,11 @@ use crate::error::{AppError, AppResult, ErrorCode};
 
 use super::frame_recording::FrameRecorder;
 use super::types::{EventStream, HarnessAdapter};
-use super::{describe_spawn_failure, tail, unique_temp_dir, Cleanup};
+use super::{
+    describe_spawn_failure, resolve_moon_provider, tail, unique_temp_dir, Cleanup,
+};
+use crate::adapters::acp_provider::CODEX_PROVIDER_KEY_ENV;
+use crate::domain::provider::{moon_prefixed_name, ApiProvider};
 
 const SESSION_NOT_FOUND_MARKER: &str = "no rollout found";
 
@@ -176,6 +180,148 @@ fn ensure_codex_home(home: &Path) -> std::io::Result<()> {
         write_minimal_config(&source.join("config.toml"), &config_path)?;
     }
     copy_if_exists(&source.join("auth.json"), &home.join("auth.json"))
+}
+
+/// Codex 只支持 OpenAI 兼容供应商；非 OpenAI 协议在 spawn 前终止并给出可操作指向。
+fn ensure_codex_provider_protocol(provider: &ApiProvider) -> AppResult<()> {
+    if provider.protocol != crate::domain::provider::ProviderProtocol::Openai {
+        return Err(AppError::harness_run_failed(format!(
+            "Codex 只支持 OpenAI 兼容供应商「{}」；请把供应商协议改为 OpenAI",
+            provider.name
+        )));
+    }
+    Ok(())
+}
+
+/// TOML basic string 值：`serde_json::to_string` 的转义与 TOML basic string 兼容
+/// （`build_system_prompt_args` 同一先例）。
+fn toml_value(value: &str) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| format!("{value:?}"))
+}
+
+/// 把 Moon 供应商段 upsert 进运行期 config.toml：同 id 旧段先移除再追加（幂等），
+/// 用户既有 `[model_providers.*]` 段原样保留；moon selection 同时把根级
+/// `model_provider` 指向 moon 段（替换既有值或插入键区）。
+///
+/// 密钥不落盘：段内只写 `env_key` 名（复用 `CODEX_PROVIDER_KEY_ENV`），密钥值
+/// 经进程 env 注入；空密钥省略 `env_key` 行。
+/// 读取运行期 config.toml：仅缺失视为空，其余读取错误原样返回——
+/// 不把权限/编码错误误当「文件缺失」覆盖写回（不静默吞错）。
+fn read_run_config_text(config_path: &Path) -> std::io::Result<String> {
+    match std::fs::read_to_string(config_path) {
+        Ok(text) => Ok(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(error) => Err(error),
+    }
+}
+
+/// 按行扫描移除全部 `[model_providers.moon-*]` 段；其余行原样保留。
+///
+/// `[[array of tables]]` 等其他表头同样会终止 moon 段的吞并；注释行不切换状态。
+fn remove_moon_provider_sections(text: &str) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::new();
+    let mut skipping = false;
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with('[') {
+            skipping = trimmed.starts_with("[model_providers.moon-");
+        }
+        if !skipping {
+            kept.push(line.to_string());
+        }
+    }
+    kept
+}
+
+fn upsert_moon_provider_config(
+    config_path: &Path,
+    provider: &ApiProvider,
+) -> std::io::Result<()> {
+    let section_name = format!("moon-{}", provider.id);
+    let existing = read_run_config_text(config_path)?;
+    let mut kept = remove_moon_provider_sections(&existing);
+
+    // 根级 model_provider：moon selection 时替换既有行，缺失则插到首个表头前。
+    let moon_model_provider = format!("model_provider = {}", toml_value(&section_name));
+    if let Some(position) = kept
+        .iter()
+        .position(|line| root_key_of(line) == "model_provider")
+    {
+        kept[position] = moon_model_provider;
+    } else {
+        let insert_at = kept
+            .iter()
+            .position(|line| line.trim_start().starts_with('['))
+            .unwrap_or(kept.len());
+        kept.insert(insert_at, moon_model_provider);
+    }
+
+    let mut section = vec![format!("[model_providers.{section_name}]")];
+    section.push(format!("name = {}", toml_value(&moon_prefixed_name(&provider.name))));
+    section.push(format!("base_url = {}", toml_value(&provider.base_url)));
+    section.push("wire_api = \"responses\"".to_string());
+    if !provider.api_key.trim().is_empty() {
+        section.push(format!("env_key = {}", toml_value(CODEX_PROVIDER_KEY_ENV)));
+    }
+    section.push(String::new());
+    kept.extend(section);
+
+    // 显式按字节写入（serde_json 只产生 UTF-8），与 write_minimal_config 一致。
+    std::fs::write(config_path, format!("{}\n", kept.join("\n")))
+}
+
+/// 运行期 config.toml 的根级键名（`key = value` 行提取，注释/段内行不匹配）。
+fn root_key_of(line: &str) -> &str {
+    line.trim_start()
+        .split('=')
+        .next()
+        .unwrap_or("")
+        .trim()
+}
+
+/// 非 moon selection 时把运行期 config.toml 对齐回非 Moon 状态：移除全部
+/// `[model_providers.moon-*]` 段；根级 `model_provider` 若被 moon 运行改写
+/// （值带 `moon-` 前缀），恢复为用户本机配置的根级值，用户本机没有则删除该行
+/// （codex 回落内置默认 provider）。
+///
+/// 无会话临时 home 每次运行都是全新最小配置，本函数是 no-op；会话复用路径
+/// （持久 codex-home）靠它避免「moon 运行后切回本地模型仍指向旧 moon
+/// provider」的残留。
+fn restore_non_moon_provider_config(config_path: &Path) -> std::io::Result<()> {
+    let existing = read_run_config_text(config_path)?;
+    let current = crate::adapters::codex_config::read_root_string(&existing, "model_provider");
+    let moon_tainted = current
+        .as_deref()
+        .is_some_and(crate::domain::provider::is_moon_provider_id);
+    let kept = remove_moon_provider_sections(&existing);
+    if !moon_tainted && kept.len() == existing.lines().count() {
+        return Ok(());
+    }
+
+    let mut kept = kept;
+    if moon_tainted {
+        // 用户本机 config 读取错误同样不静默吞掉：仅缺失视为无该键。
+        let user_text = read_run_config_text(&user_codex_home().join("config.toml"))?;
+        let user_provider =
+            crate::adapters::codex_config::read_root_string(&user_text, "model_provider");
+        let index = kept
+            .iter()
+            .position(|line| root_key_of(line) == "model_provider");
+        match (index, user_provider) {
+            (Some(i), Some(value)) => kept[i] = format!("model_provider = {}", toml_value(&value)),
+            (Some(i), None) => {
+                kept.remove(i);
+            }
+            (None, _) => {}
+        }
+    }
+    let new_text = format!("{}
+", kept.join("
+"));
+    if existing.trim_end() == new_text.trim_end() {
+        return Ok(());
+    }
+    std::fs::write(config_path, new_text)
 }
 
 /// 只保留根级模型字段与 `[model_providers.*]` 段，丢弃桌面端专用配置。
@@ -493,7 +639,16 @@ fn copy_if_exists(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::copy(from, to).map(|_| ())
 }
 
-pub struct CodexAdapter;
+pub struct CodexAdapter {
+    providers: Option<crate::store::ApiProviderStore>,
+}
+
+impl CodexAdapter {
+    /// 生产工厂注入供应商注册表；测试回退构造传 `None`。
+    pub fn new(providers: Option<crate::store::ApiProviderStore>) -> Self {
+        Self { providers }
+    }
+}
 
 impl HarnessAdapter for CodexAdapter {
     fn kind(&self) -> HarnessKind {
@@ -516,9 +671,10 @@ impl HarnessAdapter for CodexAdapter {
 
 impl CodexAdapter {
     fn start(&self, input: RunInput, cancel: Option<Arc<AtomicBool>>) -> EventStream {
+        let providers = self.providers.clone();
         let (sender, receiver) = mpsc::channel(128);
         tokio::spawn(async move {
-            if let Err(error) = run_codex(input, cancel, sender.clone()).await {
+            if let Err(error) = run_codex(input, cancel, sender.clone(), providers).await {
                 let _ = sender.send(Err(error)).await;
             }
         });
@@ -530,8 +686,40 @@ async fn run_codex(
     input: RunInput,
     cancel: Option<Arc<AtomicBool>>,
     sender: mpsc::Sender<AppResult<RunEvent>>,
+    providers: Option<crate::store::ApiProviderStore>,
 ) -> AppResult<()> {
     let home_plan = plan_codex_home(input.session.as_ref())?;
+    // moon- 前缀 selection 需要从供应商注册表解析供应商详情；失败直接终止
+    // 运行（可操作错误），不 spawn。Codex 只支持 OpenAI 兼容协议。
+    let model_selection =
+        crate::adapters::zcode_config::read_zcode_model_selection(input.config.as_ref());
+    let moon_provider = resolve_moon_provider(providers.as_ref(), model_selection.as_ref()).await?;
+    if let Some(provider) = &moon_provider {
+        ensure_codex_provider_protocol(provider)?;
+        // 每次 upsert 保证会话复用路径换供应商/换密钥即时生效。
+        upsert_moon_provider_config(&home_plan.home.join("config.toml"), provider).map_err(
+            |error| {
+                AppError::with_source(
+                    ErrorCode::HarnessRunFailed,
+                    "无法写入 Moon 供应商 Codex 配置",
+                    error,
+                )
+            },
+        )?;
+    } else {
+        // 会话复用路径的 config.toml 是持久的：切回本地模型时清理 moon 运行
+        // 留下的段与根级 provider 残留，避免仍指向旧 moon 供应商（临时 home
+        // 每次运行全新生成，restore 是 no-op）。
+        restore_non_moon_provider_config(&home_plan.home.join("config.toml")).map_err(
+            |error| {
+                AppError::with_source(
+                    ErrorCode::HarnessRunFailed,
+                    "无法恢复 Codex 供应商配置",
+                    error,
+                )
+            },
+        )?;
+    }
     let resolved = resolve_codex_command(
         input
             .config
@@ -571,6 +759,12 @@ async fn run_codex(
         .stderr(Stdio::piped());
     for (key, value) in &resolved.env {
         command.env(key, value);
+    }
+    // 供应商密钥只经 env 注入（config.toml 里只有 env_key 名）；空密钥不注入。
+    if let Some(provider) = &moon_provider {
+        if !provider.api_key.trim().is_empty() {
+            command.env(CODEX_PROVIDER_KEY_ENV, provider.api_key.trim());
+        }
     }
 
     let mut child = command.spawn().map_err(|error| spawn_error(error, "codex"))?;
@@ -715,6 +909,10 @@ async fn terminate(child: &mut tokio::process::Child) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::provider::{ApiProvider, ProviderProtocol};
+
+    /// 同进程内修改 MOON_CODEX_USER_HOME 的用例必须串行。
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn normalized(path: &Path) -> String {
         path.to_string_lossy().replace('\\', "/")
@@ -780,5 +978,311 @@ mod tests {
                 located.searched
             );
         }
+    }
+
+    fn provider_fixture(protocol: ProviderProtocol, api_key: &str) -> ApiProvider {
+        ApiProvider {
+            id: 7,
+            name: "DeepSeek".to_string(),
+            protocol,
+            base_url: "https://api.deepseek.com/v1".to_string(),
+            api_key: api_key.to_string(),
+            enabled: true,
+            models: Vec::new(),
+            agent_count: 0,
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+
+    #[test]
+    fn codex_provider_protocol_rejects_non_openai() {
+        let error = ensure_codex_provider_protocol(&provider_fixture(ProviderProtocol::Anthropic, ""))
+            .unwrap_err();
+        assert!(error.message.contains("OpenAI"), "{error}");
+        assert!(error.message.contains("DeepSeek"), "{error}");
+        ensure_codex_provider_protocol(&provider_fixture(ProviderProtocol::Openai, ""))
+            .expect("OpenAI 协议供应商应放行");
+    }
+
+    #[test]
+    fn moon_provider_config_upserts_idempotently() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_path = dir.path().join("config.toml");
+        std::fs::write(
+            &config_path,
+            concat!(
+                "model = \"gpt-6\"
+",
+                "model_provider = \"openai\"
+",
+                "
+",
+                "[model_providers.openai]
+",
+                "name = \"OpenAI\"
+",
+                "base_url = \"https://api.openai.com/v1\"
+",
+                "wire_api = \"responses\"
+",
+                "
+",
+                "[model_providers.moon-7]
+",
+                "name = \"Moon DeepSeek\"
+",
+                "base_url = \"https://stale.example/v1\"
+",
+                "wire_api = \"responses\"
+",
+                "env_key = \"MOON_ACP_PROVIDER_KEY\"
+",
+                "
+",
+                "[profiles.fast]
+",
+                "model_provider = \"openai\"
+",
+            ),
+        )
+        .unwrap();
+
+        let provider = provider_fixture(ProviderProtocol::Openai, "sk-secret");
+        upsert_moon_provider_config(&config_path, &provider).unwrap();
+        // 重复运行幂等：同 id 旧段唯一，不产生重复段。
+        upsert_moon_provider_config(&config_path, &provider).unwrap();
+
+        let text = std::fs::read_to_string(&config_path).unwrap();
+        assert_eq!(text.matches("[model_providers.moon-7]").count(), 1);
+        assert!(text.contains("[model_providers.openai]"), "用户段保留：{text}");
+        assert!(text.contains("[profiles.fast]"), "其他段保留：{text}");
+        assert!(text.contains("base_url = \"https://api.deepseek.com/v1\""), "{text}");
+        assert!(text.contains("name = \"Moon DeepSeek\""), "{text}");
+        assert!(text.contains("wire_api = \"responses\""), "{text}");
+        assert!(text.contains("env_key = \"MOON_ACP_PROVIDER_KEY\""), "{text}");
+        // 根级 model_provider 指向 moon 段且全局唯一；profiles 内的同名键不受影响。
+        let root_section = text.split("[model_providers.openai]").next().unwrap_or("");
+        assert!(
+            root_section.contains("model_provider = \"moon-7\""),
+            "根级 model_provider 应指向 moon：{root_section}"
+        );
+        assert_eq!(
+            text.matches("model_provider = \"moon-7\"").count(),
+            1,
+            "根级键必须唯一，profiles 内不得被改写：{text}"
+        );
+        let profiles_section = text.split("[profiles.fast]").nth(1).unwrap_or("");
+        assert!(
+            profiles_section.contains("model_provider = \"openai\""),
+            "profiles 内 model_provider 不受影响：{profiles_section}"
+        );
+        assert!(!text.contains("sk-secret"), "密钥值不得写入 config：{text}");
+    }
+
+    #[test]
+    fn restore_non_moon_provider_config_recovers_after_moon_run() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let previous = std::env::var("MOON_CODEX_USER_HOME").ok();
+
+        let dir = tempfile::tempdir().unwrap();
+        let user_home = dir.path().join("user-home");
+        std::fs::create_dir_all(&user_home).unwrap();
+        std::fs::write(
+            user_home.join("config.toml"),
+            concat!(
+                "model = \"gpt-6\"
+",
+                "model_provider = \"openai\"
+",
+                "
+",
+                "[model_providers.openai]
+",
+                "name = \"OpenAI\"
+",
+            ),
+        )
+        .unwrap();
+        std::env::set_var("MOON_CODEX_USER_HOME", &user_home);
+
+        // moon 运行残留：根级指向 moon-7、moon 段存在；profiles 段模拟其他配置。
+        let run_home = dir.path().join("codex-home");
+        std::fs::create_dir_all(&run_home).unwrap();
+        let run_config = run_home.join("config.toml");
+        std::fs::write(
+            &run_config,
+            concat!(
+                "model = \"gpt-6\"
+",
+                "model_provider = \"moon-7\"
+",
+                "
+",
+                "[model_providers.openai]
+",
+                "name = \"OpenAI\"
+",
+                "
+",
+                "[model_providers.moon-7]
+",
+                "name = \"Moon DeepSeek\"
+",
+                "base_url = \"https://stale.example/v1\"
+",
+                "wire_api = \"responses\"
+",
+                "env_key = \"MOON_ACP_PROVIDER_KEY\"
+",
+                "
+",
+                "[profiles.fast]
+",
+                "model_provider = \"openai\"
+",
+            ),
+        )
+        .unwrap();
+
+        restore_non_moon_provider_config(&run_config).unwrap();
+        let text = std::fs::read_to_string(&run_config).unwrap();
+        assert!(
+            !text.contains("[model_providers.moon-7]"),
+            "moon 段必须被移除：{text}"
+        );
+        assert!(
+            text.contains("[model_providers.openai]"),
+            "用户段保留：{text}"
+        );
+        assert!(
+            text.contains("[profiles.fast]"),
+            "其他段保留：{text}"
+        );
+        // 根级恢复用户本机值；profiles 内的 model_provider 不受影响。
+        let root_section = text.split('[').next().unwrap_or("");
+        assert!(
+            root_section.contains("model_provider = \"openai\""),
+            "根级应恢复用户本机值：{root_section}"
+        );
+        let profiles_section = text
+            .split("[profiles.fast]")
+            .nth(1)
+            .unwrap_or("");
+        assert!(
+            profiles_section.contains("model_provider = \"openai\""),
+            "profiles 内 model_provider 不受影响：{profiles_section}"
+        );
+        assert!(
+            !text.contains("stale.example"),
+            "旧 moon 段内容必须消失：{text}"
+        );
+
+        // 幂等：再次 restore 无变化。
+        let after_first = std::fs::read_to_string(&run_config).unwrap();
+        restore_non_moon_provider_config(&run_config).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&run_config).unwrap(),
+            after_first,
+            "重复 restore 必须幂等"
+        );
+
+        // 用户本机没有 model_provider 键时：根级行被删除，回落 codex 内置默认。
+        std::fs::write(
+            user_home.join("config.toml"),
+            concat!("model = \"gpt-6\"
+", "
+", "[model_providers.openai]
+", "name = \"OpenAI\"
+"),
+        )
+        .unwrap();
+        std::fs::write(
+            &run_config,
+            concat!(
+                "model = \"gpt-6\"
+",
+                "model_provider = \"moon-7\"
+",
+                "
+",
+                "[model_providers.openai]
+",
+                "name = \"OpenAI\"
+",
+            ),
+        )
+        .unwrap();
+        restore_non_moon_provider_config(&run_config).unwrap();
+        let text = std::fs::read_to_string(&run_config).unwrap();
+        let root_section = text.split('[').next().unwrap_or("");
+        assert!(
+            !root_section.contains("model_provider"),
+            "用户本机无键时根级行应被删除：{root_section}"
+        );
+
+        match previous {
+            Some(value) => std::env::set_var("MOON_CODEX_USER_HOME", value),
+            None => std::env::remove_var("MOON_CODEX_USER_HOME"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restore_non_moon_provider_config_rejects_unreadable_user_config() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let previous = std::env::var("MOON_CODEX_USER_HOME").ok();
+
+        let dir = tempfile::tempdir().unwrap();
+        let user_home = dir.path().join("user-home");
+        std::fs::create_dir_all(&user_home).unwrap();
+        // 非 UTF-8 用户配置：读取失败不得被当成「无该键」而静默改写会话配置。
+        std::fs::write(user_home.join("config.toml"), [0xFF_u8, 0xFE, 0xFD]).unwrap();
+        std::env::set_var("MOON_CODEX_USER_HOME", &user_home);
+
+        let run_home = dir.path().join("codex-home");
+        std::fs::create_dir_all(&run_home).unwrap();
+        let run_config = run_home.join("config.toml");
+        let original = concat!(
+            "model = \"gpt-6\"\n",
+            "model_provider = \"moon-7\"\n",
+            "\n",
+            "[model_providers.moon-7]\n",
+            "name = \"Moon DeepSeek\"\n",
+        );
+        std::fs::write(&run_config, original).unwrap();
+
+        let error = restore_non_moon_provider_config(&run_config).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(
+            std::fs::read_to_string(&run_config).unwrap(),
+            original,
+            "读取用户本机配置失败时不得改写会话配置"
+        );
+
+        match previous {
+            Some(value) => std::env::set_var("MOON_CODEX_USER_HOME", value),
+            None => std::env::remove_var("MOON_CODEX_USER_HOME"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn moon_provider_config_omits_empty_key_env() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_path = dir.path().join("config.toml");
+        std::fs::write(&config_path, "model = \"gpt-6\"
+").unwrap();
+
+        let provider = provider_fixture(ProviderProtocol::Openai, "  ");
+        upsert_moon_provider_config(&config_path, &provider).unwrap();
+
+        let text = std::fs::read_to_string(&config_path).unwrap();
+        assert!(!text.contains("env_key"), "空密钥不得写 env_key：{text}");
+        assert!(text.contains("model_provider = \"moon-7\""), "{text}");
+        assert!(
+            text.contains("[model_providers.moon-7]"),
+            "缺失 config 时从空文本生成：{text}"
+        );
     }
 }

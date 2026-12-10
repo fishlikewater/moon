@@ -122,7 +122,7 @@ fn locate_catalog(home_dir: &Path, configured: Option<&str>) -> HarnessConfigRes
 }
 
 /// 读取 TOML 根级字符串；遇到第一个表头后不再向下扫描。
-fn read_root_string(text: &str, key: &str) -> Option<String> {
+pub(crate) fn read_root_string(text: &str, key: &str) -> Option<String> {
     for raw_line in text.lines() {
         let line = strip_comment(raw_line).trim();
         if line.is_empty() {

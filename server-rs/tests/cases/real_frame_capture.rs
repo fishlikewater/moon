@@ -463,7 +463,7 @@ async fn capture_codex_fixture() {
     let model = std::env::var("MOON_SMOKE_CODEX_MODEL")
         .unwrap_or_else(|_| "gpt-5-codex".to_string());
     run_and_require_reply(
-        std::sync::Arc::new(CodexAdapter),
+        std::sync::Arc::new(CodexAdapter::new(None)),
         RunInput {
             prompt: "只回复两个字：收到".to_string(),
             workspace_dir: workspace.to_string_lossy().into_owned(),

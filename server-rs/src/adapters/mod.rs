@@ -50,6 +50,9 @@ pub fn default_adapter_factory(
         HarnessKind::Zcode => Ok(Arc::new(ZcodeAdapter::new(Some(
             api_providers.clone(),
         ))) as Arc<dyn HarnessAdapter>),
+        HarnessKind::Codex => Ok(Arc::new(CodexAdapter::new(Some(
+            api_providers.clone(),
+        ))) as Arc<dyn HarnessAdapter>),
         _ => create_adapter(agent.harness),
     })
 }
@@ -57,13 +60,13 @@ pub fn default_adapter_factory(
 /// 按 harness 枚举创建适配器；`kimi-code` / `acp` 明确失败，不返回静默空实现。
 ///
 /// `acp` 的实际创建由 `lib.rs` 的默认工厂承担：它按智能体的
-/// `custom_harness_id` ACP 注册表取定义并构造 `AcpAdapter`；`zcode` 的供应商
-/// 注册表同样由默认工厂注入（`create_adapter` 无注册表，Moon 供应商模型不可用）。
-/// 这里只保留枚举穷举分支，直接调用时给出可操作错误指引。
+/// `custom_harness_id` ACP 注册表取定义并构造 `AcpAdapter`；`zcode` / `codex`
+/// 的供应商注册表同样由默认工厂注入（`create_adapter` 无注册表，Moon 供应商
+/// 模型不可用）。这里只保留枚举穷举分支，直接调用时给出可操作错误指引。
 pub fn create_adapter(harness: HarnessKind) -> AppResult<Arc<dyn HarnessAdapter>> {
     match harness {
         HarnessKind::Zcode => Ok(Arc::new(ZcodeAdapter::new(None))),
-        HarnessKind::Codex => Ok(Arc::new(CodexAdapter)),
+        HarnessKind::Codex => Ok(Arc::new(CodexAdapter::new(None))),
         HarnessKind::Fake => Ok(Arc::new(FakeHarnessAdapter::empty())),
         HarnessKind::Acp => Err(AppError::harness_unsupported(
             "acp harness 需要绑定自定义 ACP agent，请重新保存智能体或检查注册表",
@@ -72,6 +75,51 @@ pub fn create_adapter(harness: HarnessKind) -> AppResult<Arc<dyn HarnessAdapter>
             "暂不支持的 harness：kimi-code",
         )),
     }
+}
+
+/// 解析 Moon 供应商 selection：`moon-` 前缀 id 时从注册表查供应商。
+///
+/// 内置 zcode/codex 共用；供应商缺失或已停用都返回可操作错误，运行在 spawn 前终止。
+pub(crate) async fn resolve_moon_provider(
+    providers: Option<&ApiProviderStore>,
+    selection: Option<&zcode_config::ZcodeModelSelection>,
+) -> AppResult<Option<crate::domain::provider::ApiProvider>> {
+    use crate::domain::provider::{is_moon_provider_id, MOON_PROVIDER_ID_PREFIX};
+
+    let Some(selection) = selection else {
+        return Ok(None);
+    };
+    if !is_moon_provider_id(&selection.provider_id) {
+        return Ok(None);
+    }
+    let Some(providers) = providers else {
+        return Err(AppError::harness_run_failed(
+            "所选模型来自 Moon 供应商，但当前运行环境未接入供应商注册表；请升级 Moon 后重试",
+        ));
+    };
+    let raw = selection
+        .provider_id
+        .trim_start_matches(MOON_PROVIDER_ID_PREFIX);
+    let provider_id: i64 = raw.parse().map_err(|_| {
+        AppError::harness_run_failed(format!(
+            "Moon 供应商模型选择无效：{raw}；请编辑智能体重新选择模型"
+        ))
+    })?;
+    let provider = providers
+        .get_by_id(provider_id)
+        .await?
+        .ok_or_else(|| {
+            AppError::harness_run_failed(
+                "所选模型来自 Moon 供应商，但该供应商已不存在；请编辑智能体重新选择模型",
+            )
+        })?;
+    if !provider.enabled {
+        return Err(AppError::harness_run_failed(format!(
+            "所选模型来自已停用的 Moon 供应商「{}」；请重新启用该供应商或更换模型",
+            provider.name
+        )));
+    }
+    Ok(Some(provider))
 }
 
 /// harness 专用的可执行文件覆盖键（写入 modelConfig）；其他 harness 返回 None。

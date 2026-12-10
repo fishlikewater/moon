@@ -191,7 +191,7 @@ async fn replays_zcode_and_codex_fixtures() {
         std::fs::create_dir_all(&workspace).unwrap();
         let storage = root.path().join("codex-session");
         collect_events(
-            Arc::new(CodexAdapter),
+            Arc::new(CodexAdapter::new(None)),
             RunInput {
                 prompt: "请处理这个任务".to_string(),
                 workspace_dir: workspace.to_string_lossy().into_owned(),

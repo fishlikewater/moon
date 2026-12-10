@@ -21,6 +21,7 @@ use crate::domain::agent_builder::{
 };
 use crate::domain::harness::HarnessModelCatalog;
 use crate::domain::now_ms;
+use crate::domain::provider::ApiProvider;
 use crate::domain::run_event::RunEvent;
 use crate::error::{AppError, AppResult};
 use crate::services::harness_models::get_harness_model_catalog;
@@ -49,7 +50,8 @@ const DRAFT_BLOCK_INFO: &str = "moon-agent-draft";
 const BUILDER_PERSONA: &str =
     "你是 Moon 的智能体创建助手。通过对话把用户的想法整理成可直接创建的智能体定义，并在每轮回复末尾输出完整草稿。";
 
-pub type CatalogReader = Arc<dyn Fn(HarnessKind) -> HarnessModelCatalog + Send + Sync>;
+pub type CatalogReader =
+    Arc<dyn Fn(HarnessKind, &[ApiProvider]) -> HarnessModelCatalog + Send + Sync>;
 
 pub struct AgentBuilderServiceOptions {
     pub agents: AgentStore,
@@ -60,6 +62,8 @@ pub struct AgentBuilderServiceOptions {
     pub workspace_dir: PathBuf,
     /// 默认读取真实 harness 模型目录；测试注入固定目录。
     pub catalog_reader: Option<CatalogReader>,
+    /// Moon 供应商注册表；注入后 zcode/codex 目录包含供应商模型。
+    pub api_providers: Option<Arc<crate::store::ApiProviderStore>>,
     /// 运行总时长上限来源；与聊天路径共用同一设置。
     pub settings: Arc<SettingsService>,
 }
@@ -70,6 +74,7 @@ pub struct AgentBuilderService {
     adapter_factory: AdapterFactory,
     workspace_dir: PathBuf,
     catalog_reader: CatalogReader,
+    api_providers: Option<Arc<crate::store::ApiProviderStore>>,
     settings: Arc<SettingsService>,
 }
 
@@ -95,8 +100,10 @@ impl AgentBuilderService {
             custom_harnesses: options.custom_harnesses,
             adapter_factory: options.adapter_factory,
             workspace_dir: options.workspace_dir,
-            catalog_reader: options.catalog_reader
-                .unwrap_or_else(|| Arc::new(|harness| get_harness_model_catalog(harness, &[]))),
+            catalog_reader: options.catalog_reader.unwrap_or_else(|| {
+                Arc::new(|harness, providers| get_harness_model_catalog(harness, providers))
+            }),
+            api_providers: options.api_providers,
             settings: options.settings,
         }
     }
@@ -122,9 +129,14 @@ impl AgentBuilderService {
             }
         }
 
+        // Moon 供应商模型并入 zcode/codex 目录；注册表缺失视为无供应商。
+        let providers = match &self.api_providers {
+            Some(store) => store.list().await?,
+            None => Vec::new(),
+        };
         let catalogs = CatalogPair {
-            zcode: (self.catalog_reader)(HarnessKind::Zcode),
-            codex: (self.catalog_reader)(HarnessKind::Codex),
+            zcode: (self.catalog_reader)(HarnessKind::Zcode, &providers),
+            codex: (self.catalog_reader)(HarnessKind::Codex, &providers),
         };
         let mut existing_names = Vec::new();
         let mut existing_name_set = HashSet::new();

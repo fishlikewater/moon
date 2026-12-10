@@ -459,7 +459,7 @@ process.stdin.on('end', () => {
         system_prompt_delivered: true,
     };
 
-    let adapter = CodexAdapter;
+    let adapter = CodexAdapter::new(None);
     let mut stream = adapter.run(input);
     let mut events = Vec::new();
     while let Some(item) = stream.next().await {
@@ -1061,7 +1061,7 @@ async fn codex_times_out_hanging_cli() {
         system_prompt_delivered: false,
     };
 
-    let (failure, elapsed) = collect_failure(&CodexAdapter, input).await;
+    let (failure, elapsed) = collect_failure(&CodexAdapter::new(None), input).await;
     assert!(
         failure
             .as_deref()

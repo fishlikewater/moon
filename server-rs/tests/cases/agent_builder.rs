@@ -607,3 +607,129 @@ async fn assistant_harness_drives_codex_and_acp_agents() {
         Some(&(HarnessKind::Acp, Some(custom_id)))
     );
 }
+
+#[tokio::test]
+async fn chat_prompt_lists_moon_provider_models() {
+    let _env_guard = crate::common::env_lock();
+    let dir = tempfile::tempdir().unwrap();
+
+    // zcode 本地模型 fixture（Moon 条目追加在本地模型之后才可断言）。
+    let zcode_config = dir.path().join("provider_config.json");
+    let fixture = json!({
+        "config": {
+            "providerConfigRules": {
+                "providerRules": [
+                    {
+                        "providerId": "prov-a",
+                        "providerName": "Alpha",
+                        "enabled": true,
+                        "config": { "personalModelIds": ["model-1"] }
+                    }
+                ]
+            },
+            "modelConfigRules": {
+                "providerModelRules": [
+                    { "providerId": "prov-a", "modelId": "model-1", "config": {} }
+                ]
+            },
+            "providerOrder": ["prov-a"]
+        }
+    });
+    std::fs::write(&zcode_config, serde_json::to_vec(&fixture).unwrap()).unwrap();
+    std::env::set_var("ZCODE_PERSONAL_PROVIDER_CONFIG_FILE", &zcode_config);
+
+    // codex 本地模型 fixture：分段断言「codex 模型目录」段也含 Moon 行。
+    let codex_home = dir.path().join("codex-home");
+    std::fs::create_dir_all(&codex_home).unwrap();
+    std::fs::write(
+        codex_home.join("config.toml"),
+        concat!(
+            "model_provider = \"openai\"
+",
+            "model_catalog_json = \"catalog.json\"
+",
+        ),
+    )
+    .unwrap();
+    let catalog = json!({
+        "models": [
+            { "slug": "gpt-6", "visibility": "list", "supported_in_api": true }
+        ]
+    });
+    std::fs::write(codex_home.join("catalog.json"), serde_json::to_vec(&catalog).unwrap()).unwrap();
+    std::env::set_var("CODEX_HOME", &codex_home);
+
+    let runs = Arc::new(Mutex::new(Vec::new()));
+    let factory: AdapterFactory = {
+        let runs = runs.clone();
+        Arc::new(move |_agent: &Agent| {
+            Ok(Arc::new(CaptureAdapter { runs: runs.clone() }) as Arc<dyn HarnessAdapter>)
+        })
+    };
+    let app = setup_with_adapter(Some(factory)).await;
+
+    // 注册 Moon 供应商（启用、OpenAI 协议、带模型）→ 助手目录应包含它。
+    let created = post(
+        &app,
+        "/api/api-providers",
+        json!({
+            "name": "SiliconFlow",
+            "protocol": "openai",
+            "baseUrl": "https://api.siliconflow.cn/v1",
+            "apiKey": "sk-assistant-secret",
+            "enabled": true,
+            "models": [
+                {
+                    "id": "deepseek-v4",
+                    "name": "DeepSeek V4",
+                    "reasoningLevels": ["standard"],
+                    "inputTypes": ["text"]
+                }
+            ]
+        }),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+
+    let response = post(
+        &app,
+        "/api/agent-builder/chat",
+        json!({
+            "messages": [{"role": "user", "content": "需要一个 Moon 供应商助手"}]
+        }),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK, "{:?}", response.body);
+
+    let captured = runs.lock().unwrap().clone();
+    assert_eq!(captured.len(), 1);
+    let prompt = &captured[0].0;
+    assert!(
+        prompt.contains("Moon SiliconFlow / moon-1 / deepseek-v4"),
+        "助手提示词必须包含 Moon 供应商模型目录行：{prompt}"
+    );
+    // 分段断言：zcode 与 codex 两个目录段都含 Moon 行（单侧断线即失败）。
+    let zcode_section = prompt
+        .split("codex 模型目录")
+        .next()
+        .unwrap_or("")
+        .to_string();
+    let codex_section = prompt
+        .split("codex 模型目录")
+        .nth(1)
+        .unwrap_or("")
+        .to_string();
+    for (label, section) in [("zcode", zcode_section), ("codex", codex_section)] {
+        assert!(
+            section.contains("Moon SiliconFlow / moon-1 / deepseek-v4"),
+            "{label} 目录段必须含 Moon 行：{section}"
+        );
+    }
+    assert!(
+        !prompt.contains("sk-assistant-secret"),
+        "提示词不得包含供应商密钥"
+    );
+
+    std::env::remove_var("ZCODE_PERSONAL_PROVIDER_CONFIG_FILE");
+    std::env::remove_var("CODEX_HOME");
+}

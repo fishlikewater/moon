@@ -317,7 +317,7 @@ process.stdin.on('end', () => {
     .unwrap();
 
     let storage = root.join("codex-session");
-    let mut stream = CodexAdapter.run(RunInput {
+    let mut stream = CodexAdapter::new(None).run(RunInput {
         prompt: "请处理这个任务".to_string(),
         workspace_dir: workspace.to_string_lossy().into_owned(),
         additional_directories: Vec::new(),

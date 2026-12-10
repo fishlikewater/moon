@@ -427,6 +427,69 @@ async fn harness_catalogs_and_zcode_model_override_align_with_contract() {
         .unwrap()
         .contains("sk-codex-secret"));
 
+    // ===== codex 目录：仅合并启用且 OpenAI 协议的 Moon 供应商模型 =====
+    let codex_provider = post(
+        &app,
+        "/api/api-providers",
+        json!({
+            "name": "SiliconFlow",
+            "protocol": "openai",
+            "baseUrl": "https://api.siliconflow.cn/v1",
+            "apiKey": "sk-codex-moon-secret",
+            "enabled": true,
+            "models": [
+                {
+                    "id": "deepseek-v4",
+                    "name": "DeepSeek V4",
+                    "reasoningLevels": ["low", "high"],
+                    "inputTypes": ["text"]
+                }
+            ]
+        }),
+    )
+    .await;
+    assert_eq!(
+        codex_provider.status,
+        StatusCode::CREATED,
+        "{:?}",
+        codex_provider.body
+    );
+
+    let codex_merged = get(&app, "/api/harnesses/codex/models").await;
+    assert_eq!(codex_merged.status, StatusCode::OK, "{:?}", codex_merged.body);
+    let codex_models = codex_merged.body["models"].as_array().unwrap();
+    assert_eq!(
+        codex_models.len(),
+        2,
+        "本地 gpt-6 + moon-4（OpenAI 启用带模型）：{codex_models:?}"
+    );
+    assert_eq!(codex_models[0]["modelId"], "gpt-6");
+    assert_eq!(codex_models[1]["providerId"], "moon-4");
+    assert_eq!(codex_models[1]["providerName"], "Moon SiliconFlow");
+    assert_eq!(codex_models[1]["modelId"], "deepseek-v4");
+    assert_eq!(
+        codex_models[1]["reasoningLevels"],
+        json!(["low", "high"])
+    );
+    assert_eq!(codex_models[1]["defaultReasoningLevel"], "low");
+    let codex_serialized = serde_json::to_string(&codex_merged.body).unwrap();
+    assert!(
+        !codex_serialized.contains("sk-codex-moon-secret"),
+        "codex 目录不得泄漏供应商密钥"
+    );
+    assert!(
+        !codex_serialized.contains("moon-1"),
+        "Anthropic 协议供应商不得出现在 codex 目录"
+    );
+
+    // zcode 目录不受影响：双协议供应商全部出现（本地2 + moon-1 两条 + moon-4 一条）。
+    // 前面「配置缺失」段把 env 指向了 missing.json，先恢复有效配置再查询。
+    env.set("ZCODE_PERSONAL_PROVIDER_CONFIG_FILE", &zcode_config);
+    let zcode_remerged = get(&app, "/api/harnesses/zcode/models").await;
+    let zcode_models = zcode_remerged.body["models"].as_array().unwrap();
+    assert_eq!(zcode_models.len(), 5, "{zcode_models:?}");
+    assert_eq!(zcode_models[4]["providerId"], "moon-4");
+
     // ===== kimi-code：模型节、多行思考等级与运行缺口提示 =====
     let kimi_dir = root.path().join("kimi");
     std::fs::create_dir_all(&kimi_dir).unwrap();
