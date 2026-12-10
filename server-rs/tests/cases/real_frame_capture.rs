@@ -349,7 +349,7 @@ async fn capture_zcode_fixture() {
     let workspace = root.path().join("workspace");
     std::fs::create_dir_all(&workspace).unwrap();
     run_and_require_reply(
-        std::sync::Arc::new(ZcodeAdapter),
+        std::sync::Arc::new(ZcodeAdapter::new(None)),
         RunInput {
             prompt: "只回复两个字：收到".to_string(),
             workspace_dir: workspace.to_string_lossy().into_owned(),
@@ -382,7 +382,7 @@ async fn capture_zcode_permission_fixture() {
     let workspace = root.path().join("workspace");
     std::fs::create_dir_all(&workspace).unwrap();
     run_with_broker_and_collect(
-        std::sync::Arc::new(ZcodeAdapter),
+        std::sync::Arc::new(ZcodeAdapter::new(None)),
         RunInput {
             prompt: "必须使用 Bash 工具执行这条命令：echo hi > moon-approval.txt 。执行完只回复两个字：完成"
                 .to_string(),

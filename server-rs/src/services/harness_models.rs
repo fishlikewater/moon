@@ -2,25 +2,28 @@
 //!
 //! 路由只做转发；此处负责 harness 枚举校验、不可用原因和本地配置失败降级。
 //! Kimi Code 只读取模型配置，运行适配器仍未实现，message 中明确说明。
+//! ZCode 目录在本地模型之后追加启用的 Moon 供应商模型。
 
-use std::path::Path;
-
-use crate::adapters::codex_config::{read_codex_model_catalog, ReadCodexModelCatalogOptions};
+use crate::adapters::codex_config::{model_key, read_codex_model_catalog, ReadCodexModelCatalogOptions};
 use crate::adapters::kimi_config::{read_kimi_model_catalog, ReadKimiModelCatalogOptions};
 use crate::adapters::zcode_config::{
     read_zcode_model_catalog, resolve_zcode_builtin_config_path,
 };
 use crate::domain::agent::HarnessKind;
 use crate::domain::harness::{HarnessModelCatalog, HarnessModelOption};
+use crate::domain::provider::{moon_prefixed_name, ApiProvider, MOON_PROVIDER_ID_PREFIX};
 
-pub fn get_harness_model_catalog(harness: HarnessKind) -> HarnessModelCatalog {
+pub fn get_harness_model_catalog(harness: HarnessKind, providers: &[ApiProvider]) -> HarnessModelCatalog {
     match harness {
         HarnessKind::Zcode => {
             let builtin = resolve_zcode_builtin_config_path();
             read_catalog(
                 harness,
                 || {
-                    read_zcode_model_catalog(builtin.as_deref()).map_err(|error| error.0)
+                    let mut models =
+                        read_zcode_model_catalog(builtin.as_deref()).map_err(|error| error.0)?;
+                    append_moon_provider_models(&mut models, providers);
+                    Ok(models)
                 },
                 None,
                 "ZCode 配置中没有可用模型",
@@ -62,20 +65,23 @@ pub fn get_harness_model_catalog(harness: HarnessKind) -> HarnessModelCatalog {
     }
 }
 
-/// 测试辅助：允许注入内置配置路径，避免读取真实安装目录。
-pub fn get_harness_model_catalog_with_builtin(
-    harness: HarnessKind,
-    builtin_config_path: Option<&Path>,
-) -> HarnessModelCatalog {
-    if harness == HarnessKind::Zcode {
-        read_catalog(
-            harness,
-            || read_zcode_model_catalog(builtin_config_path).map_err(|error| error.0),
-            None,
-            "ZCode 配置中没有可用模型",
-        )
-    } else {
-        get_harness_model_catalog(harness)
+/// 把启用的 Moon 供应商模型追加到目录尾部；停用供应商与无模型供应商不产生条目。
+///
+/// 运行期以 `moon-{providerId}` 作为 provider id 寻址（见 `create_zcode_model_override`）。
+fn append_moon_provider_models(models: &mut Vec<HarnessModelOption>, providers: &[ApiProvider]) {
+    for provider in providers.iter().filter(|p| p.enabled && !p.models.is_empty()) {
+        let provider_id = format!("{MOON_PROVIDER_ID_PREFIX}{}", provider.id);
+        let provider_name = moon_prefixed_name(&provider.name);
+        for model in &provider.models {
+            models.push(HarnessModelOption {
+                key: model_key(&provider_id, &model.id),
+                provider_id: provider_id.clone(),
+                provider_name: provider_name.clone(),
+                model_id: model.id.clone(),
+                reasoning_levels: model.reasoning_levels.clone(),
+                default_reasoning_level: model.reasoning_levels.first().cloned(),
+            });
+        }
     }
 }
 

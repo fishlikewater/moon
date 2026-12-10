@@ -506,7 +506,17 @@ fn is_node_script(path: &str) -> bool {
     lower.ends_with(".cjs") || lower.ends_with(".mjs") || lower.ends_with(".js")
 }
 
-pub struct ZcodeAdapter;
+pub struct ZcodeAdapter {
+    /// 模型供应商注册表；`None` 仅出现在未接入注册表的回退工厂路径，
+    /// 此时 Moon 供应商模型不可用（运行时报可操作错误）。
+    providers: Option<crate::store::ApiProviderStore>,
+}
+
+impl ZcodeAdapter {
+    pub fn new(providers: Option<crate::store::ApiProviderStore>) -> Self {
+        Self { providers }
+    }
+}
 
 impl HarnessAdapter for ZcodeAdapter {
     fn kind(&self) -> HarnessKind {
@@ -534,9 +544,12 @@ impl ZcodeAdapter {
         interactions: Option<Arc<dyn crate::domain::interaction::InteractionBroker>>,
         cancel: Option<Arc<AtomicBool>>,
     ) -> EventStream {
+        let providers = self.providers.clone();
         let (sender, receiver) = mpsc::channel(128);
         tokio::spawn(async move {
-            if let Err(error) = run_zcode(input, cancel, sender.clone(), interactions).await {
+            if let Err(error) =
+                run_zcode(input, cancel, sender.clone(), interactions, providers).await
+            {
                 let _ = sender.send(Err(error)).await;
             }
         });
@@ -544,11 +557,57 @@ impl ZcodeAdapter {
     }
 }
 
+/// 解析 Moon 供应商 selection：`moon-` 前缀 id 时从注册表查供应商。
+///
+/// 供应商缺失或已停用都返回可操作错误，运行在 spawn 前终止。
+async fn resolve_moon_provider(
+    providers: Option<&crate::store::ApiProviderStore>,
+    selection: Option<&crate::adapters::zcode_config::ZcodeModelSelection>,
+) -> AppResult<Option<crate::domain::provider::ApiProvider>> {
+    use crate::domain::provider::{is_moon_provider_id, MOON_PROVIDER_ID_PREFIX};
+
+    let Some(selection) = selection else {
+        return Ok(None);
+    };
+    if !is_moon_provider_id(&selection.provider_id) {
+        return Ok(None);
+    }
+    let Some(providers) = providers else {
+        return Err(AppError::harness_run_failed(
+            "所选模型来自 Moon 供应商，但当前运行环境未接入供应商注册表；请升级 Moon 后重试",
+        ));
+    };
+    let raw = selection
+        .provider_id
+        .trim_start_matches(MOON_PROVIDER_ID_PREFIX);
+    let provider_id: i64 = raw.parse().map_err(|_| {
+        AppError::harness_run_failed(format!(
+            "Moon 供应商模型选择无效：{raw}；请编辑智能体重新选择模型"
+        ))
+    })?;
+    let provider = providers
+        .get_by_id(provider_id)
+        .await?
+        .ok_or_else(|| {
+            AppError::harness_run_failed(
+                "所选模型来自 Moon 供应商，但该供应商已不存在；请编辑智能体重新选择模型",
+            )
+        })?;
+    if !provider.enabled {
+        return Err(AppError::harness_run_failed(format!(
+            "所选模型来自已停用的 Moon 供应商「{}」；请重新启用该供应商或更换模型",
+            provider.name
+        )));
+    }
+    Ok(Some(provider))
+}
+
 async fn run_zcode(
     input: RunInput,
     cancel: Option<Arc<AtomicBool>>,
     sender: mpsc::Sender<AppResult<RunEvent>>,
     interactions: Option<Arc<dyn crate::domain::interaction::InteractionBroker>>,
+    providers: Option<crate::store::ApiProviderStore>,
 ) -> AppResult<()> {
     // 默认走 app-server 以支持会话恢复与权限模式；`MOON_ZCODE_TRANSPORT=cli`
     // 可回退到成熟的 --prompt 传输，便于排查协议问题。CLI 无审批通道，
@@ -557,9 +616,9 @@ async fn run_zcode(
         .ok()
         .is_some_and(|value| value.trim().eq_ignore_ascii_case("cli"))
     {
-        return run_zcode_cli(input, cancel, sender).await;
+        return run_zcode_cli(input, cancel, sender, providers).await;
     }
-    run_zcode_app_server(input, cancel, sender, interactions).await
+    run_zcode_app_server(input, cancel, sender, interactions, providers).await
 }
 
 async fn run_zcode_app_server(
@@ -567,17 +626,24 @@ async fn run_zcode_app_server(
     cancel: Option<Arc<AtomicBool>>,
     sender: mpsc::Sender<AppResult<RunEvent>>,
     interactions: Option<Arc<dyn crate::domain::interaction::InteractionBroker>>,
+    providers: Option<crate::store::ApiProviderStore>,
 ) -> AppResult<()> {
     let session_plan = plan_session_env(input.session.as_ref())?;
     let model_selection =
         crate::adapters::zcode_config::read_zcode_model_selection(input.config.as_ref());
-    // env 覆盖仅对旧版 CLI 的 TUI/CLI 流程有意义；app-server 流程必须
-    // 经 session/setModel 应用（见 AppServerLaunch.model_selection）。
+    // moon- 前缀 selection 需要从供应商注册表解析供应商详情；失败直接终止
+    // 运行（可操作错误），不 spawn。
+    let moon_provider =
+        resolve_moon_provider(providers.as_ref(), model_selection.as_ref()).await?;
+    // env 覆盖让 zcode 启动时看到 Moon provider 目录；app-server 流程模型
+    // 最终经 session/setModel 应用（见 AppServerLaunch.model_selection）。
     let model_override = match &model_selection {
         Some(selection) => Some(
-            crate::adapters::zcode_config::create_zcode_model_override(selection).map_err(
-                |error| AppError::harness_run_failed(format!("无法应用所选模型：{error}")),
-            )?,
+            crate::adapters::zcode_config::create_zcode_model_override(
+                selection,
+                moon_provider.as_ref(),
+            )
+            .map_err(|error| AppError::harness_run_failed(format!("无法应用所选模型：{error}")))?,
         ),
         None => None,
     };
@@ -625,6 +691,7 @@ async fn run_zcode_cli(
     input: RunInput,
     cancel: Option<Arc<AtomicBool>>,
     sender: mpsc::Sender<AppResult<RunEvent>>,
+    providers: Option<crate::store::ApiProviderStore>,
 ) -> AppResult<()> {
     // 只有真正复用 harness 会话时才可省略已投递的 system prompt；
     // 无会话 ID 时本轮会新建会话，必须重新前置。
@@ -645,15 +712,17 @@ async fn run_zcode_cli(
     )?;
     let session_plan = plan_session_env(input.session.as_ref())?;
     // 模型配置只对本次运行生效；临时副本随运行结束清理。
-    let model_override = match crate::adapters::zcode_config::read_zcode_model_selection(
-        input.config.as_ref(),
-    ) {
+    let model_selection =
+        crate::adapters::zcode_config::read_zcode_model_selection(input.config.as_ref());
+    let moon_provider =
+        resolve_moon_provider(providers.as_ref(), model_selection.as_ref()).await?;
+    let model_override = match &model_selection {
         Some(selection) => Some(
-            crate::adapters::zcode_config::create_zcode_model_override(&selection).map_err(
-                |error| {
-                    AppError::harness_run_failed(format!("无法应用所选模型：{error}"))
-                },
-            )?,
+            crate::adapters::zcode_config::create_zcode_model_override(
+                selection,
+                moon_provider.as_ref(),
+            )
+            .map_err(|error| AppError::harness_run_failed(format!("无法应用所选模型：{error}")))?,
         ),
         None => None,
     };
@@ -1010,5 +1079,98 @@ mod tests {
         assert!(is_electron_runner("ZCode.exe"));
         assert!(is_electron_runner("ZCode"));
         assert!(!is_electron_runner("node"));
+    }
+
+    #[tokio::test]
+    async fn resolve_moon_provider_branches() {
+        use crate::adapters::zcode_config::ZcodeModelSelection;
+        use crate::domain::provider::ProviderProtocol;
+        use crate::Db;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(dir.path().join("moon.db")).await.unwrap();
+        let providers = crate::store::ApiProviderStore::new(db);
+        providers
+            .create(
+                "DeepSeek",
+                ProviderProtocol::Anthropic,
+                "https://api.deepseek.com/anthropic",
+                "sk-test",
+                true,
+                &[],
+            )
+            .await
+            .unwrap();
+        providers
+            .create(
+                "OffProvider",
+                ProviderProtocol::Openai,
+                "https://off.example",
+                "",
+                false,
+                &[],
+            )
+            .await
+            .unwrap();
+
+        let local = ZcodeModelSelection {
+            provider_id: "prov-a".to_string(),
+            model_id: "m".to_string(),
+            reasoning_level: None,
+        };
+        assert!(
+            resolve_moon_provider(Some(&providers), Some(&local))
+                .await
+                .unwrap()
+                .is_none(),
+            "非 moon 前缀 selection 不查注册表"
+        );
+        assert!(
+            resolve_moon_provider(None, None).await.unwrap().is_none(),
+            "无 selection 直接放行"
+        );
+
+        let moon_selection = |raw: &str| ZcodeModelSelection {
+            provider_id: raw.to_string(),
+            model_id: "deepseek-chat".to_string(),
+            reasoning_level: None,
+        };
+
+        let registry_missing = resolve_moon_provider(None, Some(&moon_selection("moon-1")))
+            .await
+            .unwrap_err();
+        assert!(
+            registry_missing
+                .message
+                .contains("未接入供应商注册表"),
+            "{registry_missing}"
+        );
+
+        let invalid = resolve_moon_provider(
+            Some(&providers),
+            Some(&moon_selection("moon-abc")),
+        )
+        .await
+        .unwrap_err();
+        assert!(invalid.message.contains("模型选择无效"), "{invalid}");
+
+        let not_found = resolve_moon_provider(Some(&providers), Some(&moon_selection("moon-999")))
+            .await
+            .unwrap_err();
+        assert!(not_found.message.contains("已不存在"), "{not_found}");
+
+        let disabled = resolve_moon_provider(Some(&providers), Some(&moon_selection("moon-2")))
+            .await
+            .unwrap_err();
+        assert!(
+            disabled.message.contains("已停用") && disabled.message.contains("OffProvider"),
+            "{disabled}"
+        );
+
+        let resolved = resolve_moon_provider(Some(&providers), Some(&moon_selection("moon-1")))
+            .await
+            .unwrap()
+            .expect("启用供应商应成功解析");
+        assert_eq!(resolved.name, "DeepSeek");
     }
 }

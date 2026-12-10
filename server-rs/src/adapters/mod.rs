@@ -47,6 +47,9 @@ pub fn default_adapter_factory(
             api_providers.clone(),
             agent.custom_harness_id,
         )) as Arc<dyn HarnessAdapter>),
+        HarnessKind::Zcode => Ok(Arc::new(ZcodeAdapter::new(Some(
+            api_providers.clone(),
+        ))) as Arc<dyn HarnessAdapter>),
         _ => create_adapter(agent.harness),
     })
 }
@@ -54,11 +57,12 @@ pub fn default_adapter_factory(
 /// 按 harness 枚举创建适配器；`kimi-code` / `acp` 明确失败，不返回静默空实现。
 ///
 /// `acp` 的实际创建由 `lib.rs` 的默认工厂承担：它按智能体的
-/// `custom_harness_id` 从注册表取定义并构造 `AcpAdapter`；
-/// 这里只保留枚举穷举分支，直接调用时给出可操作的错误指引。
+/// `custom_harness_id` ACP 注册表取定义并构造 `AcpAdapter`；`zcode` 的供应商
+/// 注册表同样由默认工厂注入（`create_adapter` 无注册表，Moon 供应商模型不可用）。
+/// 这里只保留枚举穷举分支，直接调用时给出可操作错误指引。
 pub fn create_adapter(harness: HarnessKind) -> AppResult<Arc<dyn HarnessAdapter>> {
     match harness {
-        HarnessKind::Zcode => Ok(Arc::new(ZcodeAdapter)),
+        HarnessKind::Zcode => Ok(Arc::new(ZcodeAdapter::new(None))),
         HarnessKind::Codex => Ok(Arc::new(CodexAdapter)),
         HarnessKind::Fake => Ok(Arc::new(FakeHarnessAdapter::empty())),
         HarnessKind::Acp => Err(AppError::harness_unsupported(

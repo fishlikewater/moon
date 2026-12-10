@@ -88,7 +88,7 @@ async fn run_round(
 async fn zcode_real_cli_round_trip_and_resume() {
     let workspace = tempfile::tempdir().unwrap();
     let storage = workspace.path().join("zcode-session");
-    let adapter = ZcodeAdapter;
+    let adapter = ZcodeAdapter::new(None);
 
     let (first, session_id) = run_round(
         &adapter,

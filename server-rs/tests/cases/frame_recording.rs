@@ -272,7 +272,7 @@ process.stdin.on('data', (chunk) => {
     )
     .unwrap();
 
-    let mut stream = ZcodeAdapter.run(RunInput {
+    let mut stream = ZcodeAdapter::new(None).run(RunInput {
         prompt: "请回复".to_string(),
         workspace_dir: workspace.to_string_lossy().into_owned(),
         additional_directories: Vec::new(),

@@ -148,7 +148,7 @@ async fn replays_zcode_and_codex_fixtures() {
         let workspace = root.path().join("zcode-workspace");
         std::fs::create_dir_all(&workspace).unwrap();
         collect_events(
-            Arc::new(ZcodeAdapter),
+            Arc::new(ZcodeAdapter::new(None)),
             RunInput {
                 prompt: "请回复".to_string(),
                 workspace_dir: workspace.to_string_lossy().into_owned(),
@@ -233,7 +233,7 @@ async fn replays_real_zcode_fixture() {
     std::fs::create_dir_all(&workspace).unwrap();
 
     let events = collect_events(
-        Arc::new(ZcodeAdapter),
+        Arc::new(ZcodeAdapter::new(None)),
         RunInput {
             prompt: "只回复两个字：收到".to_string(),
             workspace_dir: workspace.to_string_lossy().into_owned(),

@@ -19,6 +19,7 @@ use crate::adapters::codex_config::{model_key, non_empty};
 use crate::adapters::{unique_temp_dir, Cleanup};
 use crate::domain::agent::ModelConfig;
 use crate::domain::harness::HarnessModelOption;
+use crate::domain::provider::{is_moon_provider_id, moon_prefixed_name, ApiProvider, ProviderProtocol};
 
 #[derive(Debug, Clone)]
 pub struct ZcodeConfigError(pub String);
@@ -346,16 +347,31 @@ pub fn read_zcode_model_selection(config: Option<&ModelConfig>) -> Option<ZcodeM
     })
 }
 
-/// 运行期模型覆盖：临时配置文件与清理载体。
+/// 运行期模型覆盖：临时配置文件为底、密钥只进随 Cleanup 清理的临时副本。
 pub struct ZcodeModelOverride {
     pub env: Vec<(String, String)>,
     _cleanup: Cleanup,
 }
 
 /// 复制个人 provider 配置，写入 `config.defaultModelSelection` 后供单次运行使用。
+///
+/// `moon-{providerId}` 形式的 selection 走 Moon 供应商分支：以本机配置为底
+/// （缺失或损坏时用空骨架）合并 Moon provider 规则，密钥只进临时副本；
+/// 非 Moon selection 保持原有复制行为。
 pub fn create_zcode_model_override(
     selection: &ZcodeModelSelection,
+    moon_provider: Option<&ApiProvider>,
 ) -> ConfigResult<ZcodeModelOverride> {
+    if is_moon_provider_id(&selection.provider_id) {
+        let Some(provider) = moon_provider else {
+            return Err(ZcodeConfigError(
+                "所选模型来自 Moon 供应商，但该供应商不存在或已停用；请编辑智能体重新选择模型"
+                    .to_string(),
+            ));
+        };
+        return create_moon_provider_override(selection, provider);
+    }
+
     let source_path = resolve_provider_config_path();
     let mut document = read_config_document(&source_path)?;
     let config = document
@@ -381,6 +397,186 @@ pub fn create_zcode_model_override(
         Value::Object(selection_value),
     );
 
+    write_override_file(document)
+}
+
+/// Moon 供应商分支：以本机配置为底（缺失/损坏时用空骨架）合并 Moon provider
+/// 规则，写 `defaultModelSelection` 后落临时副本；本机文件绝不回写。
+fn create_moon_provider_override(
+    selection: &ZcodeModelSelection,
+    provider: &ApiProvider,
+) -> ConfigResult<ZcodeModelOverride> {
+    let mut document = read_local_document_lenient();
+    let config = document
+        .get_mut("config")
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| ZcodeConfigError("ZCode 模型配置结构不完整".to_string()))?;
+
+    let provider_id = selection.provider_id.as_str();
+    let rules_container = config
+        .entry("providerConfigRules".to_string())
+        .or_insert_with(|| Value::Object(Map::new()));
+    let rules_obj = rules_container
+        .as_object_mut()
+        .ok_or_else(|| ZcodeConfigError("ZCode 模型配置结构不完整".to_string()))?;
+    let rules = rules_obj
+        .entry("providerRules".to_string())
+        .or_insert_with(|| Value::Array(Vec::new()));
+    let rules_array = rules
+        .as_array_mut()
+        .ok_or_else(|| ZcodeConfigError("ZCode 模型配置结构不完整".to_string()))?;
+    rules_array.retain(|rule| {
+        rule.get("providerId").and_then(Value::as_str) != Some(provider_id)
+    });
+    rules_array.push(moon_provider_rule(provider_id, provider));
+
+    let model_container = config
+        .entry("modelConfigRules".to_string())
+        .or_insert_with(|| Value::Object(Map::new()));
+    let model_obj = model_container
+        .as_object_mut()
+        .ok_or_else(|| ZcodeConfigError("ZCode 模型配置结构不完整".to_string()))?;
+    let model_rules = model_obj
+        .entry("providerModelRules".to_string())
+        .or_insert_with(|| Value::Array(Vec::new()));
+    let model_rules_array = model_rules
+        .as_array_mut()
+        .ok_or_else(|| ZcodeConfigError("ZCode 模型配置结构不完整".to_string()))?;
+    model_rules_array.retain(|rule| {
+        rule.get("providerId").and_then(Value::as_str) != Some(provider_id)
+    });
+    for rule in moon_model_rules(provider_id, provider, &selection.model_id) {
+        model_rules_array.push(rule);
+    }
+
+    let order = config
+        .entry("providerOrder".to_string())
+        .or_insert_with(|| Value::Array(Vec::new()));
+    let order_array = order
+        .as_array_mut()
+        .ok_or_else(|| ZcodeConfigError("ZCode 模型配置结构不完整".to_string()))?;
+    order_array.retain(|id| id.as_str() != Some(provider_id));
+    order_array.push(Value::String(provider_id.to_string()));
+
+    let mut selection_value = Map::new();
+    selection_value.insert(
+        "providerId".to_string(),
+        Value::String(selection.provider_id.clone()),
+    );
+    selection_value.insert(
+        "modelId".to_string(),
+        Value::String(selection.model_id.clone()),
+    );
+    if let Some(level) = &selection.reasoning_level {
+        let mut options = Map::new();
+        options.insert("reasoningLevel".to_string(), Value::String(level.clone()));
+        selection_value.insert("options".to_string(), Value::Object(options));
+    }
+    config.insert(
+        "defaultModelSelection".to_string(),
+        Value::Object(selection_value),
+    );
+
+    write_override_file(document)
+}
+
+/// Moon provider 的 `providerRules` 条目；schema 与 zcode 个人配置一致。
+///
+/// `access.apiKey` 为空（本地/免鉴权服务）时省略字段而不是写空串。
+fn moon_provider_rule(provider_id: &str, provider: &ApiProvider) -> Value {
+    let mut api = Map::new();
+    api.insert(
+        "type".to_string(),
+        Value::String(moon_api_type(provider.protocol).to_string()),
+    );
+    api.insert("baseUrl".to_string(), Value::String(provider.base_url.clone()));
+    let mut access = Map::new();
+    access.insert("type".to_string(), Value::String("api-key".to_string()));
+    if !provider.api_key.trim().is_empty() {
+        access.insert("apiKey".to_string(), Value::String(provider.api_key.clone()));
+    }
+    let model_ids: Vec<Value> = provider
+        .models
+        .iter()
+        .map(|model| Value::String(model.id.clone()))
+        .collect();
+    let mut rule_config = Map::new();
+    rule_config.insert("access".to_string(), Value::Object(access));
+    rule_config.insert("api".to_string(), Value::Object(api));
+    rule_config.insert("personalModelIds".to_string(), Value::Array(model_ids.clone()));
+    rule_config.insert("modelOrder".to_string(), Value::Array(model_ids));
+    serde_json::json!({
+        "providerId": provider_id,
+        "providerName": moon_prefixed_name(&provider.name),
+        "enabled": true,
+        "config": Value::Object(rule_config),
+    })
+}
+
+/// Moon provider 的 `providerModelRules` 条目；模型不在供应商列表时追加
+/// 最小条目兜底，保证 `defaultModelSelection` 指向的模型有规则可查。
+fn moon_model_rules(
+    provider_id: &str,
+    provider: &ApiProvider,
+    selected_model: &str,
+) -> Vec<Value> {
+    let mut rules: Vec<Value> = provider
+        .models
+        .iter()
+        .map(|model| {
+            let mut option_specs = Map::new();
+            if !model.reasoning_levels.is_empty() {
+                let mut reasoning = Map::new();
+                reasoning.insert(
+                    "values".to_string(),
+                    Value::Array(
+                        model
+                            .reasoning_levels
+                            .iter()
+                            .map(|level| Value::String(level.clone()))
+                            .collect(),
+                    ),
+                );
+                option_specs.insert("reasoningLevel".to_string(), Value::Object(reasoning));
+            }
+            serde_json::json!({
+                "providerId": provider_id,
+                "modelId": model.id,
+                "config": { "optionSpecs": Value::Object(option_specs) },
+            })
+        })
+        .collect();
+    if provider.models.iter().all(|model| model.id != selected_model) {
+        rules.push(serde_json::json!({
+            "providerId": provider_id,
+            "modelId": selected_model,
+            "config": { "optionSpecs": {} },
+        }));
+    }
+    rules
+}
+
+/// Moon 供应商协议 → zcode `api.type`。
+fn moon_api_type(protocol: ProviderProtocol) -> &'static str {
+    match protocol {
+        ProviderProtocol::Openai => "openai-chat-completions",
+        ProviderProtocol::Anthropic => "anthropic-messages",
+    }
+}
+
+/// Moon 分支读取本机配置：缺失或损坏时用空骨架（Moon 规则自包含，不依赖
+/// 本机内容；只读不改，密钥不外泄）。
+fn read_local_document_lenient() -> Value {
+    let path = resolve_provider_config_path();
+    std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .filter(|document| document.get("config").is_some_and(Value::is_object))
+        .unwrap_or_else(|| serde_json::json!({ "config": {} }))
+}
+
+/// 把覆盖后的配置写入临时副本并返回 override（env 指向副本，随 Cleanup 删除）。
+fn write_override_file(document: Value) -> ConfigResult<ZcodeModelOverride> {
     let dir = unique_temp_dir("moon-zcode-model-")
         .map_err(|_| ZcodeConfigError("无法创建模型配置临时目录".to_string()))?;
     let cleanup = Cleanup::directory(dir.clone());
@@ -390,7 +586,6 @@ pub fn create_zcode_model_override(
     // 显式按 UTF-8 写入，与 zcode 自身读取编码一致。
     std::fs::write(&file_path, format!("{serialized}\n").as_bytes())
         .map_err(|_| ZcodeConfigError("无法写入模型配置临时文件".to_string()))?;
-
     Ok(ZcodeModelOverride {
         env: vec![(
             "ZCODE_PERSONAL_PROVIDER_CONFIG_FILE".to_string(),
@@ -900,5 +1095,222 @@ mod tests {
         let root = temp_root("absent");
         assert_eq!(select_runtime_builtin(&root), None);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // ===== Moon 供应商分流 =====
+
+    use serde_json::json;
+
+    static MOON_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn moon_provider_fixture(protocol: ProviderProtocol, api_key: &str) -> ApiProvider {
+        ApiProvider {
+            id: 7,
+            name: "Moon Provider".to_string(),
+            protocol,
+            base_url: "https://api.example.com/v1".to_string(),
+            api_key: api_key.to_string(),
+            enabled: true,
+            models: vec![
+                crate::domain::provider::ProviderModel {
+                    id: "deepseek-v4".to_string(),
+                    name: "DeepSeek V4".to_string(),
+                    context_window: None,
+                    reasoning_levels: vec!["high".to_string(), "max".to_string()],
+                    input_types: vec!["text".to_string()],
+                },
+                crate::domain::provider::ProviderModel {
+                    id: "flash".to_string(),
+                    name: "Flash".to_string(),
+                    context_window: None,
+                    reasoning_levels: Vec::new(),
+                    input_types: vec!["text".to_string()],
+                },
+            ],
+            agent_count: 0,
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+
+    fn moon_selection(model: &str, level: Option<&str>) -> ZcodeModelSelection {
+        ZcodeModelSelection {
+            provider_id: "moon-7".to_string(),
+            model_id: model.to_string(),
+            reasoning_level: level.map(str::to_string),
+        }
+    }
+
+    /// env 指向不存在文件：空骨架起点，结果只含 moon 规则（确定性）。
+    fn with_missing_local_config<T>(test: impl FnOnce() -> T) -> T {
+        let _guard = MOON_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let guard_path = temp_root("moon-local-missing");
+        std::env::set_var(
+            "ZCODE_PERSONAL_PROVIDER_CONFIG_FILE",
+            guard_path.join("missing.json"),
+        );
+        let result = test();
+        std::env::remove_var("ZCODE_PERSONAL_PROVIDER_CONFIG_FILE");
+        let _ = std::fs::remove_dir_all(&guard_path);
+        result
+    }
+
+    fn override_document(plan: &ZcodeModelOverride) -> Value {
+        let path = &plan.env[0].1;
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn moon_override_requires_provider() {
+        with_missing_local_config(|| {
+            let error = match create_zcode_model_override(&moon_selection("deepseek-v4", None), None)
+            {
+                Err(error) => error,
+                Ok(_) => panic!("moon selection 缺供应商必须报错"),
+            };
+            assert!(error.0.contains("重新选择模型"), "{}", error.0);
+        });
+    }
+
+    #[test]
+    fn moon_override_builds_provider_rules_with_protocol_mapping() {
+        with_missing_local_config(|| {
+            for (protocol, expected_api_type) in [
+                (ProviderProtocol::Openai, "openai-chat-completions"),
+                (ProviderProtocol::Anthropic, "anthropic-messages"),
+            ] {
+                let provider = moon_provider_fixture(protocol, "sk-secret");
+                let plan = create_zcode_model_override(
+                    &moon_selection("deepseek-v4", Some("high")),
+                    Some(&provider),
+                )
+                .unwrap();
+                let document = override_document(&plan);
+                let config = &document["config"];
+
+                let rule = &config["providerConfigRules"]["providerRules"][0];
+                assert_eq!(rule["providerId"], "moon-7");
+                assert_eq!(rule["providerName"], "Moon Provider");
+                assert_eq!(rule["enabled"], true);
+                assert_eq!(rule["config"]["api"]["type"], expected_api_type);
+                assert_eq!(rule["config"]["api"]["baseUrl"], "https://api.example.com/v1");
+                assert_eq!(rule["config"]["access"]["type"], "api-key");
+                assert_eq!(rule["config"]["access"]["apiKey"], "sk-secret");
+                assert_eq!(
+                    rule["config"]["personalModelIds"],
+                    json!(["deepseek-v4", "flash"])
+                );
+                assert_eq!(rule["config"]["modelOrder"], json!(["deepseek-v4", "flash"]));
+
+                let model_rules = &config["modelConfigRules"]["providerModelRules"];
+                assert_eq!(model_rules.as_array().unwrap().len(), 2);
+                assert_eq!(model_rules[0]["providerId"], "moon-7");
+                assert_eq!(model_rules[0]["modelId"], "deepseek-v4");
+                assert_eq!(
+                    model_rules[0]["config"]["optionSpecs"]["reasoningLevel"]["values"],
+                    json!(["high", "max"])
+                );
+                assert_eq!(model_rules[1]["modelId"], "flash");
+                assert!(
+                    model_rules[1]["config"]["optionSpecs"]
+                        .get("reasoningLevel")
+                        .is_none(),
+                    "无思考等级模型不得写 reasoningLevel spec"
+                );
+
+                assert_eq!(config["providerOrder"].as_array().unwrap().len(), 1);
+                assert_eq!(config["providerOrder"][0], "moon-7");
+                assert_eq!(
+                    config["defaultModelSelection"],
+                    json!({
+                        "providerId": "moon-7",
+                        "modelId": "deepseek-v4",
+                        "options": { "reasoningLevel": "high" }
+                    })
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn moon_override_merges_into_existing_config_idempotently() {
+        with_missing_local_config(|| {
+            let local = temp_root("moon-local-existing");
+            std::env::set_var(
+                "ZCODE_PERSONAL_PROVIDER_CONFIG_FILE",
+                local.join("provider_config.json"),
+            );
+            let source = local.join("provider_config.json");
+            std::fs::write(
+                &source,
+                r#"{"config":{"providerConfigRules":{"providerRules":[
+                    {"providerId":"local-a","providerName":"Alpha","enabled":true,
+                     "config":{"api":{"type":"openai-chat-completions","baseUrl":"https://a"}}}]},
+                    "modelConfigRules":{"providerModelRules":[
+                    {"providerId":"local-a","modelId":"m1","config":{"optionSpecs":{}}}]},
+                    "providerOrder":["local-a"]}}"#,
+            )
+            .unwrap();
+
+            let provider = moon_provider_fixture(ProviderProtocol::Openai, "sk-secret");
+            let selection = moon_selection("flash", None);
+            let first = create_zcode_model_override(&selection, Some(&provider)).unwrap();
+            let second = create_zcode_model_override(&selection, Some(&provider)).unwrap();
+            for plan in [&first, &second] {
+                let document = override_document(plan);
+                let config = &document["config"];
+                let rules = &config["providerConfigRules"]["providerRules"];
+                let ids: Vec<&str> = rules
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|rule| rule["providerId"].as_str().unwrap())
+                    .collect();
+                assert_eq!(ids, vec!["local-a", "moon-7"], "本地条目保留且 moon 幂等");
+                assert_eq!(
+                    rules[0]["config"]["api"]["baseUrl"],
+                    "https://a",
+                    "本地 provider 配置原样保留"
+                );
+                let model_ids: Vec<&str> = config["modelConfigRules"]["providerModelRules"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|rule| rule["modelId"].as_str().unwrap())
+                    .collect();
+                assert_eq!(model_ids, vec!["m1", "deepseek-v4", "flash"]);
+                let order: Vec<&str> = config["providerOrder"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|id| id.as_str().unwrap())
+                    .collect();
+                assert_eq!(order, vec!["local-a", "moon-7"]);
+            }
+
+            std::env::remove_var("ZCODE_PERSONAL_PROVIDER_CONFIG_FILE");
+            let _ = std::fs::remove_dir_all(&local);
+        });
+    }
+
+    #[test]
+    fn moon_override_omits_empty_api_key_and_cleans_temp() {
+        with_missing_local_config(|| {
+            let provider = moon_provider_fixture(ProviderProtocol::Openai, "  ");
+            let plan = create_zcode_model_override(&moon_selection("deepseek-v4", None), Some(&provider))
+                .unwrap();
+            let document = override_document(&plan);
+            let rule = &document["config"]["providerConfigRules"]["providerRules"][0];
+            assert!(rule["config"]["access"].get("apiKey").is_none());
+            let override_dir = std::path::Path::new(&plan.env[0].1)
+                .parent()
+                .unwrap()
+                .to_path_buf();
+            assert!(override_dir.exists());
+            drop(plan);
+            assert!(!override_dir.exists(), "临时副本必须随 Cleanup 删除");
+        });
     }
 }

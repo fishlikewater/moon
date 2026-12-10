@@ -43,7 +43,11 @@ fn non_empty(value: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
-async fn get_models(Path(harness): Path<String>) -> AppResult<Json<HarnessModelCatalog>> {
+async fn get_models(
+    State(state): State<AppState>,
+    Path(harness): Path<String>,
+) -> AppResult<Json<HarnessModelCatalog>> {
     let harness = HarnessKind::parse(&harness)?;
-    Ok(Json(get_harness_model_catalog(harness)))
+    let providers = state.api_provider_store.list().await?;
+    Ok(Json(get_harness_model_catalog(harness, &providers)))
 }

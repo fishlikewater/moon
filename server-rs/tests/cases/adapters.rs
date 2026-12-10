@@ -337,7 +337,7 @@ console.log(JSON.stringify({ type: 'result', payload: { response: '你好' } }))
         system_prompt_delivered: false,
     };
 
-    let adapter = ZcodeAdapter;
+    let adapter = ZcodeAdapter::new(None);
     let mut stream = adapter.run(input);
     let mut events = Vec::new();
     while let Some(item) = stream.next().await {
@@ -374,7 +374,7 @@ async fn zcode_failure_translation_uses_session_reset_hint() {
         "process.stderr.write('Session not found\\n'); process.exit(1);\n",
     )
     .unwrap();
-    let adapter = ZcodeAdapter;
+    let adapter = ZcodeAdapter::new(None);
     let mut stream = adapter.run(RunInput {
         prompt: "hi".to_string(),
         workspace_dir: workspace.path().to_string_lossy().into_owned(),
@@ -622,7 +622,7 @@ process.stdin.on('data', (chunk) => {
         system_prompt_delivered: false,
     };
 
-    let adapter = ZcodeAdapter;
+    let adapter = ZcodeAdapter::new(None);
     let mut stream = adapter.run(input);
     let mut events = Vec::new();
     while let Some(item) = stream.next().await {
@@ -746,12 +746,12 @@ process.stdin.on('data', (chunk) => {
     };
 
     // 新建会话：system prompt 必须前置到本轮 prompt。
-    let first = run_once(&ZcodeAdapter, build_input(None, false)).await;
+    let first = run_once(&ZcodeAdapter::new(None), build_input(None, false)).await;
     assert!(matches!(first.first(), Some(RunEvent::Session(id)) if id == "sess-z1"));
 
     // 恢复成功且已投递：不再重复前置。
     let second = run_once(
-        &ZcodeAdapter,
+        &ZcodeAdapter::new(None),
         build_input(
             Some(RunSessionContext {
                 harness_session_id: Some("sess-z1".to_string()),
@@ -767,7 +767,7 @@ process.stdin.on('data', (chunk) => {
 
     // 恢复失败回退新建：即使 delivered=true 也必须重新前置。
     let third = run_once(
-        &ZcodeAdapter,
+        &ZcodeAdapter::new(None),
         build_input(
             Some(RunSessionContext {
                 harness_session_id: Some("gone".to_string()),
@@ -896,7 +896,7 @@ process.stdin.on('data', (chunk) => {
         system_prompt_delivered: false,
     };
 
-    let adapter = ZcodeAdapter;
+    let adapter = ZcodeAdapter::new(None);
     let mut stream = adapter.run(input);
     let mut events = Vec::new();
     while let Some(item) = stream.next().await {
@@ -997,7 +997,7 @@ setInterval(() => {}, 1000);
     };
 
     let started = Instant::now();
-    let adapter = ZcodeAdapter;
+    let adapter = ZcodeAdapter::new(None);
     let mut stream = adapter.run(input);
     let outcome = tokio::time::timeout(Duration::from_secs(5), async {
         while let Some(item) = stream.next().await {
@@ -1092,7 +1092,7 @@ async fn zcode_cli_times_out_hanging_cli() {
         system_prompt_delivered: false,
     };
 
-    let (failure, elapsed) = collect_failure(&ZcodeAdapter, input).await;
+    let (failure, elapsed) = collect_failure(&ZcodeAdapter::new(None), input).await;
     assert!(
         failure
             .as_deref()
@@ -1123,7 +1123,7 @@ async fn zcode_app_server_times_out_hanging_cli() {
         system_prompt_delivered: false,
     };
 
-    let (failure, elapsed) = collect_failure(&ZcodeAdapter, input).await;
+    let (failure, elapsed) = collect_failure(&ZcodeAdapter::new(None), input).await;
     assert!(
         failure
             .as_deref()

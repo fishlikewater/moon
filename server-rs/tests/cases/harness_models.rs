@@ -4,10 +4,11 @@
 use std::path::{Path, PathBuf};
 
 use axum::http::StatusCode;
-use crate::common::{get, setup};
+use crate::common::{get, post, setup};
 use moon_server::adapters::zcode_config::{
     create_zcode_model_override, ZcodeModelSelection,
 };
+use moon_server::domain::provider::{ApiProvider, ProviderModel, ProviderProtocol};
 use serde_json::{json, Value};
 
 struct EnvRestore {
@@ -165,6 +166,102 @@ async fn harness_catalogs_and_zcode_model_override_align_with_contract() {
     assert!(!serialized.contains("hidden-model"));
     assert!(!serialized.contains("disabled-provider"));
 
+    // ===== Moon 供应商模型：启用供应商追加在本地模型之后，停用/无模型不产生条目 =====
+    let moon_provider = post(
+        &app,
+        "/api/api-providers",
+        json!({
+            "name": "DeepSeek",
+            "protocol": "anthropic",
+            "baseUrl": "https://api.deepseek.com/anthropic",
+            "apiKey": "sk-moon-secret",
+            "enabled": true,
+            "models": [
+                {
+                    "id": "deepseek-chat",
+                    "name": "DeepSeek Chat",
+                    "reasoningLevels": ["standard", "deep"],
+                    "inputTypes": ["text"]
+                },
+                {
+                    "id": "deepseek-flash",
+                    "name": "DeepSeek Flash",
+                    "reasoningLevels": [],
+                    "inputTypes": ["text"]
+                }
+            ]
+        }),
+    )
+    .await;
+    assert_eq!(
+        moon_provider.status,
+        StatusCode::CREATED,
+        "{:?}",
+        moon_provider.body
+    );
+    for (name, body) in [
+        (
+            "停用供应商",
+            json!({
+                "name": "OffProvider",
+                "protocol": "openai",
+                "baseUrl": "https://off.example",
+                "apiKey": "sk-off",
+                "enabled": false,
+                "models": [{"id": "off-model", "name": "Off", "inputTypes": ["text"]}]
+            }),
+        ),
+        (
+            "无模型供应商",
+            json!({
+                "name": "EmptyProvider",
+                "protocol": "openai",
+                "baseUrl": "https://empty.example",
+                "apiKey": "sk-empty",
+                "enabled": true,
+                "models": []
+            }),
+        ),
+    ] {
+        let created = post(&app, "/api/api-providers", body).await;
+        assert_eq!(created.status, StatusCode::CREATED, "{name}: {:?}", created.body);
+    }
+
+    let merged = get(&app, "/api/harnesses/zcode/models").await;
+    assert_eq!(merged.status, StatusCode::OK, "{:?}", merged.body);
+    assert_eq!(merged.body["available"], true);
+    let merged_models = merged.body["models"].as_array().unwrap();
+    assert_eq!(
+        merged_models.len(),
+        4,
+        "本地 2 条 + 启用且带模型的 Moon 供应商 2 条"
+    );
+    assert_eq!(merged_models[2]["providerId"], "moon-1");
+    assert_eq!(merged_models[2]["providerName"], "Moon DeepSeek");
+    assert_eq!(merged_models[2]["modelId"], "deepseek-chat");
+    assert_eq!(
+        merged_models[2]["reasoningLevels"],
+        json!(["standard", "deep"])
+    );
+    assert_eq!(merged_models[2]["defaultReasoningLevel"], "standard");
+    assert_eq!(
+        merged_models[2]["key"],
+        Value::String("[\"moon-1\",\"deepseek-chat\"]".to_string())
+    );
+    assert_eq!(merged_models[3]["modelId"], "deepseek-flash");
+    assert_eq!(merged_models[3]["reasoningLevels"], json!([]));
+    assert!(
+        merged_models[3]["defaultReasoningLevel"].is_null(),
+        "未声明思考等级时 defaultReasoningLevel 为 null"
+    );
+    let merged_serialized = serde_json::to_string(&merged.body).unwrap();
+    assert!(
+        !merged_serialized.contains("sk-moon-secret"),
+        "供应商密钥不得出现在目录响应"
+    );
+    assert!(!merged_serialized.contains("off-model"));
+    assert!(!merged_serialized.contains("EmptyProvider"));
+
     // ===== zcode 运行期模型覆盖：副本写入 defaultModelSelection 并清理 =====
     let original_text = std::fs::read_to_string(&zcode_config).unwrap();
     let selection = ZcodeModelSelection {
@@ -172,7 +269,7 @@ async fn harness_catalogs_and_zcode_model_override_align_with_contract() {
         model_id: "model-1".to_string(),
         reasoning_level: Some("high".to_string()),
     };
-    let model_override = create_zcode_model_override(&selection).unwrap();
+    let model_override = create_zcode_model_override(&selection, None).unwrap();
     let override_path = PathBuf::from(&model_override.env[0].1);
     assert!(override_path.is_file());
     let copied: Value =
@@ -197,6 +294,73 @@ async fn harness_catalogs_and_zcode_model_override_align_with_contract() {
     let override_dir = override_path.parent().unwrap().to_path_buf();
     drop(model_override);
     assert!(!override_dir.exists(), "运行结束后必须清理临时配置目录");
+
+    // ===== Moon selection 运行期覆盖：Anthropic 协议映射、密钥只进副本 =====
+    let moon_provider = ApiProvider {
+        id: 1,
+        name: "DeepSeek".to_string(),
+        protocol: ProviderProtocol::Anthropic,
+        base_url: "https://api.deepseek.com/anthropic".to_string(),
+        api_key: "sk-moon-secret".to_string(),
+        enabled: true,
+        models: vec![ProviderModel {
+            id: "deepseek-chat".to_string(),
+            name: "DeepSeek Chat".to_string(),
+            context_window: None,
+            reasoning_levels: vec!["standard".to_string(), "deep".to_string()],
+            input_types: vec!["text".to_string()],
+        }],
+        agent_count: 0,
+        created_at: 0,
+        updated_at: 0,
+    };
+    let moon_selection = ZcodeModelSelection {
+        provider_id: "moon-1".to_string(),
+        model_id: "deepseek-chat".to_string(),
+        reasoning_level: Some("deep".to_string()),
+    };
+    let moon_override = create_zcode_model_override(&moon_selection, Some(&moon_provider)).unwrap();
+    let moon_override_path = PathBuf::from(&moon_override.env[0].1);
+    let moon_copied: Value =
+        serde_json::from_str(&std::fs::read_to_string(&moon_override_path).unwrap()).unwrap();
+    let moon_rules = &moon_copied["config"]["providerConfigRules"]["providerRules"];
+    let moon_rule = moon_rules
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|rule| rule["providerId"] == "moon-1")
+        .expect("副本必须包含 moon-1 供应商规则");
+    assert_eq!(moon_rule["config"]["api"]["type"], "anthropic-messages");
+    assert_eq!(moon_rule["config"]["api"]["baseUrl"], "https://api.deepseek.com/anthropic");
+    assert_eq!(moon_rule["config"]["access"]["apiKey"], "sk-moon-secret");
+    assert_eq!(
+        moon_copied["config"]["defaultModelSelection"],
+        json!({
+            "providerId": "moon-1",
+            "modelId": "deepseek-chat",
+            "options": { "reasoningLevel": "deep" }
+        })
+    );
+    assert!(
+        serde_json::to_string(&moon_copied["config"]["providerConfigRules"])
+            .unwrap()
+            .contains("sk-test-secret"),
+        "副本以本机配置为底：既有供应商条目原样保留"
+    );
+    assert!(
+        !std::fs::read_to_string(&zcode_config)
+            .unwrap()
+            .contains("sk-moon-secret"),
+        "Moon 供应商密钥不得写入用户本机配置"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&zcode_config).unwrap(),
+        original_text,
+        "Moon 覆盖同样不得改动原配置"
+    );
+    let moon_override_dir = moon_override_path.parent().unwrap().to_path_buf();
+    drop(moon_override);
+    assert!(!moon_override_dir.exists(), "Moon 副本随 Cleanup 删除");
 
     // ===== zcode 配置缺失：available=false 且消息安全 =====
     std::env::set_var(

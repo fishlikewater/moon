@@ -327,7 +327,7 @@ async fn zcode_auto_permission_waits_for_selection() {
     let broker = RecordingBroker::new(InteractionDecision::selected("allow_once"));
 
     let events = collect(
-        &ZcodeAdapter,
+        &ZcodeAdapter::new(None),
         fixture.input(RoomPermissionMode::Auto),
         Some(broker.clone()),
     )
@@ -383,7 +383,7 @@ async fn zcode_plan_and_full_bypass_broker() {
     let fixture = Fixture::new();
     let plan_broker = RecordingBroker::new(InteractionDecision::selected("allow_once"));
     collect(
-        &ZcodeAdapter,
+        &ZcodeAdapter::new(None),
         fixture.input(RoomPermissionMode::Plan),
         Some(plan_broker.clone()),
     )
@@ -395,7 +395,7 @@ async fn zcode_plan_and_full_bypass_broker() {
     std::fs::remove_file(fixture.workspace.join("permission-response.json")).unwrap();
     let full_broker = RecordingBroker::new(InteractionDecision::selected("deny"));
     collect(
-        &ZcodeAdapter,
+        &ZcodeAdapter::new(None),
         fixture.input(RoomPermissionMode::Full),
         Some(full_broker.clone()),
     )
@@ -414,7 +414,7 @@ async fn zcode_permission_timeout_denies() {
     );
 
     let events = collect(
-        &ZcodeAdapter,
+        &ZcodeAdapter::new(None),
         fixture.input(RoomPermissionMode::Auto),
         Some(broker),
     )
@@ -451,7 +451,7 @@ async fn zcode_approval_wait_pauses_run_timeout() {
     );
 
     let events = collect(
-        &ZcodeAdapter,
+        &ZcodeAdapter::new(None),
         fixture.input_with_timeout(RoomPermissionMode::Auto, Duration::from_millis(3_000)),
         Some(broker),
     )
@@ -468,7 +468,7 @@ async fn zcode_approval_wait_pauses_run_timeout() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn zcode_auto_without_broker_denies() {
     let fixture = Fixture::new();
-    let events = collect(&ZcodeAdapter, fixture.input(RoomPermissionMode::Auto), None).await;
+    let events = collect(&ZcodeAdapter::new(None), fixture.input(RoomPermissionMode::Auto), None).await;
 
     assert!(
         !events
@@ -494,7 +494,7 @@ async fn replays_real_zcode_permission_fixture() {
     let broker = RecordingBroker::new(InteractionDecision::selected("allow_once"));
 
     let events = collect(
-        &ZcodeAdapter,
+        &ZcodeAdapter::new(None),
         RunInput {
             prompt: "必须使用 Bash 工具执行这条命令".to_string(),
             workspace_dir: workspace.to_string_lossy().into_owned(),
@@ -533,7 +533,7 @@ async fn zcode_duplicate_permission_frames_replay_first_decision() {
     );
 
     let events = collect(
-        &ZcodeAdapter,
+        &ZcodeAdapter::new(None),
         fixture.input(RoomPermissionMode::Auto),
         Some(broker.clone()),
     )

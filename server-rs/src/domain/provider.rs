@@ -137,6 +137,26 @@ pub fn provider_env_pairs(
     pairs
 }
 
+/// Moon 供应商的注册 id 前缀；各 harness 接入用 `moon-{providerId}` 命名。
+pub const MOON_PROVIDER_ID_PREFIX: &str = "moon-";
+
+/// 判断 provider id 是否为 Moon 供应商注册 id（`moon-{providerId}`）。
+pub fn is_moon_provider_id(provider_id: &str) -> bool {
+    provider_id.starts_with(MOON_PROVIDER_ID_PREFIX)
+}
+
+/// 展示名的「Moon」前缀去重：供应商名已带 Moon 前缀则原样返回。
+///
+/// ACP 桥接配置与内置 ZCode 供应商规则共用，避免「Moon Moon X」重复观感。
+pub fn moon_prefixed_name(provider_name: &str) -> String {
+    let trimmed = provider_name.trim();
+    if trimmed == "Moon" || trimmed.starts_with("Moon ") {
+        trimmed.to_string()
+    } else {
+        format!("Moon {trimmed}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

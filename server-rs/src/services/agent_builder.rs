@@ -95,9 +95,8 @@ impl AgentBuilderService {
             custom_harnesses: options.custom_harnesses,
             adapter_factory: options.adapter_factory,
             workspace_dir: options.workspace_dir,
-            catalog_reader: options
-                .catalog_reader
-                .unwrap_or_else(|| Arc::new(get_harness_model_catalog)),
+            catalog_reader: options.catalog_reader
+                .unwrap_or_else(|| Arc::new(|harness| get_harness_model_catalog(harness, &[]))),
             settings: options.settings,
         }
     }

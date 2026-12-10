@@ -28,7 +28,7 @@ use serde_json::Value;
 
 use crate::domain::agent::ModelConfig;
 use crate::domain::harness::CustomHarness;
-use crate::domain::provider::{ApiProvider, ProviderModel, ProviderProtocol};
+use crate::domain::provider::{moon_prefixed_name, ApiProvider, ProviderModel, ProviderProtocol};
 use crate::domain::session::RunSessionContext;
 use crate::error::{AppError, AppResult, ErrorCode};
 
@@ -531,7 +531,7 @@ fn write_qoder_settings(
         "protocol": "openai",
         "authType": "api-key",
         "baseUrl": provider.base_url,
-        "displayName": moon_display_name(&provider.name),
+        "displayName": moon_prefixed_name(&provider.name),
         "models": [{
             "model": model.id,
             "displayName": model.name,
@@ -552,16 +552,6 @@ fn write_qoder_settings(
             error,
         )
     })
-}
-
-/// displayName 的「Moon」前缀去重：供应商名已带 Moon 前缀则原样返回。
-fn moon_display_name(provider_name: &str) -> String {
-    let trimmed = provider_name.trim();
-    if trimmed == "Moon" || trimmed.starts_with("Moon ") {
-        trimmed.to_string()
-    } else {
-        format!("Moon {trimmed}")
-    }
 }
 
 fn claude_env(home: &Path, provider: &ApiProvider, model_id: &str) -> Vec<(String, String)> {
@@ -1000,10 +990,10 @@ mod tests {
     }
 
     #[test]
-    fn moon_display_name_dedupes_moon_prefix() {
-        assert_eq!(moon_display_name("Moon Provider"), "Moon Provider");
-        assert_eq!(moon_display_name("  Moon "), "Moon");
-        assert_eq!(moon_display_name("OpenRouter"), "Moon OpenRouter");
-        assert_eq!(moon_display_name("月亮供应商"), "Moon 月亮供应商");
+    fn moon_prefixed_name_dedupes_moon_prefix() {
+        assert_eq!(moon_prefixed_name("Moon Provider"), "Moon Provider");
+        assert_eq!(moon_prefixed_name("  Moon "), "Moon");
+        assert_eq!(moon_prefixed_name("OpenRouter"), "Moon OpenRouter");
+        assert_eq!(moon_prefixed_name("月亮供应商"), "Moon 月亮供应商");
     }
 }
