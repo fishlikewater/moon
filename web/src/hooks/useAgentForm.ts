@@ -25,6 +25,7 @@ import {
   providerModelChoices,
   providerReasoningChoices,
   resolveProviderOptions,
+  isGenericBridge,
   supportsProviderBridge,
 } from "../components/agentFormProvider";
 import { PROBE_TIMEOUT_SECS } from "../components/AcpHarnessRegistry";
@@ -425,11 +426,13 @@ export function useAgentForm({
     if (providerBound) {
       const count = providerModelChoices(selectedProvider).length;
       const bridgeName = selectedCustomHarness?.providerBridge ?? "";
-      modelHints.push(
+      const bridgeHint =
         count === 0
           ? `供应商「${selectedProvider?.name}」未配置模型；可手填模型 id，或回供应商编辑。`
-          : `模型候选来自供应商「${selectedProvider?.name}」（${count} 个）；${bridgeName} 会写入隔离配置并注册该模型。`,
-      );
+          : isGenericBridge(bridgeName)
+            ? `模型候选来自供应商「${selectedProvider?.name}」（${count} 个）；${bridgeName} 仅注入供应商连接信息（环境变量），不写入配置；模型经协商下发，需 agent 自身支持所选模型。`
+            : `模型候选来自供应商「${selectedProvider?.name}」（${count} 个）；${bridgeName} 会写入隔离配置并注册该模型。`;
+      modelHints.push(bridgeHint);
     } else if (providerSelected) {
       modelHints.push(
         bridgeNames.length === 0

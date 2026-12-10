@@ -29,6 +29,19 @@ export function providerModelChoices(
 }
 
 /**
+ * 是否为通用桥接（仅 env、模型走协商）。
+ *
+ * 后端 `providerBridge` 是查询期数据（GenericBridge::display_name，
+ * acp_provider.rs，恒为中文「通用桥接」），不受前端语言影响；因此判定
+ * 值必须内联在比较里——i18n 构建转换跳过比较操作数（dev/i18n.cjs 的
+ * isLogicPosition），双语言下都保持后端原值。提为独立常量会被转换成
+ * __moonT，英文环境求值成翻译值而与后端数据永不相等。
+ */
+export function isGenericBridge(providerBridge: string | null): boolean {
+  return providerBridge === "通用桥接";
+}
+
+/**
  * 该自定义 ACP agent 是否支持供应商桥接。
  *
  * 判定来自后端查询响应的派生字段 `providerBridge`（桥接展示名，查询期

@@ -1,7 +1,10 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiProvider } from "@moon/shared";
+import { setLocale } from "../i18n";
 import {
   findProviderById,
+  isGenericBridge,
   nextCustomHarnessSelection,
   nextProviderSelection,
   providerModelChoices,
@@ -9,6 +12,8 @@ import {
   resolveProviderOptions,
   supportsProviderBridge,
 } from "./agentFormProvider";
+
+const noReload = () => {};
 
 const PROVIDER = (id: number, enabled: boolean): ApiProvider => ({
   id,
@@ -103,5 +108,37 @@ describe("supportsProviderBridge", () => {
 
   it("providerBridge 为 null 不桥接（识别能力由后端注册表保证）", () => {
     expect(supportsProviderBridge({ providerBridge: null })).toBe(false);
+  });
+});
+
+describe("isGenericBridge", () => {
+  beforeEach(() => {
+    setLocale("zh", { reload: noReload });
+  });
+
+  it("后端派生名恒为中文，判定与当前语言无关", () => {
+    // 中文环境：原值相等。
+    expect(isGenericBridge("通用桥接")).toBe(true);
+    expect(isGenericBridge("Qoder CLI")).toBe(false);
+    expect(isGenericBridge(null)).toBe(false);
+    // 英文环境：providerBridge 是后端查询期数据，仍为中文原值；判定值
+    // 内联在比较中（i18n 构建转换跳过比较操作数），不得被翻译。
+    setLocale("en", { reload: noReload });
+    expect(isGenericBridge("通用桥接")).toBe(true);
+    expect(isGenericBridge("Generic bridge")).toBe(false);
+    expect(isGenericBridge("Qoder CLI")).toBe(false);
+  });
+
+  it("英文环境加载模块时判定仍匹配后端中文原值", async () => {
+    // 复现英文首屏：标签常量在首个 import 时求值，模块级可翻译常量此时
+    // 会变成 "Generic bridge"。必须重置模块后动态 import 才能暴露该回归
+    // （静态 import 已在中文环境求值，测试内切语言无法重算常量）。
+    setLocale("en", { reload: noReload });
+    vi.resetModules();
+    const mod = await import("./agentFormProvider");
+    expect(mod.isGenericBridge("通用桥接")).toBe(true);
+    expect(mod.isGenericBridge("Generic bridge")).toBe(false);
+    // 还原语言偏好，避免后续用例继承英文首屏状态。
+    setLocale("zh", { reload: noReload });
   });
 });

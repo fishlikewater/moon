@@ -631,5 +631,59 @@ describe("AgentsPage 智能体表单", () => {
         );
       });
     });
+
+    it("仅通用桥接时提示只注入连接信息且不写配置", async () => {
+      const dialog = await openAcpFormWith([provider], [
+        acpHarness(8, "Gemini ACP", ["-y", "@google/gemini-cli", "--acp"], "通用桥接"),
+      ]);
+
+      await waitFor(() => {
+        const hints = [...dialog.querySelectorAll(".field-hint")].map(
+          (el) => el.textContent ?? "",
+        );
+        // 组件层 field-hint 三态之「仅 generic」：单独说明句出现。
+        expect(
+          hints.some((text) =>
+            text.includes("仅注入供应商连接信息（环境变量），不写入配置"),
+          ),
+        ).toBe(true);
+      });
+      const hints = [...dialog.querySelectorAll(".field-hint")].map(
+        (el) => el.textContent ?? "",
+      );
+      const providerHint = hints.find((text) =>
+        text.includes("仅注入供应商连接信息（环境变量），不写入配置"),
+      );
+      // 通用桥接不得被描述为写配置桥接。
+      expect(providerHint).not.toContain("会写入隔离配置并注册该模型");
+      // hook 层（页面夹具供应商未配置模型）只出手填提示，也不声称写配置。
+      const noModelHint = hints.find((text) => text.includes("未配置模型"));
+      expect(noModelHint).toBeDefined();
+      expect(noModelHint).not.toContain("写入隔离配置");
+    });
+
+    it("混合名单时通用桥接单独说明、写配置桥接点名", async () => {
+      const dialog = await openAcpFormWith([provider], [
+        acpHarness(5, "Qoder CLI", ["-y", "@qoder-ai/qodercli", "--acp"], "Qoder CLI"),
+        acpHarness(8, "Gemini ACP", ["-y", "@google/gemini-cli", "--acp"], "通用桥接"),
+      ]);
+
+      // 组件层 field-hint 三态之「混合」：写配置桥接点名，通用桥接补单独句。
+      const providerHint = await waitFor(() => {
+        const found = [...dialog.querySelectorAll(".field-hint")]
+          .map((el) => el.textContent ?? "")
+          .find((text) => text.includes("会写入隔离配置并注册该模型"));
+        expect(found).toBeDefined();
+        return found;
+      });
+      // map 后 find 得到的是 string，不是元素。
+      const text = providerHint ?? "";
+      expect(text).toContain(
+        "Qoder CLI 会写入隔离配置并注册该模型；「通用桥接」仅注入连接信息（环境变量）",
+      );
+      // 通用桥接不得混入写配置名单位置。
+      expect(text).not.toMatch(/通用桥接\s*会写入/);
+      expect(text).not.toContain("Gemini ACP");
+    });
   });
 });

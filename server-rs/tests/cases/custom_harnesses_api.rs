@@ -62,8 +62,8 @@ async fn custom_harness_crud_and_validation() {
     assert_eq!(created.body["agentCount"].as_i64(), Some(0), "新条目没有引用");
     assert_eq!(
         created.body["providerBridge"],
-        Value::Null,
-        "普通 agent 不桥接供应商"
+        Value::String("通用桥接".to_string()),
+        "未识别 agent 落入通用桥接兜底"
     );
 
     // 再建一条验证列表按 id 升序。
@@ -135,14 +135,14 @@ async fn custom_harness_crud_and_validation() {
     assert_eq!(unbridged.status, StatusCode::OK, "{:?}", unbridged.body);
     assert_eq!(
         unbridged.body["providerBridge"],
-        Value::Null,
-        "清除桥接指纹后应不再桥接"
+        Value::String("通用桥接".to_string()),
+        "清除 qoder 指纹后回退通用桥接兜底"
     );
     let fetched_again = get(&app, &format!("/api/custom-harnesses/{second_id}")).await;
     assert_eq!(
         fetched_again.body["providerBridge"],
-        Value::Null,
-        "清除指纹后 GET 详情应回 null"
+        Value::String("通用桥接".to_string()),
+        "清除指纹后 GET 详情回通用桥接兜底"
     );
 
     // 更新：部分字段。

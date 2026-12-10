@@ -1,7 +1,10 @@
 import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import type { HarnessKind } from "@moon/shared";
-import { findProviderById } from "../../components/agentFormProvider";
+import {
+  findProviderById,
+  isGenericBridge,
+} from "../../components/agentFormProvider";
 import { AcpFormGuide } from "../../components/AcpFormGuide";
 import { resolveAcpAvailability } from "../../components/AcpHarnessRegistry";
 import {
@@ -82,6 +85,19 @@ export function AgentFormModal({ controller, error }: AgentFormModalProps) {
     reprobeing,
     reprobeError,
   } = controller;
+
+  // 桥接提示按名单拆分：写配置桥接点名；通用桥接只注入 env，单独说明。
+  const configBridgeNames = bridgeNames.filter((name) => !isGenericBridge(name));
+  const bridgeHint =
+    configBridgeNames.length > 0
+      ? `${configBridgeNames.join(" / ")} 会写入隔离配置并注册该模型${
+          configBridgeNames.length < bridgeNames.length
+            ? "；「通用桥接」仅注入连接信息（环境变量），模型经协商下发、需 agent 自身支持。"
+            : "。"
+        }`
+      : bridgeNames.length > 0
+        ? "「通用桥接」仅注入供应商连接信息（环境变量），不写入配置；模型经协商下发，需 agent 自身支持所选模型。"
+        : "绑定支持桥接的 ACP agent 后会写入隔离配置并注册该模型。";
 
   // 打开模态框时锁定页面滚动并把焦点移到名称输入，关闭后归还焦点。
   useEffect(() => {
@@ -306,9 +322,7 @@ export function AgentFormModal({ controller, error }: AgentFormModalProps) {
                     <span className="field-hint">
                       绑定后启动智能体时按协议注入 Base URL / API
                       Key；模型候选切换为供应商模型。
-                      {bridgeNames.length > 0
-                        ? `${bridgeNames.join(" / ")} 会写入隔离配置并注册该模型，其他 ACP agent 仅注入连接信息，模型需 agent 自身支持。`
-                        : "绑定支持桥接的 ACP agent 后会写入隔离配置并注册该模型。"}
+                      {bridgeHint}
                     </span>
                     {providerOptions.length === 0 && (
                       <span className="field-hint">

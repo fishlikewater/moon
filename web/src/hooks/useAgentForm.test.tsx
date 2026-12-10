@@ -401,6 +401,60 @@ describe("useAgentForm 候选模型", () => {
     ).toBe(true);
   });
 
+  it("通用桥接 agent 绑定供应商时提示仅注入连接信息", async () => {
+    apiMock.providersList.mockResolvedValue([provider]);
+    apiMock.customList.mockResolvedValue([
+      customHarness({
+        id: 6,
+        name: "Gemini ACP",
+        command: "npx.cmd",
+        args: ["-y", "@google/gemini-cli", "--acp"],
+        providerBridge: "通用桥接",
+        capabilities: {
+          models: [
+            {
+              value: "auto",
+              name: "Auto",
+            },
+          ],
+          currentModelId: "auto",
+          modes: [],
+          currentModeId: null,
+          configOptions: [],
+          loadSession: true,
+          nativeSystemPrompt: false,
+          authMethods: [],
+        },
+      }),
+    ]);
+    const { result } = setup();
+    await waitForLoads(result);
+    act(() =>
+      result.current.setForm({
+        ...EMPTY_FORM,
+        harness: "acp",
+        customHarnessId: "6",
+        apiProviderId: "7",
+      }),
+    );
+
+    // 通用桥接进入桥接语义：供应商模型候选生效。
+    expect(result.current.providerBound).toBe(true);
+    expect(
+      result.current.modelGroups.flatMap((group) =>
+        group.models.map((model) => model.modelId),
+      ),
+    ).toEqual(["auto/deepseek-v4.1-flash"]);
+    // 提示只说注入连接信息与协商下发，不声称写配置。
+    const bridgeHint = result.current.modelHints.find((hint) =>
+      hint.includes("通用桥接"),
+    );
+    expect(bridgeHint).toBeDefined();
+    expect(bridgeHint).toContain("仅注入供应商连接信息（环境变量）");
+    expect(bridgeHint).toContain("模型经协商下发");
+    expect(bridgeHint).not.toContain("写入隔离配置");
+  });
+
   it("非桥接 ACP agent 绑定供应商时回退到 agent 宣告模型", async () => {
     apiMock.providersList.mockResolvedValue([provider]);
     apiMock.customList.mockResolvedValue([

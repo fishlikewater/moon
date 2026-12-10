@@ -5,7 +5,7 @@
 //! Moon 的模型偏好就永远只能回退到 agent 默认值。
 //!
 //! 本模块以**策略注册表**组织供应商桥接：每个可桥接的 ACP agent 是一个
-//! `ProviderBridge` 实现（识别指纹、支持协议、隔离配置写入），全部条目登记
+//! `ProviderBridge` 实现（识别指纹、支持协议、env / 隔离配置装配），全部条目登记
 //! 在 `BRIDGES` 常量注册表里。新增桥接 = 实现 trait + 注册表追加一项，
 //! 识别、协议校验与 plan 生成遍历注册表完成，不再有按 agent 发散的 match：
 //!
@@ -17,9 +17,11 @@
 //! - Kimi Code（`@moonshot-ai/kimi-code`）：`KIMI_CODE_HOME/config.toml`，
 //!   把供应商模型注册成 `moon-{providerId}/{modelId}` 并设为默认模型；
 //! - Qoder CLI（`@qoder-ai/qodercli`）：隔离 `settings.json` 注册
-//!   `providers.moon`，spawn 追加 `--config-dir`。
+//!   `providers.moon`，spawn 追加 `--config-dir`；
+//! - 其余未识别 ACP agent：`GenericBridge` 兜底，只注入 `OPENAI_*` /
+//!   `ANTHROPIC_*` env，不写配置文件、不限制协议。
 //!
-//! 不识别或未选择供应商模型时返回 `None`，调用方保持原有 env 注入行为。
+//! 未选择供应商模型时返回 `None`，调用方保持原有 env 注入行为。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -28,7 +30,9 @@ use serde_json::Value;
 
 use crate::domain::agent::ModelConfig;
 use crate::domain::harness::CustomHarness;
-use crate::domain::provider::{moon_prefixed_name, ApiProvider, ProviderModel, ProviderProtocol};
+use crate::domain::provider::{
+    moon_prefixed_name, provider_env_pairs, ApiProvider, ProviderModel, ProviderProtocol,
+};
 use crate::domain::session::RunSessionContext;
 use crate::error::{AppError, AppResult, ErrorCode};
 
@@ -44,6 +48,12 @@ pub trait ProviderBridge: Sync {
     fn supported_protocols(&self) -> &'static [ProviderProtocol];
     /// 按命令与参数识别；与前端无共享，识别能力由后端保证。
     fn matches(&self, command_name: &str, tokens: &[String]) -> bool;
+    /// plan 是否要求所选模型在供应商模型列表中（写配置文件的桥接需要精确
+    /// model 声明）；通用兜底只 env + 协商下发，允许手填/agent 宣告的任意
+    /// 模型 id，默认 true。
+    fn requires_listed_model(&self) -> bool {
+        true
+    }
     /// 在隔离目录写好该 agent 的供应商配置，产出 env / 模型 / 启动参数。
     fn plan(
         &self,
@@ -67,8 +77,10 @@ pub struct BridgeOutputs {
     pub extra_args: Vec<String>,
 }
 
-/// 全部桥接策略；顺序即识别顺序（原指纹检查顺序，互不重叠）。
-const BRIDGES: &[&dyn ProviderBridge] = &[&ClaudeBridge, &CodexBridge, &KimiBridge, &QoderBridge];
+/// 全部桥接策略；顺序即识别顺序（四类精确指纹互不重叠，通用兜底殿后）。
+/// `GenericBridge` 必须排在末尾：恒 true 兜底，抢占会吞掉全部精确匹配。
+const BRIDGES: &[&dyn ProviderBridge] =
+    &[&ClaudeBridge, &CodexBridge, &KimiBridge, &QoderBridge, &GenericBridge];
 
 /// 桥接策略零大小实现：Claude Code ACP。
 struct ClaudeBridge;
@@ -81,6 +93,9 @@ struct KimiBridge;
 
 /// 桥接策略零大小实现：Qoder CLI。
 struct QoderBridge;
+
+/// 桥接策略零大小实现：未识别 ACP agent 的通用兜底。
+struct GenericBridge;
 
 /// Codex 桥接的密钥环境变量；配置文件只引用键名，不落盘密钥。
 pub const CODEX_PROVIDER_KEY_ENV: &str = "MOON_ACP_PROVIDER_KEY";
@@ -130,8 +145,9 @@ fn detect_bridge(command: &str, args: &[String]) -> Option<&'static dyn Provider
 
 /// 纯函数：按命令与参数识别可桥接的 ACP agent，返回桥接展示名。
 ///
-/// 先看完整包名（`@moonshot-ai/kimi-code`、`@zed-industries/codex-acp`），
-/// 再退回可执行文件名；不匹配普通 `npx` / `node`，避免误伤其他 agent。
+/// 四类精确桥接按完整包名（`@moonshot-ai/kimi-code`、
+/// `@zed-industries/codex-acp`）或可执行文件名识别；其余命令落入注册表
+/// 末尾的通用桥接兜底，因此本入口对合法命令恒返回展示名。
 /// harness 派生字段（`provider_bridge`）与测试断言共用本入口。
 pub fn detect_bridge_kind(command: &str, args: &[String]) -> Option<&'static str> {
     detect_bridge(command, args).map(|bridge| bridge.display_name())
@@ -173,16 +189,25 @@ pub fn prepare_provider_bridge(
     let Some(model_id) = requested_model(config) else {
         return Ok(None);
     };
-    let model = provider
-        .models
-        .iter()
-        .find(|model| model.id == model_id)
-        .ok_or_else(|| {
-            AppError::validation(format!(
+    let model = match provider.models.iter().find(|model| model.id == model_id) {
+        Some(model) => model.clone(),
+        None if bridge.requires_listed_model() => {
+            return Err(AppError::validation(format!(
                 "模型「{model_id}」不在供应商「{}」的模型列表中，请编辑智能体重新选择",
                 provider.name
-            ))
-        })?;
+            )));
+        }
+        None => {
+            // 兜底：模型 id 只进协议层协商，不写配置，无需供应商声明。
+            ProviderModel {
+                id: model_id.to_string(),
+                name: model_id.to_string(),
+                context_window: None,
+                reasoning_levels: Vec::new(),
+                input_types: Vec::new(),
+            }
+        }
+    };
 
     if !bridge.supported_protocols().contains(&provider.protocol) {
         return Err(AppError::validation(format!(
@@ -223,7 +248,7 @@ pub fn prepare_provider_bridge(
         effective_model,
         model_via_env,
         extra_args,
-    } = bridge.plan(&home, provider, model, reasoning)?;
+    } = bridge.plan(&home, provider, &model, reasoning)?;
 
     Ok(Some(ProviderBridgePlan {
         kind: bridge.id(),
@@ -405,6 +430,56 @@ impl ProviderBridge for QoderBridge {
                 "--config-dir".to_string(),
                 home.to_string_lossy().to_string(),
             ],
+        })
+    }
+}
+
+impl ProviderBridge for GenericBridge {
+    fn id(&self) -> &'static str {
+        "generic"
+    }
+
+    fn display_name(&self) -> &'static str {
+        "通用桥接"
+    }
+
+    /// 双协议兜底：协议校验报错路径对兜底不可达——兜底不能让原本能跑的
+    /// agent 变跑不了。
+    fn supported_protocols(&self) -> &'static [ProviderProtocol] {
+        &ProviderProtocol::ALL
+    }
+
+    /// 恒 true 兜底；识别能力由 BRIDGES 顺序保证（必须排在四类之后）。
+    fn matches(&self, _command_name: &str, _tokens: &[String]) -> bool {
+        true
+    }
+
+    /// 兜底只 env + 协商下发：允许手填/agent 宣告的任意模型 id，不要求
+    /// 在供应商模型列表中（原「无桥接回退」路径对这些模型放行，兜底不得
+    /// 让原本能跑的组合变报错）。
+    fn requires_listed_model(&self) -> bool {
+        false
+    }
+
+    /// 只 env 不写文件（ClaudeBridge 纯 env 形态先例）：env 与无桥接时的
+    /// `provider_env_pairs` 回退等价（单一来源），不猜模型 env；
+    /// `effective_model` 走协议层协商（命中宣告即下发，未宣告静默）。
+    fn plan(
+        &self,
+        _home: &Path,
+        provider: &ApiProvider,
+        model: &ProviderModel,
+        _reasoning: Option<&str>,
+    ) -> AppResult<BridgeOutputs> {
+        let env = provider_env_pairs(provider.protocol, &provider.base_url, &provider.api_key)
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), value))
+            .collect();
+        Ok(BridgeOutputs {
+            env,
+            effective_model: Some(model.id.clone()),
+            model_via_env: false,
+            extra_args: Vec::new(),
         })
     }
 }
@@ -712,10 +787,19 @@ mod tests {
             detect_bridge_kind("qodercli", &[]),
             Some("Qoder CLI")
         );
+        // 未识别 agent 落入末尾的通用桥接兜底（依赖 BRIDGES 顺序）。
         assert_eq!(
             detect_bridge_kind("npx", &["-y".to_string(), "some-agent".to_string()]),
-            None
+            Some("通用桥接")
         );
+        assert_eq!(
+            detect_bridge_kind(
+                "npx",
+                &["-y".to_string(), "@google/gemini-cli".to_string()]
+            ),
+            Some("通用桥接")
+        );
+        assert_eq!(detect_bridge_kind("cursor-agent", &[]), Some("通用桥接"));
     }
 
     #[test]
@@ -892,23 +976,104 @@ mod tests {
     }
 
     #[test]
-    fn missing_model_or_unknown_agent_keeps_env_only() {
-        let provider = provider(ProviderProtocol::Openai, "secret");
+    fn missing_model_keeps_env_only_and_unknown_agent_falls_back_to_generic() {
+        let openai_provider = provider(ProviderProtocol::Openai, "secret");
         let kimi = harness("Kimi", "npx.cmd", &["@moonshot-ai/kimi-code"]);
         assert!(
-            prepare_provider_bridge(&kimi, &provider, Some(&config("", None)), None)
+            prepare_provider_bridge(&kimi, &openai_provider, Some(&config("", None)), None)
                 .unwrap()
-                .is_none()
+                .is_none(),
+            "未选模型时保持无桥接（env-only 回退）"
         );
+
+        // 未识别 agent 落入通用桥接：env 与 provider_env_pairs 等价、
+        // 只 env 不写文件、协商语义保留（model_via_env=false）。
         let other = harness("Other", "npx.cmd", &["some-acp-agent"]);
-        assert!(prepare_provider_bridge(
+        let plan = prepare_provider_bridge(
             &other,
-            &provider,
+            &openai_provider,
             Some(&config("deepseek-v4.1-flash", None)),
-            None
+            None,
         )
         .unwrap()
-        .is_none());
+        .expect("未知 agent 应落入通用桥接兜底");
+        assert_eq!(plan.kind, "generic");
+        assert_eq!(
+            plan.env,
+            vec![
+                ("OPENAI_BASE_URL".to_string(), openai_provider.base_url.clone()),
+                ("OPENAI_API_KEY".to_string(), "secret".to_string()),
+            ]
+        );
+        assert_eq!(plan.effective_model.as_deref(), Some("deepseek-v4.1-flash"));
+        assert!(!plan.model_via_env);
+        // 不写文件：extra_args 为空（无 --config-dir 类参数）；会话 home
+        // 空置，不落任何配置（目录由装配层统一创建，plan 无 fs 调用）。
+        assert!(plan.extra_args.is_empty());
+        let storage = temp_base("generic-session");
+        let session = RunSessionContext {
+            harness_session_id: None,
+            storage_dir: storage.to_string_lossy().to_string(),
+            last_context_message_id: 0,
+            system_prompt_hash: None,
+        };
+        let session_plan = prepare_provider_bridge(
+            &other,
+            &openai_provider,
+            Some(&config("deepseek-v4.1-flash", None)),
+            Some(&session),
+        )
+        .unwrap()
+        .expect("会话内兜底同样生效");
+        let home = storage.join("acp-provider-home");
+        assert!(home.is_dir(), "兜底沿用装配层创建的空 home");
+        assert_eq!(
+            fs::read_dir(&home).unwrap().count(),
+            0,
+            "通用桥接不得在隔离 home 写任何配置文件"
+        );
+        drop(session_plan);
+        let _ = fs::remove_dir_all(storage);
+
+        // Anthropic 协议同样注入 ANTHROPIC_* 且空密钥省略 key 项。
+        let anthropic = harness("Other2", "npx.cmd", &["some-acp-agent"]);
+        let anthropic_provider = provider(ProviderProtocol::Anthropic, "  ");
+        let plan = prepare_provider_bridge(
+            &anthropic,
+            &anthropic_provider,
+            Some(&config("deepseek-v4.1-flash", None)),
+            None,
+        )
+        .unwrap()
+        .expect("Anthropic 协议兜底同样生效");
+        // 与 provider_env_pairs 严格等价：原样透传 base_url（/v1 归一化是
+        // ClaudeBridge 的 agent 特化行为，兜底不猜测）。
+        assert_eq!(
+            plan.env,
+            vec![(
+                "ANTHROPIC_BASE_URL".to_string(),
+                anthropic_provider.base_url.clone()
+            )]
+        );
+    }
+
+    #[test]
+    fn writing_bridges_require_listed_model() {
+        // `requires_listed_model` 默认 true：写配置的桥接必须拒绝列表外模型，
+        // 否则会把未声明的 model 写进隔离配置。
+        let codex = harness("Codex", "npx.cmd", &["@zed-industries/codex-acp"]);
+        let error = prepare_provider_bridge(
+            &codex,
+            &provider(ProviderProtocol::Openai, "secret"),
+            Some(&config("gpt-x", None)),
+            None,
+        )
+        .unwrap_err();
+        assert!(
+            error.message.contains("不在供应商"),
+            "写配置桥接应拒绝列表外模型：{}",
+            error.message
+        );
     }
 
     #[test]
