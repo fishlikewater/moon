@@ -331,7 +331,8 @@ fn parse_env(value: Option<&Value>) -> AppResult<BTreeMap<String, String>> {
 }
 
 /// 探测失败文案截断：按字符截断到 200，避免 stderr 摘要撑爆徽标与列表。
-fn truncate_probe_error(message: &str) -> String {
+/// 运行认证失败回写复用同一契约。
+pub(crate) fn truncate_probe_error(message: &str) -> String {
     const LIMIT: usize = 200;
     let trimmed = message.trim();
     if trimmed.chars().count() <= LIMIT {

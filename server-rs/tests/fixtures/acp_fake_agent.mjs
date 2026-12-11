@@ -259,7 +259,7 @@ function handleMessage(message) {
           id: message.id,
           error: {
             code: -32000,
-            message: "Authentication required: Authentication is required.",
+            message: "Authentication required: HTTP 401 Unauthorized.",
           },
         });
         return;

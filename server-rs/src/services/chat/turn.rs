@@ -2,7 +2,7 @@
 
 use super::*;
 
-use crate::domain::agent::{AgentStatus, ModelConfig};
+use crate::domain::agent::{AgentStatus, HarnessKind, ModelConfig};
 use crate::domain::run::ModelAttempt;
 use crate::services::model_fallback;
 
@@ -829,6 +829,25 @@ impl ChatService {
             }
         }
         if let Some((failure_kind, message)) = failure {
+            // 运行期认证失败回写注册表，让管理页出现登录引导；尽力而为，
+            // 回写失败只告警，不影响本次运行的失败终态。
+            if failure_kind == RunFailureKind::Auth && agent.harness == HarnessKind::Acp {
+                if let Some(harness_id) = agent.custom_harness_id {
+                    let error_text =
+                        crate::services::custom_harnesses::truncate_probe_error(&message);
+                    if let Err(error) = self
+                        .custom_harnesses
+                        .save_probe_failure(harness_id, &error_text, crate::domain::now_ms(), None)
+                        .await
+                    {
+                        tracing::warn!(
+                            harness_id,
+                            error = %error.message,
+                            "运行认证失败回写注册表失败"
+                        );
+                    }
+                }
+            }
             let failed_content = if segment.trim().is_empty() {
                 String::new()
             } else {

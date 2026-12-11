@@ -186,7 +186,7 @@ describe("AcpCapabilityDetail", () => {
     expect(formatProbedAt(0)).not.toBe("未知");
   });
 
-  it("认证类失败且已声明方式时渲染登录引导；非认证失败不渲染", () => {
+  it("探测成功时登录引导常驻；认证方式为空不渲染", () => {
     const authMethod = {
       id: "qodercli-login",
       name: "Use qodercli login",
@@ -196,7 +196,60 @@ describe("AcpCapabilityDetail", () => {
       env: {},
       loginCommand: "npx.cmd login",
     };
-    const withGuide = renderToStaticMarkup(
+    // 探测成功（probeError=null）不再隐藏入口：过期时可主动登录。
+    const probedOk = renderToStaticMarkup(
+      <AcpCapabilityDetail
+        name="Qoder CLI"
+        harnessId={7}
+        authMethods={[authMethod]}
+        capability={probed}
+        probedAt={1_700_000_000_000}
+        probeError={null}
+        onBack={() => {}}
+      />,
+    );
+    expect(probedOk).toContain("选择一种方式完成登录");
+    expect(probedOk).toContain("打开终端登录");
+    expect(probedOk).not.toContain("role=\"alert\"");
+
+    const emptyMethods = renderToStaticMarkup(
+      <AcpCapabilityDetail
+        name="Qoder CLI"
+        harnessId={7}
+        authMethods={[]}
+        capability={null}
+        probedAt={null}
+        probeError="创建 ACP 探测会话失败：Authentication required"
+        onBack={() => {}}
+      />,
+    );
+    expect(emptyMethods).not.toContain("打开终端登录");
+
+    // 没有条目 id 时无法发起认证请求，不出引导。
+    const missingHarnessId = renderToStaticMarkup(
+      <AcpCapabilityDetail
+        name="Qoder CLI"
+        authMethods={[authMethod]}
+        capability={null}
+        probedAt={null}
+        probeError={null}
+        onBack={() => {}}
+      />,
+    );
+    expect(missingHarnessId).not.toContain("打开终端登录");
+  });
+
+  it("认证类探测失败时引导卡与警示并存（回归）", () => {
+    const authMethod = {
+      id: "qodercli-login",
+      name: "Use qodercli login",
+      kind: "agent" as const,
+      description: null,
+      args: [],
+      env: {},
+      loginCommand: "npx.cmd login",
+    };
+    const html = renderToStaticMarkup(
       <AcpCapabilityDetail
         name="Qoder CLI"
         harnessId={7}
@@ -207,20 +260,8 @@ describe("AcpCapabilityDetail", () => {
         onBack={() => {}}
       />,
     );
-    expect(withGuide).toContain("打开终端登录");
-    expect(withGuide).toContain("我已登录，重新检测");
-
-    const otherError = renderToStaticMarkup(
-      <AcpCapabilityDetail
-        name="Qoder CLI"
-        harnessId={7}
-        authMethods={[authMethod]}
-        capability={null}
-        probedAt={null}
-        probeError="Incoming transport closed"
-        onBack={() => {}}
-      />,
-    );
-    expect(otherError).not.toContain("打开终端登录");
+    expect(html).toContain("role=\"alert\"");
+    expect(html).toContain("打开终端登录");
+    expect(html).toContain("我已登录，重新检测");
   });
 });

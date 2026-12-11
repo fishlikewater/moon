@@ -326,6 +326,7 @@ impl AppState {
             agent_profiles: agent_profile_service.clone(),
             agent_memories: agent_memory_service.clone(),
             run_activity_store: run_activity_store.clone(),
+            custom_harnesses: custom_harness_store.clone(),
         }));
 
         let routine_store = RoutineStore::new(db.clone());

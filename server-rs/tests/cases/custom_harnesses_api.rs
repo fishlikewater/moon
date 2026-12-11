@@ -1,8 +1,13 @@
 //! 自定义 ACP agent 注册表 API 与 acp 智能体校验集成测试。
 
-use axum::http::StatusCode;
-use serde_json::{json, Value};
+use std::sync::Arc;
 
+use axum::http::StatusCode;
+use moon_server::adapters::{AdapterFactory, EventStream, HarnessAdapter};
+use moon_server::domain::agent::{Agent, HarnessKind};
+use moon_server::domain::run_event::{RunEvent, RunInput};
+use moon_server::error::AppError;
+use serde_json::{json, Value};
 
 use crate::common::*;
 
@@ -653,4 +658,232 @@ async fn unprobed_harness_reads_empty_auth_methods_from_row() {
         .find(|item| item["id"].as_i64() == Some(id))
         .expect("列表应包含新建条目");
     assert_eq!(item["authMethods"], json!([]), "{:?}", item);
+}
+
+/// 固定失败的适配器：每次运行返回同一条构造好的错误。
+struct FailingAdapter {
+    kind: HarnessKind,
+    error: Arc<dyn Fn() -> AppError + Send + Sync>,
+}
+
+impl HarnessAdapter for FailingAdapter {
+    fn kind(&self) -> HarnessKind {
+        self.kind
+    }
+
+    fn run(&self, _input: RunInput) -> EventStream {
+        let error = (self.error)();
+        Box::pin(tokio_stream::iter(vec![Err::<RunEvent, AppError>(error)]))
+    }
+}
+
+fn failing_factory(
+    kind: HarnessKind,
+    error: impl Fn() -> AppError + Send + Sync + 'static,
+) -> AdapterFactory {
+    let error: Arc<dyn Fn() -> AppError + Send + Sync> = Arc::new(error);
+    Arc::new(move |_agent: &Agent| {
+        Ok(Arc::new(FailingAdapter {
+            kind,
+            error: Arc::clone(&error),
+        }) as Arc<dyn HarnessAdapter>)
+    })
+}
+
+fn harness_probe_state(body: &Value) -> (Value, Value) {
+    (body["probeError"].clone(), body["probeFailedAt"].clone())
+}
+
+/// AC-002/AC-004：ACP 运行认证失败把错误回写到注册表；重新探测成功后清除。
+#[tokio::test]
+async fn acp_run_auth_failure_writes_back_and_reprobe_clears() {
+    require_node();
+    let app = setup().await;
+    let created = post(
+        &app,
+        "/api/custom-harnesses",
+        json!({
+            "name": "fake-auth-run",
+            "command": "node",
+            "args": [
+                FAKE_AGENT_SCRIPT,
+                "--auth-method", "agent:qodercli-login:Use qodercli login",
+                "--fail-session-new",
+            ],
+        }),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    let harness_id = created.body["id"].as_i64().unwrap();
+    assert_eq!(
+        harness_probe_state(&created.body),
+        (Value::Null, Value::Null),
+        "新建条目没有探测异常"
+    );
+
+    let agent = post(
+        &app,
+        "/api/agents",
+        json!({
+            "name": "acp-auth-fail",
+            "persona": "运行期登录态过期",
+            "harness": "acp",
+            "customHarnessId": harness_id,
+        }),
+    )
+    .await;
+    assert_eq!(agent.status, StatusCode::CREATED, "{:?}", agent.body);
+    let agent_id = agent.body["id"].as_i64().unwrap();
+    let room = create_room(&app, "认证回写房", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+
+    let posted = post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({"content": "@acp-auth-fail 你好"}),
+    )
+    .await;
+    assert_eq!(posted.status, StatusCode::ACCEPTED, "{:?}", posted.body);
+
+    let runs = wait_for_runs(&app, room_id, 1).await;
+    assert_eq!(runs[0]["status"], "failed", "{:?}", runs[0]);
+    assert_eq!(runs[0]["failureKind"], "auth", "{:?}", runs[0]);
+
+    // 运行期认证失败回写 probe_error/probe_failed_at，管理页引导随之出现。
+    let fetched = get(&app, &format!("/api/custom-harnesses/{harness_id}")).await;
+    assert_eq!(fetched.status, StatusCode::OK, "{:?}", fetched.body);
+    let probe_error = fetched.body["probeError"]
+        .as_str()
+        .expect("运行认证失败应回写 probeError");
+    assert!(
+        probe_error.contains("401"),
+        "回写文本应保留上游认证错误：{probe_error}"
+    );
+    assert!(
+        fetched.body["probeFailedAt"].as_i64().is_some(),
+        "回写应带时间戳：{:?}",
+        fetched.body
+    );
+
+    // 重新检测成功走现有 save_capabilities SET NULL 链路，清除回写警示。
+    let fixed = patch(
+        &app,
+        &format!("/api/custom-harnesses/{harness_id}"),
+        json!({
+            "args": [
+                FAKE_AGENT_SCRIPT,
+                "--auth-method", "agent:qodercli-login:Use qodercli login",
+            ],
+        }),
+    )
+    .await;
+    assert_eq!(fixed.status, StatusCode::OK, "{:?}", fixed.body);
+    let probe = post_empty(&app, &format!("/api/custom-harnesses/{harness_id}/probe")).await;
+    assert_eq!(probe.status, StatusCode::OK, "{:?}", probe.body);
+    let cleared = get(&app, &format!("/api/custom-harnesses/{harness_id}")).await;
+    assert_eq!(
+        harness_probe_state(&cleared.body),
+        (Value::Null, Value::Null),
+        "探测成功后应清除回写警示：{:?}",
+        cleared.body
+    );
+}
+
+/// AC-003：非 Auth 失败（限流）不回写注册表。
+#[tokio::test]
+async fn acp_run_non_auth_failure_keeps_probe_state() {
+    let factory = failing_factory(HarnessKind::Acp, || {
+        AppError::too_many_requests("HTTP 429 Too Many Requests")
+    });
+    let app = setup_with_adapter(Some(factory)).await;
+    let created = post(
+        &app,
+        "/api/custom-harnesses",
+        json!({"name": "限流不回写", "command": "node", "args": []}),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    let harness_id = created.body["id"].as_i64().unwrap();
+
+    let agent = post(
+        &app,
+        "/api/agents",
+        json!({
+            "name": "acp-rate-limited",
+            "persona": "限流失败",
+            "harness": "acp",
+            "customHarnessId": harness_id,
+        }),
+    )
+    .await;
+    assert_eq!(agent.status, StatusCode::CREATED, "{:?}", agent.body);
+    let agent_id = agent.body["id"].as_i64().unwrap();
+    let room = create_room(&app, "限流房", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+    let posted = post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({"content": "@acp-rate-limited 你好"}),
+    )
+    .await;
+    assert_eq!(posted.status, StatusCode::ACCEPTED, "{:?}", posted.body);
+
+    let runs = wait_for_runs(&app, room_id, 1).await;
+    assert_eq!(runs[0]["status"], "failed", "{:?}", runs[0]);
+    assert_eq!(runs[0]["failureKind"], "rate_limit", "{:?}", runs[0]);
+
+    let fetched = get(&app, &format!("/api/custom-harnesses/{harness_id}")).await;
+    assert_eq!(
+        harness_probe_state(&fetched.body),
+        (Value::Null, Value::Null),
+        "非认证失败不得回写：{:?}",
+        fetched.body
+    );
+}
+
+/// AC-003：非 ACP harness（zcode）认证失败不触碰注册表。
+#[tokio::test]
+async fn non_acp_harness_auth_failure_does_not_write_back() {
+    let factory = failing_factory(HarnessKind::Zcode, || {
+        AppError::unauthorized("HTTP 401 Unauthorized")
+    });
+    let app = setup_with_adapter(Some(factory)).await;
+    let created = post(
+        &app,
+        "/api/custom-harnesses",
+        json!({"name": "无关注册表行", "command": "node", "args": []}),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    let harness_id = created.body["id"].as_i64().unwrap();
+
+    let agent = post(
+        &app,
+        "/api/agents",
+        json!({"name": "zcode-auth-fail", "persona": "内置 harness", "harness": "zcode"}),
+    )
+    .await;
+    assert_eq!(agent.status, StatusCode::CREATED, "{:?}", agent.body);
+    let agent_id = agent.body["id"].as_i64().unwrap();
+    let room = create_room(&app, "内置失败房", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+    let posted = post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({"content": "@zcode-auth-fail 你好"}),
+    )
+    .await;
+    assert_eq!(posted.status, StatusCode::ACCEPTED, "{:?}", posted.body);
+
+    let runs = wait_for_runs(&app, room_id, 1).await;
+    assert_eq!(runs[0]["status"], "failed", "{:?}", runs[0]);
+    assert_eq!(runs[0]["failureKind"], "auth", "{:?}", runs[0]);
+
+    let fetched = get(&app, &format!("/api/custom-harnesses/{harness_id}")).await;
+    assert_eq!(
+        harness_probe_state(&fetched.body),
+        (Value::Null, Value::Null),
+        "非 ACP harness 认证失败不得回写：{:?}",
+        fetched.body
+    );
 }

@@ -1,5 +1,4 @@
 import type { AcpAuthMethod, AcpCapabilities } from "@moon/shared";
-import { diagnoseProbeError } from "../acpProbeDiagnosis";
 import { AcpAuthGuide } from "./AcpAuthGuide";
 import { CapabilityChips } from "./acpCapabilityChips";
 import { AcpProbeErrorHint } from "./AcpProbeErrorHint";
@@ -75,16 +74,13 @@ export function AcpCapabilityDetail({
         )}
       </header>
       {probeError !== null && <AcpProbeErrorHint message={probeError} />}
-      {probeError !== null &&
-        harnessId !== undefined &&
-        authMethods.length > 0 &&
-        diagnoseProbeError(probeError).kind === "auth" && (
-          <AcpAuthGuide
-            harness={{ id: harnessId, name, authMethods }}
-            onRetryProbe={() => onProbe?.()}
-            onAuthenticated={() => onAuthenticated?.()}
-          />
-        )}
+      {harnessId !== undefined && authMethods.length > 0 && (
+        <AcpAuthGuide
+          harness={{ id: harnessId, name, authMethods }}
+          onRetryProbe={() => onProbe?.()}
+          onAuthenticated={() => onAuthenticated?.()}
+        />
+      )}
       {capability === null ? (
         <p className="field-hint">
           尚未探测模型与权限模式；运行仍使用 agent 默认值。

@@ -262,6 +262,8 @@ pub struct ChatServiceOptions {
     pub agent_memories: Arc<AgentMemoryService>,
     /// 运行活动持久化；写入失败只告警，不影响运行。
     pub run_activity_store: RunActivityStore,
+    /// 自定义 ACP harness 注册表；运行认证失败回写 probe_error 用。
+    pub custom_harnesses: crate::store::CustomHarnessStore,
 }
 
 #[derive(Clone)]
@@ -285,6 +287,7 @@ pub struct ChatService {
     agent_memories: Arc<AgentMemoryService>,
     activity: Arc<RunActivityRegistry>,
     run_activity_store: RunActivityStore,
+    custom_harnesses: crate::store::CustomHarnessStore,
     /// 运行中运行的取消标志；运行结束由 RAII guard 移除。
     cancellations: Arc<Mutex<HashMap<i64, Arc<AtomicBool>>>>,
     /// 用户消息发言批次；键为触发的用户消息 id。
@@ -335,6 +338,7 @@ impl ChatService {
             agent_memories: options.agent_memories,
             activity: Arc::new(RunActivityRegistry::default()),
             run_activity_store: options.run_activity_store,
+            custom_harnesses: options.custom_harnesses,
             cancellations: Arc::new(Mutex::new(HashMap::new())),
             speech_batches: Arc::new(Mutex::new(HashMap::new())),
             discussion_service: Arc::new(RwLock::new(None)),
