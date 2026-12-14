@@ -3,7 +3,6 @@ import type {
   AgentRun,
   Message,
   RunActivity,
-  RunActivityKind,
   RunFailureKind,
   RunStatus,
 } from "@moon/shared";
@@ -18,23 +17,11 @@ export const RUN_STATUS_LABELS: Record<RunStatus, string> = {
   interrupted: "已中断",
 };
 
-const ACTIVITY_KIND_LABELS: Record<RunActivityKind, string> = {
-  reasoning: "思考",
-  tool: "工具",
-  usage: "用量",
-  approval: "审批",
-  status: "提示",
-};
-
 /** 抽屉里默认展示的明细长度；更长的内容折叠到 details 内。 */
 const ACTIVITY_PREVIEW_LIMIT = 180;
 
 export function runStatusLabel(status: RunStatus): string {
   return RUN_STATUS_LABELS[status];
-}
-
-export function activityKindLabel(kind: RunActivityKind): string {
-  return ACTIVITY_KIND_LABELS[kind];
 }
 
 /** 模型展示：未配置模型时退回 harness 默认，并附上思考等级。 */
@@ -59,20 +46,6 @@ export function describeAgentModel(agent: Agent | undefined): string {
 export function formatRunDuration(run: AgentRun, now: number): string {
   const end = run.finishedAt ?? now;
   return formatElapsed(Math.max(0, end - run.createdAt));
-}
-
-/** 活动相对运行开始的偏移；用于判断「第几秒调用了什么」。 */
-export function formatActivityOffset(
-  activityAt: number,
-  runCreatedAt: number,
-): string {
-  const seconds = Math.max(0, (activityAt - runCreatedAt) / 1000);
-  if (seconds < 60) {
-    return `+${seconds.toFixed(1)}s`;
-  }
-  const minutes = Math.floor(seconds / 60);
-  const rest = Math.floor(seconds % 60);
-  return `+${minutes}m${String(rest).padStart(2, "0")}s`;
 }
 
 /**

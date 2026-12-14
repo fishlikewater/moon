@@ -1796,3 +1796,107 @@ async fn v53_creates_agent_memory_entries_from_v52() {
     assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
     db.close().await;
 }
+
+/// v60：运行活动结构化列；旧行兼容（NULL），回退重跑迁移可补齐。
+#[tokio::test]
+async fn v60_adds_run_activity_structured_columns() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("run-activity-meta.db");
+    let db = Db::open(&path).await.unwrap();
+
+    let columns: Vec<(String, String)> = sqlx::query("PRAGMA table_info(run_activities)")
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| (row.get::<String, _>("name"), row.get::<String, _>("type")))
+        .collect();
+    for (name, kind) in [
+        ("tool_call_id", "TEXT"),
+        ("tool_name", "TEXT"),
+        ("input_json", "TEXT"),
+        ("ok", "INTEGER"),
+    ] {
+        assert!(
+            columns
+                .iter()
+                .any(|(column, ty)| column == name && ty == kind),
+            "v60 缺少列 {name} {kind}：{columns:?}"
+        );
+    }
+
+    sqlx::raw_sql(
+        "INSERT INTO agents (id, name, persona, harness, created_at)
+         VALUES (1, '活动助手', '人设', 'fake', 1);
+         INSERT INTO rooms (id, name, workspace_dir, created_at)
+         VALUES (1, '活动房', '.', 1);
+         INSERT INTO agent_runs (id, room_id, agent_id, status, prompt, created_at)
+         VALUES (1, 1, 1, 'running', '提示', 1);
+         INSERT INTO run_activities
+           (run_id, seq, kind, title, tool_call_id, tool_name, input_json, ok, at)
+         VALUES
+           (1, 1, 'tool', '调用 shell', 't1', 'shell', '{\"command\":\"cargo test\"}', NULL, 10),
+           (1, 2, 'tool', 'shell 完成', 't1', NULL, NULL, 1, 20);",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+
+    // 模拟旧库回退：删列后重放迁移必须补齐列，且旧行仍可读。
+    sqlx::raw_sql(
+        "ALTER TABLE run_activities DROP COLUMN tool_call_id;
+         ALTER TABLE run_activities DROP COLUMN tool_name;
+         ALTER TABLE run_activities DROP COLUMN input_json;
+         ALTER TABLE run_activities DROP COLUMN ok;
+         PRAGMA user_version = 59;",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    db.close().await;
+
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+    let (tool_call_id, input_json, ok): (Option<String>, Option<String>, Option<i64>) =
+        sqlx::query_as(
+            "SELECT tool_call_id, input_json, ok FROM run_activities
+              WHERE run_id = 1 AND seq = 1",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(tool_call_id, None, "回退后旧行结构化字段必须为 NULL");
+    assert_eq!(input_json, None);
+    assert_eq!(ok, None);
+
+    // 新结构可写入并按原值读回。
+    sqlx::query(
+        "INSERT INTO run_activities
+           (run_id, seq, kind, title, tool_call_id, tool_name, input_json, ok, at)
+         VALUES (1, 3, 'tool', '调用 shell', 't2', 'shell', '{\"command\":\"ls\"}', 0, 30)",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    let (tool_call_id, tool_name, input_json, ok): (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<i64>,
+    ) = sqlx::query_as(
+        "SELECT tool_call_id, tool_name, input_json, ok FROM run_activities
+          WHERE run_id = 1 AND seq = 3",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(tool_call_id.as_deref(), Some("t2"));
+    assert_eq!(tool_name.as_deref(), Some("shell"));
+    assert_eq!(input_json.as_deref(), Some("{\"command\":\"ls\"}"));
+    assert_eq!(ok, Some(0));
+
+    db.close().await;
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(db.user_version().await.unwrap(), LATEST_VERSION);
+    db.close().await;
+}

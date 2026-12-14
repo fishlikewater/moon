@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::domain::now_ms;
-use crate::domain::run::{RunActivity, RunActivityKind};
+use crate::domain::run::{RunActivity, RunActivityKind, RunActivityMeta};
 use crate::error::AppResult;
 use crate::store::RunActivityStore;
 
@@ -25,6 +25,8 @@ pub const RUN_ACTIVITY_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
 const RUN_ACTIVITY_TITLE_LIMIT: usize = 120;
 const TOOL_PAYLOAD_LIMIT: usize = 400;
+/// 工具输入落库前的 JSON 文本上限；超出时截断为 JSON 字符串。
+pub const TOOL_INPUT_LIMIT: usize = 2000;
 
 const PREFERRED_INPUT_KEYS: [&str; 8] = [
     "command",
@@ -57,6 +59,7 @@ impl RunActivityRegistry {
         kind: RunActivityKind,
         title: &str,
         detail: Option<&str>,
+        meta: RunActivityMeta,
     ) -> RunActivity {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         let seq = state.seq_by_run.get(&run_id).copied().unwrap_or(0) + 1;
@@ -73,6 +76,10 @@ impl RunActivityRegistry {
             } else {
                 Some(truncate(trimmed, RUN_ACTIVITY_DETAIL_LIMIT))
             },
+            tool_call_id: clean_meta_text(meta.tool_call_id),
+            tool_name: clean_meta_text(meta.tool_name),
+            input: meta.input.as_ref().and_then(serialize_tool_input),
+            ok: meta.ok,
             at: now_ms(),
         };
 
@@ -158,6 +165,29 @@ pub fn spawn_prune_loop(store: RunActivityStore, period: Duration) {
             }
         }
     });
+}
+
+/// 元数据文本去空白并按标题上限截断；空串归为 None，避免落空列。
+fn clean_meta_text(value: Option<String>) -> Option<String> {
+    let trimmed = value?.trim().to_string();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(truncate(&trimmed, RUN_ACTIVITY_TITLE_LIMIT))
+    }
+}
+
+/// 序列化工具输入；超长时截断文本再包成 JSON 字符串，字段始终是合法 JSON。
+fn serialize_tool_input(value: &Value) -> Option<String> {
+    if value.is_null() {
+        return None;
+    }
+    let text = serde_json::to_string(value).ok()?;
+    if text.chars().count() > TOOL_INPUT_LIMIT {
+        serde_json::to_string(&truncate(&text, TOOL_INPUT_LIMIT)).ok()
+    } else {
+        Some(text)
+    }
 }
 
 /// 把工具输入压缩成一行可读摘要；返回值已截断。
@@ -263,8 +293,20 @@ mod tests {
     #[test]
     fn activity_seq_and_limits() {
         let registry = RunActivityRegistry::default();
-        let first = registry.record(1, RunActivityKind::Tool, "调用 shell", Some(" cargo "));
-        let second = registry.record(1, RunActivityKind::Reasoning, "思考", None);
+        let first = registry.record(
+            1,
+            RunActivityKind::Tool,
+            "调用 shell",
+            Some(" cargo "),
+            RunActivityMeta::default(),
+        );
+        let second = registry.record(
+            1,
+            RunActivityKind::Reasoning,
+            "思考",
+            None,
+            RunActivityMeta::default(),
+        );
         assert_eq!(first.seq, 1);
         assert_eq!(first.detail.as_deref(), Some("cargo"));
         assert_eq!(second.seq, 2);
@@ -279,8 +321,89 @@ mod tests {
             kind: RunActivityKind::Status,
             title: title.to_string(),
             detail: None,
+            tool_call_id: None,
+            tool_name: None,
+            input: None,
+            ok: None,
             at: seq * 10,
         }
+    }
+
+    #[test]
+    fn records_tool_meta_and_truncates_long_input() {
+        let registry = RunActivityRegistry::default();
+        let start = registry.record(
+            1,
+            RunActivityKind::Tool,
+            "调用 shell",
+            Some("cargo test"),
+            RunActivityMeta {
+                tool_call_id: Some(" t1 ".to_string()),
+                tool_name: Some("shell".to_string()),
+                input: Some(json!({ "command": "cargo test" })),
+                ok: None,
+            },
+        );
+        assert_eq!(start.tool_call_id.as_deref(), Some("t1"));
+        assert_eq!(start.tool_name.as_deref(), Some("shell"));
+        assert_eq!(
+            start.input.as_deref(),
+            Some("{\"command\":\"cargo test\"}")
+        );
+        assert_eq!(start.ok, None);
+
+        let end = registry.record(
+            1,
+            RunActivityKind::Tool,
+            "shell 失败",
+            Some("boom"),
+            RunActivityMeta {
+                tool_call_id: Some("t1".to_string()),
+                ok: Some(false),
+                ..RunActivityMeta::default()
+            },
+        );
+        assert_eq!(end.tool_call_id.as_deref(), Some("t1"));
+        assert_eq!(end.tool_name, None);
+        assert_eq!(end.input, None);
+        assert_eq!(end.ok, Some(false));
+
+        let long_input = "x".repeat(TOOL_INPUT_LIMIT + 50);
+        let truncated = registry.record(
+            1,
+            RunActivityKind::Tool,
+            "调用 shell",
+            None,
+            RunActivityMeta {
+                input: Some(Value::String(long_input)),
+                ..RunActivityMeta::default()
+            },
+        );
+        let stored = truncated.input.as_deref().expect("截断输入仍要落库");
+        let parsed: Value = serde_json::from_str(stored).expect("截断后必须是合法 JSON");
+        let text = parsed.as_str().expect("超长输入保存为 JSON 字符串");
+        assert!(text.chars().count() <= TOOL_INPUT_LIMIT + 1);
+        assert!(text.ends_with('…'), "截断标记必须保留：{}", &text[text.len()-8..]);
+    }
+
+    #[test]
+    fn drops_blank_meta_text() {
+        let registry = RunActivityRegistry::default();
+        let activity = registry.record(
+            1,
+            RunActivityKind::Tool,
+            "调用工具",
+            None,
+            RunActivityMeta {
+                tool_call_id: Some("   ".to_string()),
+                tool_name: Some(String::new()),
+                input: Some(Value::Null),
+                ok: None,
+            },
+        );
+        assert_eq!(activity.tool_call_id, None);
+        assert_eq!(activity.tool_name, None);
+        assert_eq!(activity.input, None);
     }
 
     #[test]

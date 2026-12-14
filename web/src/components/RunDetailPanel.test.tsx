@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   Agent,
   AgentRun,
+  RunActivity,
   RunChanges,
   RunDetailResponse,
 } from "@moon/shared";
@@ -82,6 +83,7 @@ function renderPanel(
   nextDetail: RunDetailResponse,
   running: boolean,
   agentById: ReadonlyMap<number, Agent> = new Map(),
+  activities: RunActivity[] = [],
 ) {
   return render(
     <RunDetailPanel
@@ -89,7 +91,7 @@ function renderPanel(
       recentRuns={[nextDetail.run]}
       selectedRunId={nextDetail.run.id}
       detail={nextDetail}
-      activities={[]}
+      activities={activities}
       messages={[]}
       loading={false}
       error={null}
@@ -323,5 +325,58 @@ describe("RunDetailPanel 模型尝试", () => {
     expect(screen.getByText("进行中")).toBeTruthy();
     const attempts = screen.getByLabelText("模型尝试");
     expect(attempts.querySelector("summary")?.textContent).toBe("模型尝试2");
+  });
+});
+describe("RunDetailPanel 活动组", () => {
+  it("复用活动组组件渲染结构化思考与工具卡片", () => {
+    vi.spyOn(api.runs, "changes").mockResolvedValue({
+      availability: "unavailable",
+      reason: null,
+      before: null,
+      after: null,
+      files: [],
+    });
+    const activities: RunActivity[] = [
+      {
+        runId: 7,
+        seq: 1,
+        kind: "reasoning",
+        title: "思考",
+        detail: "先读文件",
+        at: 1_100,
+      },
+      {
+        runId: 7,
+        seq: 2,
+        kind: "tool",
+        title: "调用 shell",
+        detail: "cargo test",
+        toolCallId: "t1",
+        toolName: "shell",
+        input: '{"command":"cargo test"}',
+        at: 1_200,
+      },
+      {
+        runId: 7,
+        seq: 3,
+        kind: "tool",
+        title: "shell 完成",
+        detail: "通过",
+        toolCallId: "t1",
+        ok: true,
+        at: 1_300,
+      },
+    ];
+    renderPanel(detail(), false, new Map(), activities);
+
+    expect(screen.getByRole("region", { name: "运行活动" })).toBeTruthy();
+    const summary = screen.getByRole("button", {
+      name: /已工作 00:01 · 3 个动作 · 1 次工具/,
+    });
+    fireEvent.click(summary);
+
+    expect(screen.getByText("思考")).toBeTruthy();
+    expect(screen.getByText("shell")).toBeTruthy();
+    expect(screen.getByText("成功")).toBeTruthy();
   });
 });

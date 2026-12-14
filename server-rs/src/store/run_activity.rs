@@ -10,7 +10,8 @@ use crate::db::Db;
 use crate::domain::run::{RunActivity, RunActivityKind};
 use crate::error::{AppError, AppResult};
 
-const ACTIVITY_COLUMNS: &str = "run_id, seq, kind, title, detail, at";
+const ACTIVITY_COLUMNS: &str =
+    "run_id, seq, kind, title, detail, tool_call_id, tool_name, input_json, ok, at";
 
 #[derive(Debug, Clone)]
 pub struct RunActivityStore {
@@ -30,12 +31,17 @@ impl RunActivityStore {
     pub async fn append(&self, activity: &RunActivity, keep: i64) -> AppResult<()> {
         let mut tx = self.pool().begin().await?;
         sqlx::query(
-            "INSERT INTO run_activities (run_id, seq, kind, title, detail, at)
-             VALUES (?, ?, ?, ?, ?, ?)
+            "INSERT INTO run_activities
+               (run_id, seq, kind, title, detail, tool_call_id, tool_name, input_json, ok, at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT(run_id, seq) DO UPDATE SET
                kind = excluded.kind,
                title = excluded.title,
                detail = excluded.detail,
+               tool_call_id = excluded.tool_call_id,
+               tool_name = excluded.tool_name,
+               input_json = excluded.input_json,
+               ok = excluded.ok,
                at = excluded.at",
         )
         .bind(activity.run_id)
@@ -43,6 +49,10 @@ impl RunActivityStore {
         .bind(activity.kind.as_str())
         .bind(&activity.title)
         .bind(&activity.detail)
+        .bind(&activity.tool_call_id)
+        .bind(&activity.tool_name)
+        .bind(&activity.input)
+        .bind(activity.ok)
         .bind(activity.at)
         .execute(&mut *tx)
         .await?;
@@ -94,6 +104,10 @@ fn map_activity_row(row: SqliteRow) -> AppResult<RunActivity> {
         kind,
         title: row.try_get("title")?,
         detail: row.try_get("detail")?,
+        tool_call_id: row.try_get("tool_call_id")?,
+        tool_name: row.try_get("tool_name")?,
+        input: row.try_get("input_json")?,
+        ok: row.try_get::<Option<bool>, _>("ok")?,
         at: row.try_get("at")?,
     })
 }
@@ -125,6 +139,10 @@ mod tests {
             kind: RunActivityKind::Tool,
             title: format!("活动 {seq}"),
             detail: Some(format!("明细 {seq}")),
+            tool_call_id: None,
+            tool_name: None,
+            input: None,
+            ok: None,
             at,
         }
     }
@@ -142,6 +160,34 @@ mod tests {
         assert_eq!(listed.iter().map(|item| item.seq).collect::<Vec<_>>(), vec![1, 2]);
         assert_eq!(listed[1].title, "覆盖后的活动");
         assert_eq!(listed[1].at, 25);
+    }
+
+    #[tokio::test]
+    async fn append_roundtrips_tool_meta() {
+        let (store, _db) = store_with_run().await;
+        let mut start = activity(1, 10);
+        start.tool_call_id = Some("t1".to_string());
+        start.tool_name = Some("shell".to_string());
+        start.input = Some("{\"command\":\"cargo test\"}".to_string());
+        store.append(&start, 300).await.expect("append start");
+
+        let mut end = activity(2, 20);
+        end.title = "shell 失败".to_string();
+        end.tool_call_id = Some("t1".to_string());
+        end.ok = Some(false);
+        store.append(&end, 300).await.expect("append end");
+
+        let listed = store.list(1).await.expect("list");
+        assert_eq!(listed[0].tool_call_id.as_deref(), Some("t1"));
+        assert_eq!(listed[0].tool_name.as_deref(), Some("shell"));
+        assert_eq!(
+            listed[0].input.as_deref(),
+            Some("{\"command\":\"cargo test\"}")
+        );
+        assert_eq!(listed[0].ok, None);
+        assert_eq!(listed[1].tool_call_id.as_deref(), Some("t1"));
+        assert_eq!(listed[1].ok, Some(false));
+        assert_eq!(listed[1].input, None);
     }
 
     #[tokio::test]

@@ -493,13 +493,19 @@ impl ChatService {
                                     shown_progress.push_str(&segment);
                                     segment.clear();
                                 }
-                                tool_names.insert(tool_call_id, name.clone());
+                                tool_names.insert(tool_call_id.clone(), name.clone());
                                 self.record_activity(
                                     room_id,
                                     run.id,
                                     RunActivityKind::Tool,
                                     &format!("调用 {name}"),
                                     summarize_tool_payload(&input).as_deref(),
+                                    RunActivityMeta {
+                                        tool_call_id: Some(tool_call_id),
+                                        tool_name: Some(name),
+                                        input: Some(input),
+                                        ok: None,
+                                    },
                                 )
                                 .await;
                             }
@@ -526,6 +532,11 @@ impl ChatService {
                                     RunActivityKind::Tool,
                                     &title,
                                     summarize_tool_payload(&Value::String(detail)).as_deref(),
+                                    RunActivityMeta {
+                                        tool_call_id,
+                                        ok: Some(ok),
+                                        ..RunActivityMeta::default()
+                                    },
                                 )
                                 .await;
                             }
@@ -552,6 +563,7 @@ impl ChatService {
                                         RunActivityKind::Usage,
                                         "本轮用量",
                                         Some(&summary),
+                                        RunActivityMeta::default(),
                                     )
                                     .await;
                                 }
@@ -563,6 +575,7 @@ impl ChatService {
                                     RunActivityKind::Status,
                                     "阶段提示",
                                     Some(&text),
+                                    RunActivityMeta::default(),
                                 )
                                 .await;
                             }
@@ -605,6 +618,7 @@ impl ChatService {
                                     RunActivityKind::Approval,
                                     &request.title,
                                     request.detail.as_deref(),
+                                    RunActivityMeta::default(),
                                 )
                                 .await;
                                 pending_interactions.insert(request.id.clone(), request.clone());
@@ -628,6 +642,7 @@ impl ChatService {
                                     RunActivityKind::Approval,
                                     "审批结果",
                                     Some(&label),
+                                    RunActivityMeta::default(),
                                 )
                                 .await;
                                 self.broadcast(room_id, RoomEvent::InteractionResolved {
@@ -704,6 +719,7 @@ impl ChatService {
                     "切换到模型 {}",
                     next_model_id.as_deref().unwrap_or("未配置")
                 )),
+                RunActivityMeta::default(),
             )
             .await;
             attempt_config = Some(next);
@@ -1212,6 +1228,7 @@ impl ChatService {
             RunActivityKind::Reasoning,
             "思考",
             Some(&detail),
+            RunActivityMeta::default(),
         )
         .await;
     }

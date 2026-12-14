@@ -5,7 +5,6 @@ import {
   buildRunList,
   buildRunTimeline,
   describeAgentModel,
-  formatActivityOffset,
   formatRunDuration,
   mergeActivities,
   runAttemptViews,
@@ -99,14 +98,6 @@ describe("formatRunDuration", () => {
         31_000,
       ),
     ).toBe("00:30");
-  });
-});
-
-describe("formatActivityOffset", () => {
-  it("formats seconds and minutes relative to the run start", () => {
-    expect(formatActivityOffset(3_450, 1_000)).toBe("+2.5s");
-    expect(formatActivityOffset(75_000, 1_000)).toBe("+1m14s");
-    expect(formatActivityOffset(0, 1_000)).toBe("+0.0s");
   });
 });
 

@@ -1,6 +1,7 @@
 //! 运行、运行活动与运行详情领域类型。
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::domain::message::Message;
 
@@ -290,6 +291,15 @@ impl RunActivityKind {
     }
 }
 
+/// 活动登记时的结构化元数据；当前只有工具活动使用，其余活动保持默认空值。
+#[derive(Debug, Clone, Default)]
+pub struct RunActivityMeta {
+    pub tool_call_id: Option<String>,
+    pub tool_name: Option<String>,
+    pub input: Option<Value>,
+    pub ok: Option<bool>,
+}
+
 /// 一次 harness 运行期间的一条可展示活动；运行期间广播前落库，重启后仍可回看。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -299,6 +309,18 @@ pub struct RunActivity {
     pub kind: RunActivityKind,
     pub title: String,
     pub detail: Option<String>,
+    /// 工具调用 id；前端按它配对同一调用的 start/end 活动。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+    /// 工具名；结构化保存，避免前端从标题解析。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_name: Option<String>,
+    /// 工具输入的 JSON 文本；超长时服务端存为截断后的 JSON 字符串。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input: Option<String>,
+    /// 工具调用结果；运行中的 start 活动缺省。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ok: Option<bool>,
     pub at: i64,
 }
 

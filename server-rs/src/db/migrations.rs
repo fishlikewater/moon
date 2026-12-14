@@ -11,7 +11,7 @@ use sqlx::{Row, SqlitePool, Transaction};
 
 use crate::error::AppResult;
 
-pub const LATEST_VERSION: i64 = 59;
+pub const LATEST_VERSION: i64 = 60;
 
 enum Step {
     /// 一段可包含多条语句的 DDL/DML。
@@ -736,6 +736,32 @@ const MIGRATIONS: &[Migration] = &[
             column: "rules",
             definition: "TEXT NOT NULL DEFAULT ''",
         }],
+    },
+    Migration {
+        // v60：运行活动结构化字段；工具活动按 id 配对，输入保存为 JSON 文本。
+        version: 60,
+        steps: &[
+            Step::AddColumn {
+                table: "run_activities",
+                column: "tool_call_id",
+                definition: "TEXT",
+            },
+            Step::AddColumn {
+                table: "run_activities",
+                column: "tool_name",
+                definition: "TEXT",
+            },
+            Step::AddColumn {
+                table: "run_activities",
+                column: "input_json",
+                definition: "TEXT",
+            },
+            Step::AddColumn {
+                table: "run_activities",
+                column: "ok",
+                definition: "INTEGER",
+            },
+        ],
     },
 ];
 

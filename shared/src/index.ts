@@ -1631,6 +1631,14 @@ export interface RunActivity {
   title: string;
   /** 已由服务端截断的明细文本；没有明细时为 null。 */
   detail: string | null;
+  /** 工具调用 id；前端按它配对同一调用的 start/end 活动。 */
+  toolCallId?: string;
+  /** 工具名；结构化字段，避免前端从标题解析。 */
+  toolName?: string;
+  /** 工具输入的 JSON 文本；超长时服务端存为截断后的 JSON 字符串。 */
+  input?: string;
+  /** 工具调用结果；运行中的 start 活动缺省。 */
+  ok?: boolean;
   /** epoch 毫秒 */
   at: number;
 }

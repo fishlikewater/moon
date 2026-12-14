@@ -65,6 +65,12 @@ async fn run_detail_survives_restart() {
             ok: true,
             detail: "ok".to_string(),
         },
+        RunEvent::ToolEnd {
+            tool_call_id: None,
+            name: Some("ghost".to_string()),
+            ok: false,
+            detail: "boom".to_string(),
+        },
         RunEvent::Final("完成".to_string()),
     ]);
     let app = setup_with_adapter(Some(factory)).await;
@@ -94,6 +100,40 @@ async fn run_detail_survives_restart() {
         first_activities.iter().any(|item| item["kind"] == "status"),
         "首次详情应包含阶段活动：{first_activities:?}"
     );
+
+    let start = first_activities
+        .iter()
+        .find(|item| item["title"] == "调用 shell")
+        .expect("缺少工具开始活动");
+    assert_eq!(start["toolCallId"], "t1");
+    assert_eq!(start["toolName"], "shell");
+    assert!(
+        start.get("ok").is_none(),
+        "开始活动不应带结果字段：{start:?}"
+    );
+    let input: Value =
+        serde_json::from_str(start["input"].as_str().expect("input 应为 JSON 文本"))
+            .expect("input 必须是合法 JSON");
+    assert_eq!(input, json!({ "command": "cargo test" }));
+
+    let end = first_activities
+        .iter()
+        .find(|item| item["title"] == "shell 完成")
+        .expect("缺少工具完成活动");
+    assert_eq!(end["toolCallId"], "t1");
+    assert_eq!(end["ok"], true);
+    assert!(end.get("toolName").is_none(), "完成活动不带工具名：{end:?}");
+    assert!(end.get("input").is_none(), "完成活动不带输入：{end:?}");
+
+    let orphan = first_activities
+        .iter()
+        .find(|item| item["title"] == "ghost 失败")
+        .expect("缺少无 id 的失败活动");
+    assert!(
+        orphan.get("toolCallId").is_none(),
+        "缺失 id 时留空：{orphan:?}"
+    );
+    assert_eq!(orphan["ok"], false);
 
     // 模拟进程重启：释放旧装配，保留同一数据库文件与临时目录。
     let TestApp { router, state, dir } = app;
@@ -134,6 +174,21 @@ async fn run_detail_survives_restart() {
         );
         assert_eq!(activity_field(persisted, "kind"), activity_field(live, "kind"));
         assert_eq!(activity_field(persisted, "title"), activity_field(live, "title"));
+        assert_eq!(
+            activity_field(persisted, "toolCallId"),
+            activity_field(live, "toolCallId"),
+            "重启后工具调用 id 必须一致"
+        );
+        assert_eq!(
+            activity_field(persisted, "toolName"),
+            activity_field(live, "toolName")
+        );
+        assert_eq!(
+            activity_field(persisted, "input"),
+            activity_field(live, "input"),
+            "重启后工具输入必须一致"
+        );
+        assert_eq!(activity_field(persisted, "ok"), activity_field(live, "ok"));
     }
 }
 

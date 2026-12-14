@@ -11,11 +11,9 @@ import type {
 import { api, errorMessage } from "../api/client";
 import {
   activityDetailPreview,
-  activityKindLabel,
   buildRunList,
   buildRunTimeline,
   describeAgentModel,
-  formatActivityOffset,
   formatRunDuration,
   runAttemptViews,
   runFinalModel,
@@ -23,6 +21,7 @@ import {
   runStatusLabel,
   type RunTimelineEntry,
 } from "./runInspectorView";
+import { ActivityGroup } from "../features/chat/ActivityGroup";
 import { formatDiscussionConclusion } from "./discussionView";
 import { formatUsage } from "./contextView";
 import { runFailureHint, runFailureLabel } from "./runFailureView";
@@ -326,6 +325,10 @@ export function RunDetailPanel({
   );
   const running =
     selectedRun === null ? selectedActive : selectedRun.status === "running";
+  const runDurationMs =
+    selectedRun === null
+      ? null
+      : Math.max(0, (selectedRun.finishedAt ?? now) - selectedRun.createdAt);
   const timeline = buildRunTimeline(messages, activities);
   const blocks = groupTimelineBlocks(timeline);
   const hasConversation = messages.length > 0;
@@ -603,54 +606,12 @@ export function RunDetailPanel({
                     )}
                   </article>
                 ) : (
-                  <details
+                  <ActivityGroup
                     key={block.entries[0]!.key}
-                    className="run-process"
-                  >
-                    <summary>
-                      工具与思考
-                      <span className="run-section-count">
-                        {block.entries.length}
-                      </span>
-                    </summary>
-                    <ol className="run-activity-list">
-                      {block.entries.map(({ activity }) => {
-                        const preview = activityDetailPreview(activity.detail);
-                        return (
-                          <li
-                            key={activity.seq}
-                            className={`run-activity is-${activity.kind}`}
-                          >
-                            <span className="run-activity-kind">
-                              {activityKindLabel(activity.kind)}
-                            </span>
-                            <div className="run-activity-main">
-                              <div className="run-activity-head">
-                                <strong>{activity.title}</strong>
-                                <span className="run-activity-time">
-                                  {formatActivityOffset(
-                                    activity.at,
-                                    selectedRun.createdAt,
-                                  )}
-                                </span>
-                              </div>
-                              {preview.text !== "" &&
-                                (preview.truncated ? (
-                                  <details className="run-activity-detail">
-                                    <summary>{preview.text}</summary>
-                                    <pre>{activity.detail}</pre>
-                                  </details>
-                                ) : (
-                                  <p className="run-activity-detail">
-                                    {preview.text}
-                                  </p>
-                                ))}
-                            </div>
-                          </li>
-                        );
-                      })}
-                    </ol>
-                  </details>
+                    activities={block.entries.map((entry) => entry.activity)}
+                    durationMs={runDurationMs}
+                    running={running}
+                  />
                 ),
               )}
 

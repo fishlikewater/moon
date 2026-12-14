@@ -44,8 +44,8 @@ use crate::domain::message::{
 };
 use crate::domain::room::{Room, RoomNoMentionMode};
 use crate::domain::run::{
-    AgentRun, ContextPreview, RunActivity, RunActivityKind, RunChanges, RunDetailResponse,
-    RunFailureKind, RunStatus,
+    AgentRun, ContextPreview, RunActivity, RunActivityKind, RunActivityMeta, RunChanges,
+    RunDetailResponse, RunFailureKind, RunStatus,
 };
 use crate::domain::run_event::{RunEvent, RunInput};
 use crate::error::{AppError, AppResult};
@@ -1001,8 +1001,9 @@ impl ChatService {
         kind: RunActivityKind,
         title: &str,
         detail: Option<&str>,
+        meta: RunActivityMeta,
     ) {
-        let activity = self.activity.record(run_id, kind, title, detail);
+        let activity = self.activity.record(run_id, kind, title, detail, meta);
         if let Err(error) = self
             .run_activity_store
             .append(&activity, RUN_ACTIVITY_LIMIT as i64)
