@@ -844,6 +844,37 @@ export default function SettingsPage() {
 
               <div
                 className="settings-section"
+                id="settings-section-orchestration"
+              >
+                {saveStateBadge("orchestration")}
+                <section
+                  className="card settings-card"
+                  aria-labelledby="settings-orchestration"
+                >
+                  <h2 className="card-title" id="settings-orchestration">
+                    编排
+                  </h2>
+                  <p className="settings-note">
+                    服务重启后，被中断的编排任务会先写入恢复注记再自动续跑；关闭后任务保持阻塞，由你手动启动。
+                  </p>
+                  <label
+                    className="field field-checkbox"
+                    data-settings-field="autoResumeTasks"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={draft.autoResumeTasks}
+                      onChange={(event) =>
+                        update("autoResumeTasks", event.target.checked)
+                      }
+                    />
+                    <span>自动续跑被中断的任务</span>
+                  </label>
+                </section>
+              </div>
+
+              <div
+                className="settings-section"
                 id="settings-section-notifications"
               >
                 {saveStateBadge("notifications")}

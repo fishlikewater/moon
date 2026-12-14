@@ -1,8 +1,9 @@
 //! 房间智能体会话访问层。
 //!
-//! 会话按 `(room_id, agent_id)` 隔离：同一智能体在不同房间各自持有独立
-//! 会话与存储目录，跨房间永不共享。`agent_sessions` 上只有部分唯一索引
-//! 约束「每房间每智能体一个 active 会话」，归档后可以再建新会话。
+//! 会话按 `(room_id, agent_id, thread_root_id?, executor_task_id?)` 隔离：
+//! 同一智能体在不同房间各自持有独立会话与存储目录；话题会话与任务执行器
+//! 会话再按话题/任务分维度。跨维度永不共享。`agent_sessions` 上只有部分
+//! 唯一索引约束「每个作用域一个 active 会话」，归档后可以再建新会话。
 //!
 //! `storage_dir` 是相对会话存储根目录的路径（形如
 //! `room-1/agent-2/s-<createdAt>-<random>`），绝对路径解析与目录清理
@@ -31,6 +32,8 @@ pub struct CreateAgentSessionInput {
     pub harness: HarnessKind,
     /// 话题根消息；主线会话为 None。
     pub thread_root_id: Option<i64>,
+    /// 任务执行器会话所属任务；普通会话为 None。
+    pub executor_task_id: Option<i64>,
     /// 切换 harness 后重建时记录旧 harness；普通创建为 None。
     pub handover_from_harness: Option<HarnessKind>,
 }
@@ -58,7 +61,7 @@ impl SessionStore {
         room_id: i64,
         agent_id: i64,
     ) -> AppResult<Option<StoredAgentSession>> {
-        self.get_active_for_thread(room_id, agent_id, None).await
+        self.get_active_for_scope(room_id, agent_id, None, None).await
     }
 
     /// 取指定话题（None = 主线）的当前活动会话。
@@ -68,18 +71,32 @@ impl SessionStore {
         agent_id: i64,
         thread_root_id: Option<i64>,
     ) -> AppResult<Option<StoredAgentSession>> {
+        self.get_active_for_scope(room_id, agent_id, thread_root_id, None)
+            .await
+    }
+
+    /// 取指定作用域的活动会话：话题与执行器任务各自可空，
+    /// 两者都为 None 即主线会话。
+    pub async fn get_active_for_scope(
+        &self,
+        room_id: i64,
+        agent_id: i64,
+        thread_root_id: Option<i64>,
+        executor_task_id: Option<i64>,
+    ) -> AppResult<Option<StoredAgentSession>> {
         let row = sqlx::query_as::<_, SessionRow>(
             "SELECT id, room_id, agent_id, harness, harness_session_id, status,
                     storage_dir, created_at, last_used_at, last_run_id,
                     last_context_message_id, system_prompt_hash, thread_root_id,
-                    handover_from_harness
+                    executor_task_id, handover_from_harness
                FROM agent_sessions
               WHERE room_id = ? AND agent_id = ? AND status = 'active'
-                AND thread_root_id IS ?",
+                AND thread_root_id IS ? AND executor_task_id IS ?",
         )
         .bind(room_id)
         .bind(agent_id)
         .bind(thread_root_id)
+        .bind(executor_task_id)
         .fetch_optional(self.pool())
         .await?;
 
@@ -96,7 +113,12 @@ impl SessionStore {
         input: CreateAgentSessionInput,
     ) -> AppResult<StoredAgentSession> {
         if let Some(existing) = self
-            .get_active_for_thread(input.room_id, input.agent_id, input.thread_root_id)
+            .get_active_for_scope(
+                input.room_id,
+                input.agent_id,
+                input.thread_root_id,
+                input.executor_task_id,
+            )
             .await?
         {
             return Ok(existing);
@@ -107,6 +129,7 @@ impl SessionStore {
             input.room_id,
             input.agent_id,
             input.thread_root_id,
+            input.executor_task_id,
             created_at,
         );
 
@@ -114,8 +137,9 @@ impl SessionStore {
             "INSERT INTO agent_sessions
                (room_id, agent_id, harness, harness_session_id, status,
                 storage_dir, created_at, last_used_at, last_run_id,
-                last_context_message_id, thread_root_id, handover_from_harness)
-             VALUES (?, ?, ?, NULL, 'active', ?, ?, NULL, NULL, 0, ?, ?)",
+                last_context_message_id, thread_root_id, executor_task_id,
+                handover_from_harness)
+             VALUES (?, ?, ?, NULL, 'active', ?, ?, NULL, NULL, 0, ?, ?, ?)",
         )
         .bind(input.room_id)
         .bind(input.agent_id)
@@ -123,6 +147,7 @@ impl SessionStore {
         .bind(&storage_dir)
         .bind(created_at)
         .bind(input.thread_root_id)
+        .bind(input.executor_task_id)
         .bind(input.handover_from_harness.map(HarnessKind::as_str))
         .execute(self.pool())
         .await;
@@ -140,6 +165,7 @@ impl SessionStore {
                 last_used_at: None,
                 last_run_id: None,
                 thread_root_id: input.thread_root_id,
+                executor_task_id: input.executor_task_id,
                 last_context_message_id: 0,
                 system_prompt_hash: None,
                 handover_from_harness: input.handover_from_harness,
@@ -148,10 +174,11 @@ impl SessionStore {
                 if let sqlx::Error::Database(db_error) = &error {
                     if db_error.is_unique_violation() {
                         if let Some(raced) = self
-                            .get_active_for_thread(
+                            .get_active_for_scope(
                                 input.room_id,
                                 input.agent_id,
                                 input.thread_root_id,
+                                input.executor_task_id,
                             )
                             .await?
                         {
@@ -245,7 +272,7 @@ impl SessionStore {
             "SELECT id, room_id, agent_id, harness, harness_session_id, status,
                     storage_dir, created_at, last_used_at, last_run_id,
                     last_context_message_id, system_prompt_hash, thread_root_id,
-                    handover_from_harness
+                    executor_task_id, handover_from_harness
                FROM agent_sessions WHERE id = ?",
         )
         .bind(id)
@@ -261,7 +288,7 @@ impl SessionStore {
         let rows = sqlx::query_as::<_, SessionOverviewRow>(
             "SELECT s.id, s.room_id, s.agent_id, s.harness, s.harness_session_id,
                     s.status, s.created_at, s.last_used_at, s.last_run_id,
-                    s.thread_root_id,
+                    s.thread_root_id, s.executor_task_id,
                     r.name AS room_name, a.name AS agent_name
                FROM agent_sessions AS s
                JOIN rooms AS r ON r.id = s.room_id
@@ -280,7 +307,7 @@ impl SessionStore {
             "SELECT id, room_id, agent_id, harness, harness_session_id, status,
                     storage_dir, created_at, last_used_at, last_run_id,
                     last_context_message_id, system_prompt_hash, thread_root_id,
-                    handover_from_harness
+                    executor_task_id, handover_from_harness
                FROM agent_sessions
               WHERE room_id = ?
               ORDER BY id DESC",
@@ -321,6 +348,7 @@ struct SessionRow {
     last_context_message_id: i64,
     system_prompt_hash: Option<String>,
     thread_root_id: Option<i64>,
+    executor_task_id: Option<i64>,
     handover_from_harness: Option<String>,
 }
 
@@ -338,6 +366,7 @@ struct SessionOverviewRow {
     room_name: String,
     agent_name: String,
     thread_root_id: Option<i64>,
+    executor_task_id: Option<i64>,
 }
 
 fn map_overview_row(row: SessionOverviewRow) -> AppResult<SessionOverview> {
@@ -361,6 +390,7 @@ fn map_overview_row(row: SessionOverviewRow) -> AppResult<SessionOverview> {
         last_used_at: row.last_used_at,
         last_run_id: row.last_run_id,
         thread_root_id: row.thread_root_id,
+        executor_task_id: row.executor_task_id,
     })
 }
 
@@ -392,6 +422,7 @@ fn map_session_row(row: SessionRow) -> AppResult<StoredAgentSession> {
         last_used_at: row.last_used_at,
         last_run_id: row.last_run_id,
         thread_root_id: row.thread_root_id,
+        executor_task_id: row.executor_task_id,
         last_context_message_id: row.last_context_message_id,
         system_prompt_hash: row.system_prompt_hash,
         handover_from_harness,
@@ -406,17 +437,21 @@ fn build_storage_dir(
     room_id: i64,
     agent_id: i64,
     thread_root_id: Option<i64>,
+    executor_task_id: Option<i64>,
     created_at: i64,
 ) -> String {
-    match thread_root_id {
-        Some(root_id) => format!(
-            "room-{room_id}/agent-{agent_id}/thread-{root_id}/s-{created_at}-{}",
-            random_suffix()
+    let suffix = format!("s-{created_at}-{}", random_suffix());
+    match (executor_task_id, thread_root_id) {
+        (Some(task_id), Some(root_id)) => format!(
+            "room-{room_id}/agent-{agent_id}/task-{task_id}/thread-{root_id}/{suffix}"
         ),
-        None => format!(
-            "room-{room_id}/agent-{agent_id}/s-{created_at}-{}",
-            random_suffix()
-        ),
+        (Some(task_id), None) => {
+            format!("room-{room_id}/agent-{agent_id}/task-{task_id}/{suffix}")
+        }
+        (None, Some(root_id)) => {
+            format!("room-{room_id}/agent-{agent_id}/thread-{root_id}/{suffix}")
+        }
+        (None, None) => format!("room-{room_id}/agent-{agent_id}/{suffix}"),
     }
 }
 

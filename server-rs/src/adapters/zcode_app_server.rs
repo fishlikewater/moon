@@ -630,7 +630,9 @@ async fn ask_permission(
                     .is_some_and(|id| id == option_id)
             })
             .cloned(),
-        InteractionDecision::Cancelled | InteractionDecision::Declined => None,
+        InteractionDecision::Cancelled
+        | InteractionDecision::Declined
+        | InteractionDecision::Answered { .. } => None,
     })
 }
 

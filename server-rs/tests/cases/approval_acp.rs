@@ -128,6 +128,7 @@ impl TestHarness {
             timeout: Some(timeout),
             system_prompt: None,
             system_prompt_delivered: false,
+            moon: None,
         }
     }
 }

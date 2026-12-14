@@ -232,6 +232,7 @@ impl AgentBuilderService {
             timeout: self.settings.run_timeout().await?,
             system_prompt: None,
             system_prompt_delivered: false,
+            moon: None,
         });
 
         let started = Instant::now();

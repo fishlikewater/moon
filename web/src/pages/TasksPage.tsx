@@ -98,6 +98,7 @@ export default function TasksPage() {
   const [formRoomId, setFormRoomId] = useState<string>("");
   const [formTitle, setFormTitle] = useState("");
   const [formDescription, setFormDescription] = useState("");
+  const [formRules, setFormRules] = useState("");
   const [formPriority, setFormPriority] = useState<TaskPriority>("normal");
   const [formAssigneeId, setFormAssigneeId] = useState<string>("");
   const [formDueAt, setFormDueAt] = useState("");
@@ -208,6 +209,7 @@ export default function TasksPage() {
   const resetFormFields = () => {
     setFormTitle("");
     setFormDescription("");
+    setFormRules("");
     setFormPriority("normal");
     setFormAssigneeId("");
     setFormDueAt("");
@@ -227,6 +229,7 @@ export default function TasksPage() {
     setFormRoomId(String(task.roomId));
     setFormTitle(task.title);
     setFormDescription(task.description);
+    setFormRules(task.rules);
     setFormPriority(task.priority);
     setFormAssigneeId(
       task.assigneeAgentId === null ? "" : String(task.assigneeAgentId),
@@ -305,6 +308,7 @@ export default function TasksPage() {
         const created = await api.tasks.create(targetRoomId, {
           title,
           description: formDescription.trim(),
+          rules: formRules.trim(),
           priority: formPriority,
           assigneeAgentId:
             formAssigneeId === "" ? null : Number(formAssigneeId),
@@ -318,6 +322,7 @@ export default function TasksPage() {
         const updated = await api.tasks.update(editingTaskId, {
           title,
           description: formDescription.trim(),
+          rules: formRules.trim(),
           priority: formPriority,
           assigneeAgentId:
             formAssigneeId === "" ? null : Number(formAssigneeId),
@@ -935,6 +940,19 @@ export default function TasksPage() {
                   placeholder="补充验收要点或上下文"
                   disabled={creating}
                 />
+              </label>
+
+              <label className="field">
+                <span className="field-label">任务规则（可选）</span>
+                <textarea
+                  rows={3}
+                  maxLength={4000}
+                  value={formRules}
+                  onChange={(event) => setFormRules(event.target.value)}
+                  placeholder="约束与偏好，会进入主持人提示词与执行器上下文"
+                  disabled={creating}
+                />
+                <span className="field-hint">最多 4000 字符；留空表示无额外规则。</span>
               </label>
 
               <div className="task-form-grid">

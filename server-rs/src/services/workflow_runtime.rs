@@ -1021,6 +1021,7 @@ mod tests {
                 script_hash: "hash",
                 room_id: 1,
                 payload: &Value::Null,
+                trigger_id: None,
             })
             .await
             .unwrap();

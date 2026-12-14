@@ -32,6 +32,15 @@ pub use fake::{FakeHarnessAdapter, FakeScript};
 pub use types::{EventStream, HarnessAdapter};
 pub use zcode::ZcodeAdapter;
 
+/// 执行器运行注入的 Moon 环境变量；普通运行返回空集合。
+pub fn moon_env_pairs(input: &RunInput) -> Vec<(&'static str, String)> {
+    input
+        .moon
+        .as_ref()
+        .map(|moon| moon.env_pairs())
+        .unwrap_or_default()
+}
+
 /// 适配器工厂；测试通过它注入脚本化 fake 适配器。
 pub type AdapterFactory = Arc<dyn Fn(&Agent) -> AppResult<Arc<dyn HarnessAdapter>> + Send + Sync>;
 

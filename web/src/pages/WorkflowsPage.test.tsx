@@ -74,6 +74,7 @@ function run(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
     createdAt: 1,
     updatedAt: 2,
     endedAt: null,
+    triggerId: null,
     ...overrides,
   };
 }
@@ -112,6 +113,7 @@ beforeEach(() => {
       name: "CI",
       createdAt: 1,
       lastTriggeredAt: null,
+      callbackUrl: null,
     },
     token: "secret-token",
   });
@@ -263,6 +265,7 @@ describe("WorkflowsPage", () => {
       name: "CI",
       createdAt: 1,
       lastTriggeredAt: null,
+      callbackUrl: null,
     };
     vi.mocked(api.workflowTriggers.list).mockResolvedValue([trigger]);
     cleanup();

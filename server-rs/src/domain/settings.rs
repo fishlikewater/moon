@@ -21,6 +21,8 @@ pub const DEFAULT_CONTEXT_BUDGET_CHARS: i64 = 24_000;
 pub const DEFAULT_ATTACHMENT_MAX_FILE_BYTES: i64 = 26_214_400;
 /// 单条消息默认附件数量上限。
 pub const DEFAULT_ATTACHMENT_MAX_FILES_PER_MESSAGE: i64 = 10;
+/// 进程重启后默认自动续跑被中断的编排任务。
+pub const DEFAULT_AUTO_RESUME_TASKS: bool = true;
 /// 远程访问默认关闭；只有用户显式开启才监听局域网。
 pub const DEFAULT_REMOTE_ACCESS_ENABLED: bool = false;
 /// 远程 TLS 监听默认端口。
@@ -50,7 +52,7 @@ pub const MAX_ATTACHMENT_MAX_FILES_PER_MESSAGE: i64 = 20;
 pub const MIN_RUN_TIMEOUT_SECS: i64 = 60;
 pub const MAX_RUN_TIMEOUT_SECS: i64 = 86_400;
 
-pub const SETTINGS_KEYS: [&str; 18] = [
+pub const SETTINGS_KEYS: [&str; 19] = [
     "defaultRoomPermissionMode",
     "defaultRoomDiscussionRounds",
     "contextCompressionEnabled",
@@ -69,6 +71,7 @@ pub const SETTINGS_KEYS: [&str; 18] = [
     "notifyRunFailed",
     "notifyNeedsYou",
     "notifyDesktopEnabled",
+    "autoResumeTasks",
 ];
 
 /// harness 可执行文件覆盖路径的最大长度。
@@ -108,6 +111,8 @@ pub struct AppSettings {
     pub notify_needs_you: bool,
     /// 是否同时发送桌面系统通知。
     pub notify_desktop_enabled: bool,
+    /// 服务重启后是否自动续跑被中断的编排任务。
+    pub auto_resume_tasks: bool,
 }
 
 impl Default for AppSettings {
@@ -131,6 +136,7 @@ impl Default for AppSettings {
             notify_run_failed: DEFAULT_NOTIFY_RUN_FAILED,
             notify_needs_you: DEFAULT_NOTIFY_NEEDS_YOU,
             notify_desktop_enabled: DEFAULT_NOTIFY_DESKTOP_ENABLED,
+            auto_resume_tasks: DEFAULT_AUTO_RESUME_TASKS,
         }
     }
 }
@@ -219,6 +225,14 @@ impl AppSettings {
             (
                 "notifyDesktopEnabled",
                 if self.notify_desktop_enabled {
+                    "1".to_string()
+                } else {
+                    "0".to_string()
+                },
+            ),
+            (
+                "autoResumeTasks",
+                if self.auto_resume_tasks {
                     "1".to_string()
                 } else {
                     "0".to_string()
@@ -322,6 +336,10 @@ impl AppSettings {
                 .get("notifyDesktopEnabled")
                 .map(|value| value == "1")
                 .unwrap_or(default.notify_desktop_enabled),
+            auto_resume_tasks: pairs
+                .get("autoResumeTasks")
+                .map(|value| value == "1")
+                .unwrap_or(default.auto_resume_tasks),
         }
     }
 }
@@ -447,6 +465,11 @@ pub fn apply_patch(current: &AppSettings, patch: &Value) -> AppResult<AppSetting
                     .as_bool()
                     .ok_or_else(|| AppError::validation("notifyDesktopEnabled 必须是布尔值"))?;
             }
+            "autoResumeTasks" => {
+                next.auto_resume_tasks = value
+                    .as_bool()
+                    .ok_or_else(|| AppError::validation("autoResumeTasks 必须是布尔值"))?;
+            }
             other => {
                 return Err(AppError::validation(format!("未知设置项：{other}")));
             }
@@ -541,6 +564,7 @@ mod tests {
         assert!(!settings.suggest_next_prompt_enabled);
         assert_eq!(settings.suggest_next_prompt_provider_id, 0);
         assert_eq!(settings.suggest_next_prompt_model_id, "");
+        assert!(settings.auto_resume_tasks);
     }
 
     #[test]
@@ -559,6 +583,7 @@ mod tests {
                 "suggestNextPromptEnabled": true,
                 "suggestNextPromptProviderId": 7,
                 "suggestNextPromptModelId": "  deepseek-v4.1-flash  ",
+                "autoResumeTasks": false,
             }),
         )
         .unwrap();
@@ -573,6 +598,7 @@ mod tests {
         assert!(next.suggest_next_prompt_enabled);
         assert_eq!(next.suggest_next_prompt_provider_id, 7);
         assert_eq!(next.suggest_next_prompt_model_id, "deepseek-v4.1-flash");
+        assert!(!next.auto_resume_tasks);
     }
 
     #[test]
@@ -592,6 +618,7 @@ mod tests {
         assert!(apply_patch(&current, &json!({"suggestNextPromptEnabled": "yes"})).is_err());
         assert!(apply_patch(&current, &json!({"suggestNextPromptProviderId": -1})).is_err());
         assert!(apply_patch(&current, &json!({"suggestNextPromptModelId": 42})).is_err());
+        assert!(apply_patch(&current, &json!({"autoResumeTasks": "yes"})).is_err());
         let overlong = "m".repeat(MAX_SUGGESTION_MODEL_ID_CHARS + 1);
         assert!(apply_patch(&current, &json!({"suggestNextPromptModelId": overlong})).is_err());
     }
@@ -617,6 +644,7 @@ mod tests {
             notify_run_failed: true,
             notify_needs_you: true,
             notify_desktop_enabled: true,
+            auto_resume_tasks: false,
         };
         let mut pairs = std::collections::HashMap::new();
         for (key, value) in settings.to_pairs() {

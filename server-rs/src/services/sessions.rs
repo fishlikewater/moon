@@ -158,7 +158,7 @@ impl SessionService {
         room_id: i64,
         agent: &Agent,
     ) -> AppResult<Option<ResolvedRunSession>> {
-        self.resolve_session(room_id, agent, None).await
+        self.resolve_session(room_id, agent, None, None).await
     }
 
     /// 话题运行的会话解析：会话键为 `(room, agent, threadRoot)`。
@@ -168,7 +168,22 @@ impl SessionService {
         agent: &Agent,
         thread_root_id: i64,
     ) -> AppResult<Option<ResolvedRunSession>> {
-        self.resolve_session(room_id, agent, Some(thread_root_id))
+        self.resolve_session(room_id, agent, Some(thread_root_id), None)
+            .await
+    }
+
+    /// 任务执行器运行的会话解析：会话键为 `(room, agent, threadRoot?, task)`。
+    ///
+    /// 任务维度优先于话题：同一任务的多轮执行器运行共享同一会话与目录，
+    /// 与房间聊天、话题会话互不串。
+    pub async fn resolve_executor_run_session(
+        &self,
+        room_id: i64,
+        agent: &Agent,
+        thread_root_id: Option<i64>,
+        executor_task_id: i64,
+    ) -> AppResult<Option<ResolvedRunSession>> {
+        self.resolve_session(room_id, agent, thread_root_id, Some(executor_task_id))
             .await
     }
 
@@ -177,6 +192,7 @@ impl SessionService {
         room_id: i64,
         agent: &Agent,
         thread_root_id: Option<i64>,
+        executor_task_id: Option<i64>,
     ) -> AppResult<Option<ResolvedRunSession>> {
         let setting = self
             .rooms
@@ -198,6 +214,7 @@ impl SessionService {
                 agent_id: agent.id,
                 harness: agent.harness,
                 thread_root_id,
+                executor_task_id,
                 handover_from_harness: None,
             })
             .await?;
@@ -368,6 +385,7 @@ impl SessionService {
                 agent_id: agent.id,
                 harness: agent.harness,
                 thread_root_id: stale.thread_root_id,
+                executor_task_id: stale.executor_task_id,
                 handover_from_harness: Some(stale.harness),
             })
             .await

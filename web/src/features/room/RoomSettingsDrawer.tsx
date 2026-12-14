@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
-import type { Agent, Room } from "@moon/shared";
-import { api, errorMessage } from "../../api/client";
+import type { Agent, Room, Source } from "@moon/shared";
+import { api, errorMessage, type SourceUpsertInput } from "../../api/client";
 import { Dialog } from "../../components/ui/Dialog";
+import { GithubSourceForm } from "../../components/GithubSourceForm";
 import {
   addWorkspaceDirs,
   defaultProject,
@@ -58,11 +59,109 @@ export function RoomSettingsDrawer({
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [sources, setSources] = useState<Source[]>([]);
+  const [sourcesLoading, setSourcesLoading] = useState(false);
+  const [sourcesError, setSourcesError] = useState<string | null>(null);
+  const [sourcesNotice, setSourcesNotice] = useState<string | null>(null);
+  const [sourceForm, setSourceForm] = useState<Source | "new" | null>(null);
+  const [sourceBusyId, setSourceBusyId] = useState<number | null>(null);
 
   // 保存成功后父级会回写房间；草稿随服务端事实重置，避免继续提交旧值。
   useEffect(() => {
     setDraft(draftFromRoom(room));
   }, [room]);
+
+  // 切到来源分区时按需拉取；离开分区后丢弃结果。
+  useEffect(() => {
+    if (!open || section !== "sources") {
+      return;
+    }
+    let cancelled = false;
+    setSourcesLoading(true);
+    setSourcesError(null);
+    api.rooms.sources
+      .list(room.id)
+      .then((items) => {
+        if (!cancelled) {
+          setSources(items);
+        }
+      })
+      .catch((cause: unknown) => {
+        if (!cancelled) {
+          setSourcesError(errorMessage(cause));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setSourcesLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, room.id, section]);
+
+  const refreshSources = async () => {
+    const items = await api.rooms.sources.list(room.id);
+    setSources(items);
+  };
+
+  const submitSource = async (input: SourceUpsertInput) => {
+    if (sourceForm === "new") {
+      await api.rooms.sources.create(room.id, input);
+    } else if (sourceForm !== null) {
+      await api.rooms.sources.update(sourceForm.id, input);
+    }
+    await refreshSources();
+    setSourceForm(null);
+    setSourcesNotice("来源已保存");
+  };
+
+  const pollSource = async (source: Source) => {
+    setSourceBusyId(source.id);
+    setSourcesError(null);
+    setSourcesNotice(null);
+    try {
+      const result = await api.rooms.sources.poll(source.id);
+      setSources((current) =>
+        current.map((item) =>
+          item.id === result.source.id ? result.source : item,
+        ),
+      );
+      const report = result.report;
+      setSourcesNotice(
+        [
+          `检查完成：新 issue ${report.issues}，评论 ${report.comments}，候选 ${report.candidates}，任务 ${report.tasks}`,
+          report.error ?? null,
+        ]
+          .filter((part) => part !== null)
+          .join("；"),
+      );
+    } catch (cause) {
+      setSourcesError(errorMessage(cause));
+    } finally {
+      setSourceBusyId(null);
+    }
+  };
+
+  const removeSource = async (source: Source) => {
+    if (!window.confirm(`确认删除来源「${source.name}」？候选与触发记录会一并删除。`)) {
+      return;
+    }
+    setSourceBusyId(source.id);
+    setSourcesError(null);
+    try {
+      await api.rooms.sources.remove(source.id);
+      setSources((current) => current.filter((item) => item.id !== source.id));
+      if (sourceForm !== "new" && sourceForm?.id === source.id) {
+        setSourceForm(null);
+      }
+    } catch (cause) {
+      setSourcesError(errorMessage(cause));
+    } finally {
+      setSourceBusyId(null);
+    }
+  };
 
   const agentById = useMemo(() => {
     const map = new Map<number, Agent>();
@@ -513,6 +612,115 @@ export function RoomSettingsDrawer({
               <p className="field-hint">
                 第一个目录作为智能体运行目录，其余目录作为附加目录传给 harness；至少一个，最多 32 个。
               </p>
+            </div>
+          )}
+
+          {section === "sources" && (
+            <div className="room-settings-section">
+              <p className="field-hint">
+                GitHub 轮询来源：按仓库与白名单/关键词规则研判 issue 与评论；观察模式生成候选，自动模式直接建任务。令牌只保存在本机，响应与列表始终掩码。
+              </p>
+              {sourcesNotice !== null && (
+                <p className="banner success" role="status">
+                  {sourcesNotice}
+                </p>
+              )}
+              {sourcesError !== null && (
+                <p className="banner error" role="alert">
+                  {sourcesError}
+                </p>
+              )}
+              {sourceForm !== null ? (
+                <GithubSourceForm
+                  initial={sourceForm === "new" ? null : sourceForm}
+                  onSubmit={submitSource}
+                  onCancel={() => setSourceForm(null)}
+                />
+              ) : sourcesLoading ? (
+                <p className="muted small">来源加载中…</p>
+              ) : (
+                <>
+                  {sources.length === 0 ? (
+                    <p className="muted small">还没有来源。</p>
+                  ) : (
+                    <ul className="source-list">
+                      {sources.map((source) => {
+                        const busy = sourceBusyId === source.id;
+                        return (
+                          <li key={source.id} className="source-item">
+                            <div className="source-main">
+                              <span className="source-name">{source.name}</span>
+                              <span className="source-repo">
+                                {source.config.repo}
+                              </span>
+                            </div>
+                            <div className="source-meta">
+                              <span
+                                className={`badge source-mode source-mode--${source.mode}`}
+                              >
+                                {source.mode === "off"
+                                  ? "关闭"
+                                  : source.mode === "observe"
+                                    ? "观察"
+                                    : "自动"}
+                              </span>
+                              <span className="muted small">
+                                最近检查：
+                                {source.state.lastPolledAt !== undefined
+                                  ? new Date(
+                                      source.state.lastPolledAt,
+                                    ).toLocaleString("zh-CN")
+                                  : "尚未检查"}
+                              </span>
+                              {source.state.lastError !== undefined && (
+                                <span className="danger-text small">
+                                  {source.state.lastError}
+                                </span>
+                              )}
+                            </div>
+                            <div className="source-actions">
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => void pollSource(source)}
+                                disabled={busy}
+                              >
+                                {busy ? "检查中…" : "立即检查"}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                onClick={() => setSourceForm(source)}
+                                disabled={busy}
+                              >
+                                编辑
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm danger-text"
+                                onClick={() => void removeSource(source)}
+                                disabled={busy}
+                              >
+                                删除
+                              </button>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => {
+                      setSourcesNotice(null);
+                      setSourceForm("new");
+                    }}
+                  >
+                    新建来源
+                  </button>
+                </>
+              )}
             </div>
           )}
 

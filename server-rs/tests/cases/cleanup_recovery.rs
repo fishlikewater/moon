@@ -3,13 +3,16 @@
 
 use axum::http::StatusCode;
 use crate::common::{create_agent, create_room, get, patch, post, setup, workspace};
+use moon_server::db::Db;
+use moon_server::AppState;
 use moon_server::domain::discussion::{DiscussionStatus, DiscussionStopReason};
 use moon_server::domain::message::{
     MessageDiscussion, MessageKind, MessageSenderType, MessageStatus,
 };
 use moon_server::services::message_artifacts::archive_path;
 use moon_server::services::recovery::{
-    recover_interrupted, RecoveryResult, RECOVERY_DISCUSSION_MESSAGE, RECOVERY_SYSTEM_MESSAGE,
+    recover_interrupted, RecoveryResult, RECOVERY_DISCUSSION_MESSAGE, RECOVERY_RESUME_NOTE,
+    RECOVERY_SYSTEM_MESSAGE,
 };
 use moon_server::store::discussions::{
     CreateDiscussionInput, FinishDiscussionInput,
@@ -546,6 +549,11 @@ async fn recovery_marks_residual_state_and_is_idempotent() {
     assert_eq!(first.blocked_tasks, 1);
     assert_eq!(first.interrupted_discussions, 0);
     assert_eq!(first.interrupted_collaborations, 0);
+    assert_eq!(
+        first.blocked_task_ids,
+        vec![task_id],
+        "恢复必须返回被标记 blocked 的任务 id 供启动续跑"
+    );
 
     let runs_after = get(&app, &format!("/api/rooms/{room_id}/runs")).await;
     let recovered_run = runs_after
@@ -609,6 +617,10 @@ async fn recovery_marks_residual_state_and_is_idempotent() {
     assert_eq!(second.streaming_messages, 0);
     assert_eq!(second.running_runs, 0);
     assert_eq!(second.blocked_tasks, 0);
+    assert!(
+        second.blocked_task_ids.is_empty(),
+        "没有新的中断时不得再返回续跑任务"
+    );
 
     let messages_again = get(&app, &format!("/api/rooms/{room_id}/messages")).await;
     assert_eq!(messages_again.body.as_array().unwrap().len(), message_count);
@@ -617,6 +629,95 @@ async fn recovery_marks_residual_state_and_is_idempotent() {
         .await
         .unwrap();
     assert_eq!(events_again, event_count);
+}
+
+async fn seed_interrupted_task(app: &crate::common::TestApp, title: &str) -> (i64, i64) {
+    let agent = create_agent(app, "续跑成员").await;
+    let agent_id = agent["id"].as_i64().unwrap();
+    let room = create_room(app, "续跑房间", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+    let task_id = create_in_progress_task(app, room_id, title).await;
+    RunStore::new(app.state.db.clone())
+        .create(CreateRunInput {
+            room_id,
+            agent_id,
+            task_id: Some(task_id),
+            prompt: "执行中".to_string(),
+            model_id: None,
+            model_price_micros: None,
+        })
+        .await
+        .unwrap();
+    (room_id, task_id)
+}
+
+#[tokio::test]
+async fn startup_auto_resume_reopens_blocked_task_with_note() {
+    let app = setup().await;
+    let (room_id, task_id) = seed_interrupted_task(&app, "自动续跑任务").await;
+
+    // 用同一数据目录装配第二个状态，等价于服务重启；旧路由读到同一 SQLite。
+    let restarted_db = Db::open(app.dir.path().join("moon.db")).await.unwrap();
+    let _restarted = AppState::new(restarted_db, app.dir.path().join("sessions"))
+        .await
+        .unwrap();
+
+    let messages = get(&app, &format!("/api/rooms/{room_id}/messages")).await;
+    let note = messages
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["content"] == RECOVERY_RESUME_NOTE)
+        .expect("启动续跑必须写入恢复注记");
+    assert_eq!(note["taskId"], task_id);
+
+    let timeline = get(&app, &format!("/api/tasks/{task_id}/timeline")).await;
+    let reopened = timeline.body["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| {
+            entry["kind"] == "task_event"
+                && entry["event"]["type"] == "status_changed"
+                && entry["event"]["payload"]["from"] == "blocked"
+                && entry["event"]["payload"]["to"] == "in_progress"
+        });
+    assert!(reopened, "恢复注记后任务必须从 blocked 重开");
+}
+
+#[tokio::test]
+async fn startup_auto_resume_can_be_disabled() {
+    let app = setup().await;
+    let (room_id, task_id) = seed_interrupted_task(&app, "保持阻塞任务").await;
+    let patched = patch(&app, "/api/settings", json!({ "autoResumeTasks": false })).await;
+    assert_eq!(patched.status, StatusCode::OK, "{:?}", patched.body);
+
+    let restarted_db = Db::open(app.dir.path().join("moon.db")).await.unwrap();
+    let _restarted = AppState::new(restarted_db, app.dir.path().join("sessions"))
+        .await
+        .unwrap();
+
+    let tasks = get(&app, &format!("/api/rooms/{room_id}/tasks")).await;
+    let task = tasks
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|task| task["id"] == task_id)
+        .unwrap();
+    assert_eq!(task["status"], "blocked");
+
+    let messages = get(&app, &format!("/api/rooms/{room_id}/messages")).await;
+    assert!(
+        messages
+            .body
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|message| message["content"] != RECOVERY_RESUME_NOTE),
+        "关闭自动续跑后不得写入恢复注记"
+    );
 }
 
 

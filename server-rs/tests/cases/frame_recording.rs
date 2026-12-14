@@ -197,6 +197,7 @@ async fn run_acp(root: &Path) {
         timeout: None,
         system_prompt: None,
         system_prompt_delivered: false,
+        moon: None,
     });
     let mut events = 0;
     while let Some(item) = stream.next().await {
@@ -282,6 +283,7 @@ process.stdin.on('data', (chunk) => {
         timeout: None,
         system_prompt: None,
         system_prompt_delivered: false,
+        moon: None,
     });
     let mut events = 0;
     while let Some(item) = stream.next().await {
@@ -332,6 +334,7 @@ process.stdin.on('end', () => {
         timeout: None,
         system_prompt: None,
         system_prompt_delivered: false,
+        moon: None,
     });
     let mut events = 0;
     while let Some(item) = stream.next().await {

@@ -147,6 +147,12 @@ export default function TaskDetailPanel({
               <dt>更新时间</dt>
               <dd>{formatTime(task.updatedAt)}</dd>
             </div>
+            {task.rules !== "" && (
+              <div className="detail-row">
+                <dt>任务规则</dt>
+                <dd className="detail-desc">{task.rules}</dd>
+              </div>
+            )}
             {task.description !== "" && (
               <div className="detail-row">
                 <dt>描述</dt>

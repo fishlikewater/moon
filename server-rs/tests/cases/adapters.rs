@@ -335,6 +335,7 @@ console.log(JSON.stringify({ type: 'result', payload: { response: '你好' } }))
         timeout: None,
         system_prompt: None,
         system_prompt_delivered: false,
+        moon: None,
     };
 
     let adapter = ZcodeAdapter::new(None);
@@ -385,6 +386,7 @@ async fn zcode_failure_translation_uses_session_reset_hint() {
         timeout: None,
         system_prompt: None,
         system_prompt_delivered: false,
+        moon: None,
     });
 
     let mut saw_error_event = false;
@@ -457,6 +459,7 @@ process.stdin.on('end', () => {
         timeout: None,
         system_prompt: Some(system_prompt.to_string()),
         system_prompt_delivered: true,
+        moon: None,
     };
 
     let adapter = CodexAdapter::new(None);
@@ -620,6 +623,7 @@ process.stdin.on('data', (chunk) => {
         timeout: None,
         system_prompt: None,
         system_prompt_delivered: false,
+        moon: None,
     };
 
     let adapter = ZcodeAdapter::new(None);
@@ -743,6 +747,7 @@ process.stdin.on('data', (chunk) => {
         timeout: None,
         system_prompt: Some(system_prompt.to_string()),
         system_prompt_delivered: delivered,
+        moon: None,
     };
 
     // 新建会话：system prompt 必须前置到本轮 prompt。
@@ -894,6 +899,7 @@ process.stdin.on('data', (chunk) => {
         timeout: None,
         system_prompt: None,
         system_prompt_delivered: false,
+        moon: None,
     };
 
     let adapter = ZcodeAdapter::new(None);
@@ -994,6 +1000,7 @@ setInterval(() => {}, 1000);
         timeout: None,
         system_prompt: None,
         system_prompt_delivered: false,
+        moon: None,
     };
 
     let started = Instant::now();
@@ -1059,6 +1066,7 @@ async fn codex_times_out_hanging_cli() {
         timeout: Some(Duration::from_millis(500)),
         system_prompt: None,
         system_prompt_delivered: false,
+        moon: None,
     };
 
     let (failure, elapsed) = collect_failure(&CodexAdapter::new(None), input).await;
@@ -1090,6 +1098,7 @@ async fn zcode_cli_times_out_hanging_cli() {
         timeout: Some(Duration::from_millis(500)),
         system_prompt: None,
         system_prompt_delivered: false,
+        moon: None,
     };
 
     let (failure, elapsed) = collect_failure(&ZcodeAdapter::new(None), input).await;
@@ -1121,6 +1130,7 @@ async fn zcode_app_server_times_out_hanging_cli() {
         timeout: Some(Duration::from_millis(500)),
         system_prompt: None,
         system_prompt_delivered: false,
+        moon: None,
     };
 
     let (failure, elapsed) = collect_failure(&ZcodeAdapter::new(None), input).await;

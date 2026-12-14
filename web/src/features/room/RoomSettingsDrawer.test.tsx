@@ -8,7 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Agent, Room } from "@moon/shared";
+import type { Agent, Room, Source } from "@moon/shared";
 import { api } from "../../api/client";
 import { RoomSettingsDrawer } from "./RoomSettingsDrawer";
 
@@ -20,6 +20,13 @@ vi.mock("../../api/client", () => ({
       removeMember: vi.fn(),
       remove: vi.fn(),
       list: vi.fn(),
+      sources: {
+        list: vi.fn(),
+        create: vi.fn(),
+        update: vi.fn(),
+        remove: vi.fn(),
+        poll: vi.fn(),
+      },
     },
   },
   errorMessage: (cause: unknown) =>
@@ -96,6 +103,12 @@ describe("RoomSettingsDrawer", () => {
     vi.mocked(api.rooms.removeMember).mockReset();
     vi.mocked(api.rooms.remove).mockReset();
     vi.mocked(api.rooms.list).mockReset();
+    vi.mocked(api.rooms.sources.list).mockReset();
+    vi.mocked(api.rooms.sources.list).mockResolvedValue([]);
+    vi.mocked(api.rooms.sources.create).mockReset();
+    vi.mocked(api.rooms.sources.update).mockReset();
+    vi.mocked(api.rooms.sources.remove).mockReset();
+    vi.mocked(api.rooms.sources.poll).mockReset();
   });
 
   afterEach(() => {
@@ -103,7 +116,7 @@ describe("RoomSettingsDrawer", () => {
     vi.restoreAllMocks();
   });
 
-  it("默认概览，六个分区顺序固定并可用键盘切换", () => {
+  it("默认概览，七个分区顺序固定并可用键盘切换", () => {
     renderDrawer();
 
     const tabs = screen.getAllByRole("tab");
@@ -113,6 +126,7 @@ describe("RoomSettingsDrawer", () => {
       "编排",
       "权限",
       "目录",
+      "来源",
       "归档",
     ]);
     expect(tabs[0]!.getAttribute("aria-selected")).toBe("true");
@@ -278,5 +292,76 @@ describe("RoomSettingsDrawer", () => {
       "房间名称不能为空",
     );
     expect(api.rooms.update).not.toHaveBeenCalled();
+  });
+
+  it("来源区可创建并立即检查", async () => {
+    const source: Source = {
+      id: 3,
+      roomId: 7,
+      kind: "github",
+      name: "主仓库",
+      config: {
+        repo: "octo/moon",
+        token: "***",
+        pollSecs: 300,
+        allowlist: ["*"],
+      },
+      mode: "observe",
+      rulesText: "",
+      state: {},
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    vi.mocked(api.rooms.sources.list).mockResolvedValue([source]);
+    vi.mocked(api.rooms.sources.create).mockResolvedValue(source);
+    vi.mocked(api.rooms.sources.poll).mockResolvedValue({
+      source: {
+        ...source,
+        state: { lastPolledAt: 1_700_000_100_000 },
+      },
+      report: {
+        issues: 1,
+        comments: 0,
+        candidates: 1,
+        tasks: 0,
+        delivered: 0,
+        ignored: 0,
+        rateLimited: false,
+      },
+    });
+    renderDrawer();
+
+    fireEvent.click(screen.getByRole("tab", { name: "来源" }));
+    expect(await screen.findByText("主仓库")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "立即检查" }));
+    expect(await screen.findByText(/检查完成：新 issue 1/)).toBeTruthy();
+    expect(api.rooms.sources.poll).toHaveBeenCalledWith(3);
+
+    fireEvent.click(screen.getByRole("button", { name: "新建来源" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "来源名称" }), {
+      target: { value: "主仓库" },
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "仓库" }), {
+      target: { value: "octo/moon" },
+    });
+    fireEvent.change(screen.getByLabelText("令牌"), {
+      target: { value: "secret" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "创建来源" }));
+
+    await waitFor(() =>
+      expect(api.rooms.sources.create).toHaveBeenCalledWith(7, {
+        name: "主仓库",
+        repo: "octo/moon",
+        pollSecs: 300,
+        mode: "observe",
+        allowlist: [],
+        rulesText: "",
+        token: "secret",
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "创建来源" })).toBeNull(),
+    );
   });
 });

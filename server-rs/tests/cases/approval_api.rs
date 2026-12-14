@@ -80,6 +80,7 @@ impl HarnessAdapter for ApprovalAdapter {
                         }
                         InteractionDecision::Cancelled => "审批已取消".to_string(),
                         InteractionDecision::Declined => "审批被拒绝".to_string(),
+                        InteractionDecision::Answered { text } => text.clone(),
                     };
                     Ok(vec![
                         RunEvent::InteractionResolved {

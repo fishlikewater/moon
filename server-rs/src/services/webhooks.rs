@@ -3,15 +3,14 @@
 //! 凭据是房间级能力令牌：只允许在所属房间创建并启动任务；列表与响应
 //! 从不返回 token 或哈希。限速是进程内窗口，与远程配对同一先例。
 
-use std::collections::HashMap;
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::Value;
 
 use crate::access::random_hex;
 use crate::domain::webhook::{RoomWebhook, WebhookCreated, WebhookTriggerResult};
 use crate::error::{AppError, AppResult};
+use crate::services::intake::{parse_delivery_id, RateLimiter};
 use crate::services::parse_id_label;
 use crate::services::remote_access::hash_token;
 use crate::services::tasks::TaskService;
@@ -72,11 +71,27 @@ impl WebhookService {
             )));
         }
         let token = random_hex(WEBHOOK_TOKEN_BYTES)?;
+        let body_map = crate::services::require_body(body.clone())?;
+        let callback_url = crate::services::callbacks::parse_callback_url(&body_map)?;
+        let callback_secret = match callback_url {
+            Some(_) => Some(crate::services::callbacks::new_callback_secret()?),
+            None => None,
+        };
         let webhook = self
             .store
-            .create(room_id, name, &hash_token(&token))
+            .create(
+                room_id,
+                name,
+                &hash_token(&token),
+                callback_url.as_deref(),
+                callback_secret.as_deref(),
+            )
             .await?;
-        Ok(WebhookCreated { webhook, token })
+        Ok(WebhookCreated {
+            webhook,
+            token,
+            callback_secret,
+        })
     }
 
     pub async fn list(&self, raw_room_id: &str) -> AppResult<Vec<RoomWebhook>> {
@@ -131,11 +146,7 @@ impl WebhookService {
             ));
         }
 
-        let delivery_id = match delivery.map(str::trim) {
-            Some("") => return Err(AppError::validation("X-Moon-Delivery 不能为空")),
-            Some(value) => Some(value),
-            None => None,
-        };
+        let delivery_id = parse_delivery_id(delivery)?;
         if let Some(delivery_id) = delivery_id {
             match self.store.claim_delivery(webhook.id, delivery_id).await? {
                 DeliveryClaim::Claimed => {}
@@ -156,7 +167,7 @@ impl WebhookService {
 
         let task = match self
             .tasks
-            .create(&webhook.room_id.to_string(), payload)
+            .create_from_webhook(&webhook.room_id.to_string(), webhook.id, payload)
             .await
         {
             Ok(task) => task,
@@ -201,64 +212,3 @@ impl WebhookService {
     }
 }
 
-/// 进程内固定窗口限速器；`check_at` 便于测试注入时间。
-pub(crate) struct RateLimiter {
-    limit: u32,
-    window: Duration,
-    state: Mutex<HashMap<i64, Window>>,
-}
-
-struct Window {
-    started: Instant,
-    count: u32,
-}
-
-impl RateLimiter {
-    pub(crate) fn new(limit: u32, window: Duration) -> Self {
-        Self {
-            limit,
-            window,
-            state: Mutex::new(HashMap::new()),
-        }
-    }
-
-    pub(crate) fn check(&self, key: i64) -> bool {
-        self.check_at(key, Instant::now())
-    }
-
-    fn check_at(&self, key: i64, now: Instant) -> bool {
-        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        let window = state.entry(key).or_insert(Window {
-            started: now,
-            count: 0,
-        });
-        if now.duration_since(window.started) >= self.window {
-            *window = Window {
-                started: now,
-                count: 0,
-            };
-        }
-        if window.count >= self.limit {
-            return false;
-        }
-        window.count += 1;
-        true
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rate_limiter_blocks_after_limit() {
-        let limiter = RateLimiter::new(2, Duration::from_secs(60));
-        let start = Instant::now();
-        assert!(limiter.check_at(7, start));
-        assert!(limiter.check_at(7, start + Duration::from_secs(1)));
-        assert!(!limiter.check_at(7, start + Duration::from_secs(2)));
-        // 其他 webhook 不受影响；窗口过期后同一 webhook 重新计数。
-        assert!(limiter.check_at(8, start + Duration::from_secs(2)));
-        assert!(limiter.check_at(7, start + Duration::from_secs(61)));
-    }
-}

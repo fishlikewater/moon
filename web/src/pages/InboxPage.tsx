@@ -114,6 +114,18 @@ export default function InboxPage() {
       api.rooms.abandonInteraction(item.roomId, interactionId),
     );
   };
+  const decideCandidate = (
+    item: InboxItem,
+    action: "accept" | "ignore",
+  ) => {
+    const candidateId = item.candidateId;
+    if (candidateId === undefined) {
+      return;
+    }
+    void perform(item.key, () =>
+      api.inbox.decideCandidate(candidateId, action),
+    );
+  };
 
   const toggle = (section: InboxSectionKind) => {
     setExpanded((current) => ({
@@ -145,7 +157,7 @@ export default function InboxPage() {
 
       {readOnly && (
         <p className="inbox-error" role="status">
-          此设备为只读权限：完成、稍后、重试与放弃不可用。
+          此设备为只读权限：完成、稍后、重试、放弃与候选决策不可用。
         </p>
       )}
 
@@ -177,6 +189,7 @@ export default function InboxPage() {
                     onSnooze={snooze}
                     onRetry={retry}
                     onAbandon={abandon}
+                    onDecideCandidate={decideCandidate}
                   />
                 ))}
               </InboxSection>

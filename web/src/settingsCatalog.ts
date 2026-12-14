@@ -11,6 +11,7 @@ export type SettingsSectionId =
   | "appearance"
   | "models"
   | "agents"
+  | "orchestration"
   | "notifications"
   | "data"
   | "shortcuts"
@@ -62,6 +63,11 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     id: "agents",
     label: "智能体",
     keywords: ["harness", "zcode", "codex", "可执行文件", "agent", "binary"],
+  },
+  {
+    id: "orchestration",
+    label: "编排",
+    keywords: ["重启", "恢复", "续跑", "resume", "restart", "orchestration"],
   },
   {
     id: "notifications",
@@ -167,6 +173,12 @@ export const SETTINGS_FIELDS: readonly SettingsField[] = [
     label: "刷新检测",
     keywords: ["检测", "binary", "refresh", "刷新"],
     domId: "settings-harness-binaries",
+  },
+  {
+    id: "autoResumeTasks",
+    sectionId: "orchestration",
+    label: "自动续跑被中断的任务",
+    keywords: ["重启", "恢复", "续跑", "resume", "restart", "auto"],
   },
   {
     id: "notifyRunFinished",

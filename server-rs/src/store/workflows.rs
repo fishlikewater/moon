@@ -14,7 +14,7 @@ use crate::domain::workflow::{
 use crate::error::AppResult;
 
 const RUN_COLUMNS: &str = "id, name, version, script_hash, room_id, status, title, payload_json, \
-                           result_json, error, created_at, updated_at, ended_at";
+                           result_json, error, created_at, updated_at, ended_at, trigger_id";
 const STEP_COLUMNS: &str = "id, run_id, name, kind, status, input_json, result_json, error, \
                             started_at, finished_at";
 
@@ -37,8 +37,9 @@ impl WorkflowStore {
         let payload = serde_json::to_string(input.payload)?;
         let result = sqlx::query(
             "INSERT INTO workflow_runs
-                (name, version, script_hash, room_id, status, payload_json, created_at, updated_at)
-             VALUES (?, ?, ?, ?, 'running', ?, ?, ?)",
+                (name, version, script_hash, room_id, status, payload_json, created_at, updated_at,
+                 trigger_id)
+             VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?)",
         )
         .bind(input.name)
         .bind(input.version)
@@ -47,6 +48,7 @@ impl WorkflowStore {
         .bind(payload)
         .bind(now)
         .bind(now)
+        .bind(input.trigger_id)
         .execute(self.pool())
         .await?;
         Ok(WorkflowRun {
@@ -63,6 +65,7 @@ impl WorkflowStore {
             created_at: now,
             updated_at: now,
             ended_at: None,
+            trigger_id: input.trigger_id,
         })
     }
 
@@ -91,6 +94,19 @@ impl WorkflowStore {
     pub async fn list_runs(&self, limit: i64) -> AppResult<Vec<WorkflowRun>> {
         let rows = sqlx::query_as::<_, RunRow>(&format!(
             "SELECT {RUN_COLUMNS} FROM workflow_runs ORDER BY created_at DESC, id DESC LIMIT ?"
+        ))
+        .bind(limit)
+        .fetch_all(self.pool())
+        .await?;
+        Ok(rows.into_iter().map(map_run_row).collect())
+    }
+
+    /// 需要人关注的工作流运行：暂停与失败，按创建时间倒序。
+    pub async fn list_attention(&self, limit: i64) -> AppResult<Vec<WorkflowRun>> {
+        let rows = sqlx::query_as::<_, RunRow>(&format!(
+            "SELECT {RUN_COLUMNS} FROM workflow_runs
+              WHERE status IN ('paused', 'failed')
+              ORDER BY created_at DESC, id DESC LIMIT ?"
         ))
         .bind(limit)
         .fetch_all(self.pool())
@@ -380,6 +396,7 @@ struct RunRow {
     created_at: i64,
     updated_at: i64,
     ended_at: Option<i64>,
+    trigger_id: Option<i64>,
 }
 
 fn map_run_row(row: RunRow) -> WorkflowRun {
@@ -397,6 +414,7 @@ fn map_run_row(row: RunRow) -> WorkflowRun {
         created_at: row.created_at,
         updated_at: row.updated_at,
         ended_at: row.ended_at,
+        trigger_id: row.trigger_id,
     }
 }
 

@@ -18,6 +18,7 @@ const DISCRETE_KEYS: ReadonlyArray<keyof SettingsDraft> = [
   "notifyRunFailed",
   "notifyNeedsYou",
   "notifyDesktopEnabled",
+  "autoResumeTasks",
 ];
 
 const TYPED_KEYS: ReadonlyArray<keyof SettingsDraft> = [

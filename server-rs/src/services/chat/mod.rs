@@ -88,6 +88,7 @@ use crate::services::run_activity::{
 use crate::services::sessions::SessionService;
 use crate::services::settings::SettingsService;
 use crate::services::tasks::TaskService;
+use crate::services::task_executor::TaskExecutorService;
 use crate::services::parse_id_label;
 use crate::services::run_failure::{classify_app_error, classify_failure};
 use crate::store::collaborations::{
@@ -166,6 +167,8 @@ pub struct RunAgentOptions {
     pub source_message_id: Option<i64>,
     /// 话题根消息；None 表示主线运行。
     pub thread_root_id: Option<i64>,
+    /// 任务执行器运行所属任务；Some 时使用任务作用域会话并强制跳过房间历史。
+    pub executor_task_id: Option<i64>,
     /// instruction 已自带完整上下文，避免外层再包房间历史。
     pub skip_room_context: bool,
     /// 原样重放历史 prompt：跳过历史与信封组装，但仍按当前成员配置注入
@@ -264,6 +267,8 @@ pub struct ChatServiceOptions {
     pub run_activity_store: RunActivityStore,
     /// 自定义 ACP harness 注册表；运行认证失败回写 probe_error 用。
     pub custom_harnesses: crate::store::CustomHarnessStore,
+    /// 数据目录；执行器运行环境变量与 CLI 路径从这里派生。
+    pub data_dir: std::path::PathBuf,
 }
 
 #[derive(Clone)]
@@ -288,6 +293,9 @@ pub struct ChatService {
     activity: Arc<RunActivityRegistry>,
     run_activity_store: RunActivityStore,
     custom_harnesses: crate::store::CustomHarnessStore,
+    /// 数据目录与当前可执行文件路径；执行器提示词与运行环境使用。
+    data_dir: std::path::PathBuf,
+    cli_path: String,
     /// 运行中运行的取消标志；运行结束由 RAII guard 移除。
     cancellations: Arc<Mutex<HashMap<i64, Arc<AtomicBool>>>>,
     /// 用户消息发言批次；键为触发的用户消息 id。
@@ -295,6 +303,7 @@ pub struct ChatService {
     /// 由 AppState 在构造后注入；避免 ChatService ↔ DiscussionService 的初始化环。
     discussion_service: Arc<RwLock<Option<Weak<DiscussionService>>>>,
     task_service: Arc<RwLock<Option<Weak<TaskService>>>>,
+    task_executor: Arc<RwLock<Option<Weak<TaskExecutorService>>>>,
     collaborations: Arc<RwLock<Option<Arc<CollaborationService>>>>,
     orchestrator: Arc<RwLock<Option<Weak<OrchestratorEngine>>>>,
 }
@@ -339,10 +348,15 @@ impl ChatService {
             activity: Arc::new(RunActivityRegistry::default()),
             run_activity_store: options.run_activity_store,
             custom_harnesses: options.custom_harnesses,
+            data_dir: options.data_dir,
+            cli_path: std::env::current_exe()
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_else(|_| "moon".to_string()),
             cancellations: Arc::new(Mutex::new(HashMap::new())),
             speech_batches: Arc::new(Mutex::new(HashMap::new())),
             discussion_service: Arc::new(RwLock::new(None)),
             task_service: Arc::new(RwLock::new(None)),
+            task_executor: Arc::new(RwLock::new(None)),
             collaborations: Arc::new(RwLock::new(None)),
             orchestrator: Arc::new(RwLock::new(None)),
         }
@@ -358,6 +372,13 @@ impl ChatService {
     pub fn set_task_service(&self, service: Weak<TaskService>) {
         *self
             .task_service
+            .write()
+            .unwrap_or_else(|error| error.into_inner()) = Some(service);
+    }
+
+    pub fn set_task_executor(&self, service: Weak<TaskExecutorService>) {
+        *self
+            .task_executor
             .write()
             .unwrap_or_else(|error| error.into_inner()) = Some(service);
     }
@@ -887,6 +908,14 @@ impl ChatService {
             .and_then(Weak::upgrade)
     }
 
+    fn task_executor(&self) -> Option<Arc<TaskExecutorService>> {
+        self.task_executor
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .as_ref()
+            .and_then(Weak::upgrade)
+    }
+
     /// 系统消息与聊天共用落库/广播路径。
     pub async fn post_system_message(
         &self,
@@ -1168,6 +1197,7 @@ fn interaction_decision_label(
         }
         InteractionDecision::Cancelled => "已取消（超时或运行结束）".to_string(),
         InteractionDecision::Declined => "已拒绝".to_string(),
+        InteractionDecision::Answered { text } => format!("已回答：{text}"),
     }
 }
 

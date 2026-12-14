@@ -760,6 +760,9 @@ async fn run_codex(
     for (key, value) in &resolved.env {
         command.env(key, value);
     }
+    for (key, value) in crate::adapters::moon_env_pairs(&input) {
+        command.env(key, value);
+    }
     // 供应商密钥只经 env 注入（config.toml 里只有 env_key 名）；空密钥不注入。
     if let Some(provider) = &moon_provider {
         if !provider.api_key.trim().is_empty() {

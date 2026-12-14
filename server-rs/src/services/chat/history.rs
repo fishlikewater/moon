@@ -221,6 +221,10 @@ impl ChatService {
         let envelope =
             build_context_envelope(room, agent, &members, history, !options.skip_room_context);
         let envelope_chars = envelope.chars().count();
+        // 执行器运行追加 Moon 控制面说明；主持人编排与普通聊天不注入。
+        let moon_control = (options.executor_task_id.is_some() && !options.moderator_chat)
+            .then(|| self.build_moon_control_section());
+        let moon_chars = moon_control.as_ref().map_or(0, |value| value.chars().count());
         // 摘要作为固定段紧跟信封；skip_room_context 与主持人路径不注入。
         let handover = if options.skip_room_context || options.moderator_chat {
             None
@@ -239,7 +243,11 @@ impl ChatService {
         let digest_budget = DIGEST_MAX_CHARS.min(
             available_budget
                 .saturating_sub(
-                    instruction_chars + skill_index_chars + envelope_chars + handover_chars,
+                    instruction_chars
+                        + skill_index_chars
+                        + envelope_chars
+                        + handover_chars
+                        + moon_chars,
                 )
                 / 2,
         );
@@ -276,7 +284,12 @@ impl ChatService {
         // instruction 已自带完整上下文（讨论、轮次评审等），不再包房间历史；
         // 技能索引仍前置到指令前，信封紧随其后，当前指令保持在最后。
         if options.skip_room_context {
-            return Ok(compose_skip_prompt(instruction, skill_index, &envelope));
+            return Ok(compose_skip_prompt(
+                instruction,
+                skill_index,
+                &envelope,
+                moon_control.as_deref(),
+            ));
         }
 
         let mut compaction = CompactionOptions::new(
@@ -318,6 +331,10 @@ impl ChatService {
             ));
         }
         lines.push(context.transcript);
+        if let Some(control) = &moon_control {
+            lines.push(String::new());
+            lines.push(control.clone());
+        }
         lines.extend([
             String::new(),
             "当前需要你处理的内容：".to_string(),
@@ -333,6 +350,14 @@ impl ChatService {
         }
         lines.push(CONCISE_REPLY_RULE.to_string());
         Ok(lines.join("\n"))
+    }
+
+    /// 执行器运行的控制面说明；路径来自运行环境，不写死安装位置。
+    fn build_moon_control_section(&self) -> String {
+        let cli = &self.cli_path;
+        format!(
+            "【Moon 运行控制】\n你是任务执行器成员；本次运行已注入 MOON_RUN_ID、MOON_ROOM_ID、MOON_TASK_ID、MOON_CLI、MOON_DATA_DIR、MOON_API_BASE。\n用以下命令汇报结构化状态（优先使用环境变量里的 \"$MOON_CLI\"，路径也可以直接用 \"{cli}\"）：\n- 关键进展：\"$MOON_CLI\" report progress --summary \"...\"\n- 等待外部输入：\"$MOON_CLI\" report waiting --summary \"...\"\n- 可交付验收：\"$MOON_CLI\" report ready --summary \"...\"\n- 受阻：\"$MOON_CLI\" report blocked --summary \"...\"\n- 失败：\"$MOON_CLI\" report failed --summary \"...\"\n- 放弃：\"$MOON_CLI\" report dropped --summary \"...\"\n- 需要人决定时一次只问一个问题：\"$MOON_CLI\" ask \"问题\" --option A --option B（默认等待 300 秒）\n完成前必须至少执行一次 report ready，或 report blocked/failed；不要伪造结果。"
+        )
     }
 
     /// 构建房间历史转录；真实提示词与上下文预览共用。
@@ -529,12 +554,20 @@ impl ChatService {
 }
 
 /// `skip_room_context` 路径的固定顺序：技能索引 → 信封 → 当前指令。
-fn compose_skip_prompt(instruction: &str, skill_index: &str, envelope: &str) -> String {
+fn compose_skip_prompt(
+    instruction: &str,
+    skill_index: &str,
+    envelope: &str,
+    moon_control: Option<&str>,
+) -> String {
     let mut sections = Vec::new();
     if !skill_index.is_empty() {
         sections.push(skill_index);
     }
     sections.push(envelope);
+    if let Some(control) = moon_control {
+        sections.push(control);
+    }
     sections.push(instruction);
     sections.join("\n\n")
 }
@@ -545,7 +578,7 @@ mod tests {
 
     #[test]
     fn compose_skip_prompt_puts_envelope_after_skill_and_before_instruction() {
-        let prompt = compose_skip_prompt("继续", "可用技能：\n- alpha: A (/x)", "【房间上下文】");
+        let prompt = compose_skip_prompt("继续", "可用技能：\n- alpha: A (/x)", "【房间上下文】", None);
 
         assert_eq!(
             prompt,
@@ -556,8 +589,22 @@ mod tests {
     #[test]
     fn compose_skip_prompt_starts_with_envelope_when_no_skill_index() {
         assert_eq!(
-            compose_skip_prompt("继续", "", "【房间上下文】"),
+            compose_skip_prompt("继续", "", "【房间上下文】", None),
             "【房间上下文】\n\n继续"
+        );
+    }
+
+    #[test]
+    fn compose_skip_prompt_inserts_moon_control_before_instruction() {
+        let prompt = compose_skip_prompt(
+            "继续",
+            "",
+            "【房间上下文】",
+            Some("【Moon 运行控制】\nreport ready"),
+        );
+        assert_eq!(
+            prompt,
+            "【房间上下文】\n\n【Moon 运行控制】\nreport ready\n\n继续"
         );
     }
 }

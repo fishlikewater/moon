@@ -45,6 +45,7 @@ const EVENT_TYPE_COVERAGE: Record<RoomEvent["type"], true> = {
   interaction_resolved: true,
   state_changed: true,
   run_activity: true,
+  run_report: true,
   history_cleared: true,
   suggestion_updated: true,
 };

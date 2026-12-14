@@ -59,6 +59,8 @@ pub enum InteractionDecision {
         #[serde(rename = "optionId")]
         option_id: String,
     },
+    /// 自由文本回答；用于 `kind=question` 且未提供选项的提问。
+    Answered { text: String },
     Cancelled,
     Declined,
 }
@@ -119,6 +121,9 @@ pub struct InteractionRecord {
     pub status: InteractionStatus,
     pub created_at: i64,
     pub resolved_at: Option<i64>,
+    /// 终态决策；外部提问（`moon ask`）用它回传答案。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decision: Option<InteractionDecision>,
 }
 
 /// 适配器等待交互结果时使用的 future；拆成别名便于在 trait 中返回。
@@ -167,6 +172,13 @@ mod tests {
 
         let selected = serde_json::to_value(InteractionDecision::selected("allow-1")).unwrap();
         assert_eq!(selected, serde_json::json!({ "type": "selected", "optionId": "allow-1" }));
+        assert_eq!(
+            serde_json::to_value(InteractionDecision::Answered {
+                text: "继续".to_string()
+            })
+            .unwrap(),
+            serde_json::json!({ "type": "answered", "text": "继续" })
+        );
         assert_eq!(
             serde_json::to_value(InteractionDecision::Cancelled).unwrap(),
             serde_json::json!({ "type": "cancelled" })

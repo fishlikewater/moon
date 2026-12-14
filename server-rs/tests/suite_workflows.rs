@@ -11,6 +11,12 @@ mod workflow_interactions;
 #[path = "cases/webhooks_api.rs"]
 mod webhooks_api;
 
+#[path = "cases/sources_api.rs"]
+mod sources_api;
+
+#[path = "cases/callbacks_api.rs"]
+mod callbacks_api;
+
 #[path = "cases/ws_events.rs"]
 mod ws_events;
 

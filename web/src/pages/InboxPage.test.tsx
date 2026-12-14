@@ -14,6 +14,7 @@ vi.mock("../api/client", () => ({
       counts: vi.fn(),
       done: vi.fn(),
       snooze: vi.fn(),
+      decideCandidate: vi.fn(),
     },
     rooms: {
       retryInteraction: vi.fn(),
@@ -83,6 +84,43 @@ afterEach(() => {
 });
 
 describe("InboxPage", () => {
+  it("任务与工作流注意力显示新原因并跳转", async () => {
+    const review = item({
+      key: "task:10:review",
+      roomName: "任务房",
+      reason: "review",
+      taskId: 10,
+      runId: null,
+    });
+    const blocked = item({
+      key: "task:11:blocked",
+      roomName: "阻塞房",
+      reason: "blocked",
+      taskId: 11,
+      runId: null,
+    });
+    const waiting = item({
+      key: "workflow:20:waiting",
+      roomName: "工作流房",
+      reason: "question",
+      workflowRunId: 20,
+      runId: null,
+    });
+    renderPage(response([review, blocked, waiting]));
+
+    expect(await screen.findByText("任务房")).toBeTruthy();
+    expect(screen.getByText("待验收")).toBeTruthy();
+    expect(screen.getByText("已阻塞")).toBeTruthy();
+    expect(screen.getByText("待回答")).toBeTruthy();
+
+    const taskLink = within(rowFor("任务房")).getByText("打开任务").closest("a");
+    expect(taskLink?.getAttribute("href")).toBe("/tasks?taskId=10");
+    const flowLink = within(rowFor("工作流房"))
+      .getByText("打开工作流")
+      .closest("a");
+    expect(flowLink?.getAttribute("href")).toBe("/workflows");
+  });
+
   it("渲染四分区，默认展开需要你与进行中", async () => {
     const needs = item();
     const running = item({
@@ -253,7 +291,7 @@ describe("InboxPage", () => {
 
     expect(
       await screen.findByText(
-        "此设备为只读权限：完成、稍后、重试与放弃不可用。",
+        "此设备为只读权限：完成、稍后、重试、放弃与候选决策不可用。",
       ),
     ).toBeTruthy();
     const row = rowFor("房间 A");
@@ -305,6 +343,67 @@ describe("InboxPage", () => {
     ).toBe(true);
     expect(
       (within(row).getByText("放弃") as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it("来源候选显示标题摘要并接受或忽略", async () => {
+    const candidate = item({
+      key: "candidate:5",
+      roomName: "来源房",
+      reason: "candidate",
+      candidateId: 5,
+      runId: null,
+      agentId: null,
+      agentName: null,
+      title: "[#12] 登录崩溃",
+      summary: "上游仓库 · @alice · 复现步骤",
+    });
+    vi.mocked(api.inbox.list).mockResolvedValue(response([candidate]));
+    vi.mocked(api.inbox.decideCandidate).mockResolvedValue(
+      {} as never,
+    );
+    render(
+      <MemoryRouter>
+        <InboxPage />
+      </MemoryRouter>,
+    );
+
+    await screen.findByText("来源房");
+    const row = rowFor("来源房");
+    expect(within(row).getByText("[#12] 登录崩溃")).toBeTruthy();
+    expect(within(row).getByText(/@alice/)).toBeTruthy();
+    expect(within(row).queryByText("完成")).toBeNull();
+
+    fireEvent.click(within(row).getByText("接受"));
+    await waitFor(() =>
+      expect(api.inbox.decideCandidate).toHaveBeenCalledWith(5, "accept"),
+    );
+    fireEvent.click(within(row).getByText("忽略"));
+    await waitFor(() =>
+      expect(api.inbox.decideCandidate).toHaveBeenCalledWith(5, "ignore"),
+    );
+  });
+
+  it("只读设备禁用候选决策", async () => {
+    vi.mocked(deviceScope).mockReturnValue("read_only");
+    const candidate = item({
+      key: "candidate:6",
+      roomName: "来源房",
+      reason: "candidate",
+      candidateId: 6,
+      runId: null,
+      title: "[#13] 文档",
+      summary: "上游仓库",
+    });
+    renderPage(response([candidate]));
+
+    await screen.findByText("来源房");
+    const row = rowFor("来源房");
+    expect(
+      (within(row).getByText("接受") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (within(row).getByText("忽略") as HTMLButtonElement).disabled,
     ).toBe(true);
   });
 });

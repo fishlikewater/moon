@@ -5,12 +5,14 @@ use sqlx::SqlitePool;
 
 use crate::db::Db;
 use crate::domain::now_ms;
-use crate::domain::task::{Task, TaskEvent, TaskPlan, TaskPriority, TaskStatus};
+use crate::domain::task::{
+    Task, TaskEvent, TaskPlan, TaskPriority, TaskStatus, TaskSubscription,
+};
 use crate::error::{AppError, AppResult};
 
 const TASK_COLUMNS: &str = "id, room_id, title, description, status, priority, \
      assignee_agent_id, due_at, scheduled_at, plan_json, created_by_agent_id, created_at, updated_at, \
-     worktree_path, worktree_branch";
+     worktree_path, worktree_branch, source_kind, source_ref, source_actor, policy_version, rules";
 
 #[derive(Debug, Clone)]
 pub struct CreateTaskInput {
@@ -26,6 +28,11 @@ pub struct CreateTaskInput {
     pub created_by_agent_id: Option<i64>,
     /// `manual` / `moderator`；缺省时不写该字段，保持既有 created 事件结构。
     pub source: Option<String>,
+    pub source_kind: Option<String>,
+    pub source_ref: Option<String>,
+    pub source_actor: Option<String>,
+    pub policy_version: Option<String>,
+    pub rules: String,
 }
 
 /// 可编辑字段补丁：外层 `None` 表示不修改，内层 `None` 表示显式清空。
@@ -37,6 +44,7 @@ pub struct UpdateTaskFields {
     pub assignee_agent_id: Option<Option<i64>>,
     pub due_at: Option<Option<i64>>,
     pub scheduled_at: Option<Option<i64>>,
+    pub rules: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -96,8 +104,9 @@ impl TaskStore {
         let result = sqlx::query(
             "INSERT INTO tasks
                (room_id, title, description, status, priority, assignee_agent_id, due_at,
-                scheduled_at, plan_json, created_by_agent_id, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                scheduled_at, plan_json, created_by_agent_id, created_at, updated_at,
+                source_kind, source_ref, source_actor, policy_version, rules)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(input.room_id)
         .bind(&input.title)
@@ -111,6 +120,11 @@ impl TaskStore {
         .bind(input.created_by_agent_id)
         .bind(created_at)
         .bind(created_at)
+        .bind(&input.source_kind)
+        .bind(&input.source_ref)
+        .bind(&input.source_actor)
+        .bind(&input.policy_version)
+        .bind(&input.rules)
         .execute(&mut *tx)
         .await?;
         let task_id = result.last_insert_rowid();
@@ -142,6 +156,11 @@ impl TaskStore {
             updated_at: created_at,
             worktree_path: None,
             worktree_branch: None,
+            source_kind: input.source_kind,
+            source_ref: input.source_ref,
+            source_actor: input.source_actor,
+            policy_version: input.policy_version,
+            rules: input.rules,
         })
     }
 
@@ -163,6 +182,27 @@ impl TaskStore {
         .fetch_all(self.pool())
         .await?;
         rows.into_iter().map(map_task_row).collect()
+    }
+
+    /// 查找来源关联且未终止的任务；用于外部评论回流到执行器。
+    pub async fn find_open_by_source(
+        &self,
+        room_id: i64,
+        source_kind: &str,
+        source_ref: &str,
+    ) -> AppResult<Option<Task>> {
+        let row = sqlx::query_as::<_, TaskRow>(&format!(
+            "SELECT {TASK_COLUMNS} FROM tasks
+              WHERE room_id = ? AND source_kind = ? AND source_ref = ?
+                AND status NOT IN ('done', 'cancelled')
+              ORDER BY id DESC LIMIT 1"
+        ))
+        .bind(room_id)
+        .bind(source_kind)
+        .bind(source_ref)
+        .fetch_optional(self.pool())
+        .await?;
+        row.map(map_task_row).transpose()
     }
 
     /// 更新可编辑字段：读旧行 → 与旧值比较合并 → 单条 UPDATE → `updated` 事件。
@@ -243,6 +283,13 @@ impl TaskStore {
                 payload.insert("scheduledAt".to_string(), json!(value));
             }
         }
+        if let Some(value) = input.rules {
+            if value != task.rules {
+                task.rules = value;
+                changed.push("rules");
+                payload.insert("rules".to_string(), Value::String(task.rules.clone()));
+            }
+        }
 
         if changed.is_empty() {
             tx.rollback().await?;
@@ -252,7 +299,7 @@ impl TaskStore {
         task.updated_at = now_ms();
         sqlx::query(
             "UPDATE tasks SET title = ?, description = ?, priority = ?, assignee_agent_id = ?,
-                due_at = ?, scheduled_at = ?, updated_at = ? WHERE id = ?",
+                due_at = ?, scheduled_at = ?, rules = ?, updated_at = ? WHERE id = ?",
         )
         .bind(&task.title)
         .bind(&task.description)
@@ -260,6 +307,7 @@ impl TaskStore {
         .bind(task.assignee_agent_id)
         .bind(task.due_at)
         .bind(task.scheduled_at)
+        .bind(&task.rules)
         .bind(task.updated_at)
         .bind(id)
         .execute(&mut *tx)
@@ -276,6 +324,94 @@ impl TaskStore {
         .await?;
         tx.commit().await?;
         Ok(Some((task, true)))
+    }
+
+    /// 指定状态的任务（跨房间），按更新时间倒序；收件箱注意力派生使用。
+    pub async fn list_by_status(&self, status: TaskStatus) -> AppResult<Vec<Task>> {
+        let rows = sqlx::query_as::<_, TaskRow>(&format!(
+            "SELECT {TASK_COLUMNS} FROM tasks
+              WHERE status = ?
+              ORDER BY updated_at DESC, id DESC LIMIT 200"
+        ))
+        .bind(status.as_str())
+        .fetch_all(self.pool())
+        .await?;
+        rows.into_iter().map(map_task_row).collect()
+    }
+
+    /// 绑定任务到话题；重复绑定幂等。
+    pub async fn subscribe_thread(
+        &self,
+        task_id: i64,
+        thread_root_id: i64,
+    ) -> AppResult<TaskSubscription> {
+        let created_at = now_ms();
+        sqlx::query(
+            "INSERT INTO task_thread_subscriptions (task_id, thread_root_id, created_at)
+             VALUES (?, ?, ?)
+             ON CONFLICT(task_id, thread_root_id) DO NOTHING",
+        )
+        .bind(task_id)
+        .bind(thread_root_id)
+        .bind(created_at)
+        .execute(self.pool())
+        .await?;
+        let row = sqlx::query_as::<_, SubscriptionRow>(
+            "SELECT id, task_id, thread_root_id, created_at
+               FROM task_thread_subscriptions
+              WHERE task_id = ? AND thread_root_id = ?",
+        )
+        .bind(task_id)
+        .bind(thread_root_id)
+        .fetch_one(self.pool())
+        .await?;
+        Ok(row.into())
+    }
+
+    /// 解绑话题；返回是否确有绑定被删除。
+    pub async fn unsubscribe_thread(
+        &self,
+        task_id: i64,
+        thread_root_id: i64,
+    ) -> AppResult<bool> {
+        let result = sqlx::query(
+            "DELETE FROM task_thread_subscriptions
+              WHERE task_id = ? AND thread_root_id = ?",
+        )
+        .bind(task_id)
+        .bind(thread_root_id)
+        .execute(self.pool())
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    pub async fn list_subscriptions(&self, task_id: i64) -> AppResult<Vec<TaskSubscription>> {
+        let rows = sqlx::query_as::<_, SubscriptionRow>(
+            "SELECT id, task_id, thread_root_id, created_at
+               FROM task_thread_subscriptions
+              WHERE task_id = ?
+              ORDER BY id",
+        )
+        .bind(task_id)
+        .fetch_all(self.pool())
+        .await?;
+        Ok(rows.into_iter().map(TaskSubscription::from).collect())
+    }
+
+    pub async fn subscriptions_for_thread(
+        &self,
+        thread_root_id: i64,
+    ) -> AppResult<Vec<TaskSubscription>> {
+        let rows = sqlx::query_as::<_, SubscriptionRow>(
+            "SELECT id, task_id, thread_root_id, created_at
+               FROM task_thread_subscriptions
+              WHERE thread_root_id = ?
+              ORDER BY id",
+        )
+        .bind(thread_root_id)
+        .fetch_all(self.pool())
+        .await?;
+        Ok(rows.into_iter().map(TaskSubscription::from).collect())
     }
 
     /// 到期待启动的任务：仅 backlog 且定时时间已到，按定时与 id 升序。
@@ -437,6 +573,30 @@ struct TaskRow {
     updated_at: i64,
     worktree_path: Option<String>,
     worktree_branch: Option<String>,
+    source_kind: Option<String>,
+    source_ref: Option<String>,
+    source_actor: Option<String>,
+    policy_version: Option<String>,
+    rules: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct SubscriptionRow {
+    id: i64,
+    task_id: i64,
+    thread_root_id: i64,
+    created_at: i64,
+}
+
+impl From<SubscriptionRow> for TaskSubscription {
+    fn from(row: SubscriptionRow) -> Self {
+        Self {
+            id: row.id,
+            task_id: row.task_id,
+            thread_root_id: row.thread_root_id,
+            created_at: row.created_at,
+        }
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -478,6 +638,11 @@ fn map_task_row(row: TaskRow) -> AppResult<Task> {
         created_by_agent_id: row.created_by_agent_id,
         worktree_path: row.worktree_path,
         worktree_branch: row.worktree_branch,
+        source_kind: row.source_kind,
+        source_ref: row.source_ref,
+        source_actor: row.source_actor,
+        policy_version: row.policy_version,
+        rules: row.rules,
         created_at: row.created_at,
         updated_at: row.updated_at,
     })

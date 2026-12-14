@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 use serde_json::{json, Value};
 use tokio::runtime::Handle;
@@ -16,6 +16,7 @@ use crate::domain::workflow::{
     WorkflowStep, WorkflowStepKind, WorkflowStepStatus,
 };
 use crate::error::{AppError, AppResult};
+use crate::services::callbacks::CallbackService;
 use crate::services::chat::{ChatService, RunAgentOptions};
 use crate::services::parse_id_label;
 use crate::services::workflow_runtime::{
@@ -38,6 +39,8 @@ pub struct WorkflowService {
     active: Mutex<HashSet<i64>>,
     /// 运行中的协作式取消标志。
     cancels: Mutex<HashMap<i64, Arc<AtomicBool>>>,
+    /// 终态回调服务；装配后注入，未注入时只落库不投递。
+    callbacks: RwLock<Option<Arc<CallbackService>>>,
 }
 
 impl WorkflowService {
@@ -56,6 +59,36 @@ impl WorkflowService {
             rooms,
             active: Mutex::new(HashSet::new()),
             cancels: Mutex::new(HashMap::new()),
+            callbacks: RwLock::new(None),
+        }
+    }
+
+    pub fn set_callback_service(&self, callbacks: Arc<CallbackService>) {
+        let mut current = self
+            .callbacks
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
+        *current = Some(callbacks);
+    }
+
+    /// 终态回调入队；失败只告警，不影响运行终态。
+    async fn notify_terminal(&self, run_id: i64) {
+        let callbacks = self
+            .callbacks
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        let Some(callbacks) = callbacks else {
+            return;
+        };
+        match self.store.get_run(run_id).await {
+            Ok(Some(run)) if run.status.is_terminal() => {
+                if let Err(error) = callbacks.enqueue_workflow(&run).await {
+                    tracing::warn!(run_id, %error, "工作流终态回调入队失败");
+                }
+            }
+            Ok(_) => {}
+            Err(error) => tracing::warn!(run_id, %error, "读取工作流终态失败"),
         }
     }
 
@@ -71,7 +104,7 @@ impl WorkflowService {
         payload: Value,
     ) -> AppResult<WorkflowRun> {
         let script = self.runtime.load(name, None).await?;
-        self.start_script(script, raw_room_id, payload).await
+        self.start_script(script, raw_room_id, payload, None).await
     }
 
     /// 按指定版本启动；触发器用它固定创建时的脚本版本。
@@ -82,8 +115,34 @@ impl WorkflowService {
         raw_room_id: &str,
         payload: Value,
     ) -> AppResult<WorkflowRun> {
+        self.start_version_scoped(name, version, raw_room_id, payload, None)
+            .await
+    }
+
+    /// 触发器启动：记录 trigger_id，终态可回调该触发器配置的地址。
+    pub async fn start_version_from_trigger(
+        self: &Arc<Self>,
+        name: &str,
+        version: i64,
+        raw_room_id: &str,
+        payload: Value,
+        trigger_id: i64,
+    ) -> AppResult<WorkflowRun> {
+        self.start_version_scoped(name, version, raw_room_id, payload, Some(trigger_id))
+            .await
+    }
+
+    async fn start_version_scoped(
+        self: &Arc<Self>,
+        name: &str,
+        version: i64,
+        raw_room_id: &str,
+        payload: Value,
+        trigger_id: Option<i64>,
+    ) -> AppResult<WorkflowRun> {
         let script = self.runtime.load(name, Some(version)).await?;
-        self.start_script(script, raw_room_id, payload).await
+        self.start_script(script, raw_room_id, payload, trigger_id)
+            .await
     }
 
     /// 解析脚本供触发器创建时校验版本，不创建运行。
@@ -100,6 +159,7 @@ impl WorkflowService {
         script: LoadedScript,
         raw_room_id: &str,
         payload: Value,
+        trigger_id: Option<i64>,
     ) -> AppResult<WorkflowRun> {
         let room_id = parse_id_label(raw_room_id, "房间")?;
         if self.rooms.get_by_id(room_id).await?.is_none() {
@@ -113,6 +173,7 @@ impl WorkflowService {
                 script_hash: &script.script_hash,
                 room_id,
                 payload: &payload,
+                trigger_id,
             })
             .await?;
         self.spawn_execution(run.clone(), script);
@@ -297,6 +358,7 @@ impl WorkflowService {
             self.store
                 .fail_waiting_steps(id, "运行已取消")
                 .await?;
+            self.notify_terminal(id).await;
         } else {
             // 先取出标志并释放锁，避免锁跨越 await。
             let flag = self
@@ -316,6 +378,7 @@ impl WorkflowService {
                     {
                         return Err(AppError::constraint("运行状态已变化，无法取消"));
                     }
+                    self.notify_terminal(id).await;
                 }
             }
         }
@@ -436,6 +499,8 @@ impl WorkflowService {
         };
         if let Err(error) = result {
             tracing::error!(run_id = run.id, %error, "写入工作流运行终态失败");
+        } else {
+            self.notify_terminal(run.id).await;
         }
     }
 

@@ -27,19 +27,37 @@ impl ChatService {
         if status == AgentStatus::Paused {
             return Err(AppError::constraint("智能体已暂停，暂不接受新运行"));
         }
+        // 执行器运行使用任务作用域会话，指令自带任务上下文，强制跳过房间历史。
+        let mut effective_options = options.clone();
+        if effective_options.executor_task_id.is_some() {
+            effective_options.skip_room_context = true;
+        }
+        let options = &effective_options;
         let room = self.require_room(room_id).await?;
 
         // 复用会话时 harness 侧已持有对话上下文，只补它尚未看过的房间增量；
         // 首次复用（尚无 harness 会话 ID）先注入一次最近历史作为 bootstrap。
-        // 话题运行使用独立会话键与独立历史窗口。
+        // 话题运行使用独立会话键与独立历史窗口；任务执行器运行任务维度优先。
         let run_session = match &self.session_service {
-            Some(service) => match options.thread_root_id {
-                Some(root_id) => {
+            Some(service) => match options.executor_task_id {
+                Some(executor_task_id) => {
                     service
-                        .resolve_thread_run_session(room_id, agent, root_id)
+                        .resolve_executor_run_session(
+                            room_id,
+                            agent,
+                            options.thread_root_id,
+                            executor_task_id,
+                        )
                         .await?
                 }
-                None => service.resolve_run_session(room_id, agent).await?,
+                None => match options.thread_root_id {
+                    Some(root_id) => {
+                        service
+                            .resolve_thread_run_session(room_id, agent, root_id)
+                            .await?
+                    }
+                    None => service.resolve_run_session(room_id, agent).await?,
+                },
             },
             None => None,
         };
@@ -155,6 +173,15 @@ impl ChatService {
             })
             .await?;
         let (cancel_flag, _cancel_guard) = self.begin_cancel(run.id);
+        // 任务运行注入 Moon 控制面环境：执行器可用 MOON_CLI report/ask。
+        let moon = task_id.map(|task_id| crate::domain::run_event::MoonRunContext {
+            run_id: run.id,
+            room_id,
+            task_id: Some(task_id),
+            cli_path: self.cli_path.clone(),
+            data_dir: self.data_dir.to_string_lossy().into_owned(),
+            api_base: crate::cli::endpoint_base_url(&self.data_dir),
+        });
         let placeholder = self
             .messages
             .append(AppendMessageInput {
@@ -304,6 +331,7 @@ impl ChatService {
                         system_prompt_delivered,
                         permission_mode: Some(room.permission_mode),
                         timeout: self.settings.run_timeout().await?,
+                        moon: moon.clone(),
                     };
                     let interactions = self.interactions.begin(room_id, run.id);
                     let broker: Arc<dyn crate::domain::interaction::InteractionBroker> =

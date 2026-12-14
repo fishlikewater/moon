@@ -334,7 +334,11 @@ impl OrchestratorEngine {
                                     member,
                                     &instruction,
                                     task_id,
-                                    RunAgentOptions::default(),
+                                    RunAgentOptions {
+                                        // 任务执行器使用任务作用域会话，且指令自带上下文。
+                                        executor_task_id: Some(task_id),
+                                        ..RunAgentOptions::default()
+                                    },
                                 )
                                 .await?;
                             if run.status != crate::domain::run::RunStatus::Succeeded {

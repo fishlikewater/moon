@@ -798,6 +798,44 @@ mod tests {
         );
         assert!(!extraction.text.contains("moon-delegation"));
     }
+
+    #[test]
+    fn moderator_instruction_includes_task_rules_when_present() {
+        let room = room(|_| {});
+        let members = vec![
+            agent(1, "主持人", Some(BuiltinAgentRole::Moderator)),
+            agent(2, "成员", None),
+        ];
+        let mut task = crate::domain::task::Task {
+            id: 7,
+            room_id: room.id,
+            title: "实现登录".to_string(),
+            description: "补齐登录页".to_string(),
+            status: crate::domain::task::TaskStatus::InProgress,
+            priority: crate::domain::task::TaskPriority::Normal,
+            assignee_agent_id: None,
+            due_at: None,
+            scheduled_at: None,
+            plan: None,
+            created_by_agent_id: None,
+            created_at: 1,
+            updated_at: 1,
+            worktree_path: None,
+            worktree_branch: None,
+            source_kind: None,
+            source_ref: None,
+            source_actor: None,
+            policy_version: None,
+            rules: "禁止直接改主分支".to_string(),
+        };
+        let instruction = build_moderator_instruction(&task, &room, &members, &[], 1, 5);
+        assert!(instruction.contains("任务规则："));
+        assert!(instruction.contains("禁止直接改主分支"));
+
+        task.rules = "   ".to_string();
+        let instruction = build_moderator_instruction(&task, &room, &members, &[], 1, 5);
+        assert!(!instruction.contains("任务规则："));
+    }
 }
 
 // ===== 编排主持人的结构化计划协议 =====
@@ -1100,6 +1138,11 @@ pub fn build_moderator_instruction(
         format!("任务描述：{description}"),
         String::new(),
     ];
+    if !task.rules.trim().is_empty() {
+        lines.push("任务规则：".to_string());
+        lines.push(task.rules.trim().to_string());
+        lines.push(String::new());
+    }
     match &task.plan {
         None => lines.push(
             "任务未提供结构化计划：请先根据标题与描述明确可观察目标与验收标准，再拆分工作。"

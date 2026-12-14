@@ -12,6 +12,7 @@ export const ROOM_SETTINGS_SECTIONS = [
   { id: "orchestration", label: "编排" },
   { id: "permissions", label: "权限" },
   { id: "directories", label: "目录" },
+  { id: "sources", label: "来源" },
   { id: "archive", label: "归档" },
 ] as const;
 

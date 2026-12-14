@@ -55,6 +55,38 @@ pub enum RunEvent {
     Error(String),
 }
 
+/// 执行器运行注入给 harness 的 Moon 控制面环境。
+///
+/// 适配器只在 spawn 时把这些值变成环境变量；提示词与 CLI 都依赖它们
+/// 定位本机端点，不把令牌写入任何参数或日志。
+#[derive(Debug, Clone)]
+pub struct MoonRunContext {
+    pub run_id: i64,
+    pub room_id: i64,
+    pub task_id: Option<i64>,
+    /// 当前可执行文件路径（`moon`/`moon-server`）。
+    pub cli_path: String,
+    pub data_dir: String,
+    pub api_base: String,
+}
+
+impl MoonRunContext {
+    /// 适配器 spawn 前追加的环境变量。
+    pub fn env_pairs(&self) -> Vec<(&'static str, String)> {
+        let mut pairs = vec![
+            ("MOON_RUN_ID", self.run_id.to_string()),
+            ("MOON_ROOM_ID", self.room_id.to_string()),
+            ("MOON_CLI", self.cli_path.clone()),
+            ("MOON_DATA_DIR", self.data_dir.clone()),
+            ("MOON_API_BASE", self.api_base.clone()),
+        ];
+        if let Some(task_id) = self.task_id {
+            pairs.push(("MOON_TASK_ID", task_id.to_string()));
+        }
+        pairs
+    }
+}
+
 /// 一次 harness 运行的最小输入；适配器只做 I/O 转换。
 #[derive(Debug, Clone)]
 pub struct RunInput {
@@ -74,4 +106,6 @@ pub struct RunInput {
     pub permission_mode: Option<RoomPermissionMode>,
     /// 本次运行的总时长上限；None 表示不限制。
     pub timeout: Option<Duration>,
+    /// Moon 控制面环境；普通运行与无控制面的场景为 None。
+    pub moon: Option<MoonRunContext>,
 }

@@ -1,20 +1,24 @@
 //! 运行查询路由：最近运行列表、单次运行详情与人工审批应答。
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::domain::event::RoomEvent;
 use crate::domain::interaction::{
-    InteractionDecision, InteractionRecord, InteractionRequest, InteractionStatus,
+    InteractionDecision, InteractionKind, InteractionOption, InteractionRecord,
+    InteractionRequest, InteractionStatus,
 };
-use crate::domain::run::{AgentRun, RunChanges, RunDetailResponse};
+use crate::domain::now_ms;
+use crate::domain::run::{AgentRun, RunChanges, RunDetailResponse, RunStatus};
 use crate::error::{AppError, AppResult};
 use crate::routes::parse_json_body;
 use crate::services::chat::RunAgentOptions;
@@ -27,10 +31,22 @@ use crate::AppState;
 const RETRY_START_TIMEOUT_MS: u64 = 10_000;
 const RETRY_POLL_INTERVAL_MS: u64 = 20;
 
+/// `moon ask` 等待时长边界（秒）。
+const QUESTION_TIMEOUT_MIN_SECS: i64 = 60;
+const QUESTION_TIMEOUT_MAX_SECS: i64 = 3600;
+const QUESTION_TIMEOUT_DEFAULT_SECS: i64 = 300;
+const QUESTION_MAX_OPTIONS: usize = 20;
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/rooms/{id}/runs", get(list_runs))
         .route("/api/runs/active", get(list_active_runs))
+        .route("/api/runs/{run_id}/report", post(submit_run_report))
+        .route("/api/runs/{run_id}/questions", post(create_question))
+        .route(
+            "/api/runs/{run_id}/questions/{request_id}",
+            get(get_question),
+        )
         .route("/api/rooms/{id}/runs/{run_id}", get(get_run_detail))
         .route(
             "/api/rooms/{id}/runs/{run_id}/interactions",
@@ -82,6 +98,136 @@ async fn list_runs(
 /// 所有运行中的运行；只读，按 id 升序。
 async fn list_active_runs(State(state): State<AppState>) -> AppResult<Json<Vec<AgentRun>>> {
     Ok(Json(state.chat.list_active_runs().await?))
+}
+
+/// 执行器汇报当前状态；task 关联运行会联动任务状态。
+async fn submit_run_report(
+    State(state): State<AppState>,
+    Path(run_id): Path<String>,
+    body: Bytes,
+) -> AppResult<Json<Value>> {
+    let report = state
+        .run_report_service
+        .report(&run_id, parse_json_body(&body)?)
+        .await?;
+    Ok(Json(json!(report)))
+}
+
+/// `moon ask` 创建的外部提问；写入持久化交互并由收件箱与房间卡片展示。
+async fn create_question(
+    State(state): State<AppState>,
+    Path(run_id): Path<String>,
+    body: Bytes,
+) -> AppResult<Json<Value>> {
+    let run_id = parse_id(&run_id)?;
+    let run = RunStore::new(state.db.clone())
+        .get_by_id(run_id)
+        .await?
+        .ok_or_else(|| AppError::not_found(format!("运行不存在：{run_id}")))?;
+    if run.status != RunStatus::Running {
+        return Err(AppError::constraint("运行已结束，不能再提问"));
+    }
+    let body = require_body(parse_json_body(&body)?)?;
+    let question = require_non_empty_string(body.get("question"), "question")?;
+    let options = parse_question_options(body.get("options"))?;
+    let timeout_secs = parse_question_timeout(body.get("timeoutSecs"))?;
+    let request = InteractionRequest {
+        id: next_question_id(),
+        kind: InteractionKind::Question,
+        title: question,
+        detail: None,
+        options,
+        expires_at: now_ms() + timeout_secs * 1000,
+    };
+    state
+        .interactions
+        .create_question(run.room_id, run_id, request.clone())
+        .await?;
+    state.ws_hub.broadcast(
+        run.room_id,
+        &RoomEvent::InteractionRequested {
+            room_id: run.room_id,
+            run_id,
+            request: request.clone(),
+        },
+    );
+    Ok(Json(json!({
+        "id": request.id,
+        "runId": run_id,
+        "status": InteractionStatus::Pending.as_str(),
+        "expiresAt": request.expires_at,
+        "options": request.options,
+    })))
+}
+
+/// 读取提问状态与答案；pending 且过期时惰性标记 expired。
+async fn get_question(
+    State(state): State<AppState>,
+    Path((run_id, request_id)): Path<(String, String)>,
+) -> AppResult<Json<InteractionRecord>> {
+    let run_id = parse_id(&run_id)?;
+    let run = RunStore::new(state.db.clone())
+        .get_by_id(run_id)
+        .await?
+        .ok_or_else(|| AppError::not_found(format!("运行不存在：{run_id}")))?;
+    state
+        .interactions
+        .question(run.room_id, run_id, &request_id)
+        .await?
+        .map(Json)
+        .ok_or_else(|| AppError::not_found(format!("提问不存在：{request_id}")))
+}
+
+fn parse_question_options(value: Option<&Value>) -> AppResult<Vec<InteractionOption>> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let items = value
+        .as_array()
+        .ok_or_else(|| AppError::validation("options 必须是字符串数组"))?;
+    if items.len() > QUESTION_MAX_OPTIONS {
+        return Err(AppError::validation(format!(
+            "options 最多 {QUESTION_MAX_OPTIONS} 个"
+        )));
+    }
+    let mut options = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let label = item
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .ok_or_else(|| AppError::validation("options 必须是非空字符串数组"))?;
+        options.push(InteractionOption {
+            id: format!("option-{}", index + 1),
+            label: label.to_string(),
+            description: None,
+            kind: "option".to_string(),
+        });
+    }
+    Ok(options)
+}
+
+fn parse_question_timeout(value: Option<&Value>) -> AppResult<i64> {
+    let Some(value) = value else {
+        return Ok(QUESTION_TIMEOUT_DEFAULT_SECS);
+    };
+    let secs = value
+        .as_i64()
+        .ok_or_else(|| AppError::validation("timeoutSecs 必须是整数秒"))?;
+    Ok(secs.clamp(QUESTION_TIMEOUT_MIN_SECS, QUESTION_TIMEOUT_MAX_SECS))
+}
+
+fn next_question_id() -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.subsec_nanos() as u64)
+        .unwrap_or(0);
+    let value = nanos
+        ^ COUNTER
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    format!("q-{value:016x}")
 }
 
 async fn get_run_detail(
@@ -177,6 +323,10 @@ async fn resolve_interaction(
             body.get("optionId"),
             "optionId",
         )?),
+        "answer" => InteractionDecision::Answered {
+            text: require_non_empty_string(body.get("text"), "text")?,
+        },
+        "decline" => InteractionDecision::Declined,
         "cancel" => InteractionDecision::Cancelled,
         other => {
             return Err(AppError::validation(format!(
@@ -188,6 +338,17 @@ async fn resolve_interaction(
         .interactions
         .resolve(room_id, run_id, &interaction_id, decision.clone())
         .await?;
+    // 外部提问没有运行事件循环，服务端补发结果事件让卡片立即移除；
+    // 适配器审批的同一事件由运行流再发一次，客户端按 id 幂等处理。
+    state.ws_hub.broadcast(
+        room_id,
+        &RoomEvent::InteractionResolved {
+            room_id,
+            run_id,
+            interaction_id: interaction_id.clone(),
+            decision: decision.clone(),
+        },
+    );
     Ok(Json(json!({
         "resolved": true,
         "interactionId": interaction_id,

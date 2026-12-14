@@ -11,6 +11,23 @@ vi.mock("../../components/MarkdownContent", () => ({
   ),
 }));
 
+vi.mock("../../api/client", () => ({
+  api: {
+    tasks: {
+      list: vi.fn(async () => []),
+      threadSubscriptions: vi.fn(async () => []),
+      subscribeThread: vi.fn(),
+      unsubscribeThread: vi.fn(),
+    },
+  },
+  errorMessage: (cause: unknown) =>
+    cause instanceof Error ? cause.message : String(cause),
+}));
+
+vi.mock("../../runtime", () => ({
+  deviceScope: vi.fn(() => null),
+}));
+
 const NAMES = new Map([[2, "小助手"]]);
 
 function message(overrides: Partial<Message> = {}): Message {

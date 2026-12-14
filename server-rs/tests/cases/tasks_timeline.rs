@@ -108,7 +108,7 @@ async fn transition_follows_state_machine_and_rejects_illegal_moves() {
     let illegal = patch(
         &app,
         &format!("/api/tasks/{task_id}/status"),
-        json!({ "status": "in_progress" }),
+        json!({ "status": "review" }),
     )
     .await;
     assert_eq!(illegal.status, StatusCode::CONFLICT);
@@ -125,6 +125,16 @@ async fn transition_follows_state_machine_and_rejects_illegal_moves() {
 
     let listed = get(&app, &format!("/api/rooms/{room_id}/tasks")).await;
     assert_eq!(listed.body[0]["status"], "done");
+
+    // 已完成任务可被人的新消息重开；只有 done→in_progress 是合法出口。
+    let reopened = patch(
+        &app,
+        &format!("/api/tasks/{task_id}/status"),
+        json!({ "status": "in_progress" }),
+    )
+    .await;
+    assert_eq!(reopened.status, StatusCode::OK, "{:?}", reopened.body);
+    assert_eq!(reopened.body["status"], "in_progress");
 
     let bad_status = patch(
         &app,

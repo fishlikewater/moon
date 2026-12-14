@@ -514,6 +514,8 @@ export interface AppSettings {
   notifyNeedsYou: boolean;
   /** 是否同时发送桌面系统通知。 */
   notifyDesktopEnabled: boolean;
+  /** 服务重启后是否自动续跑被中断的编排任务。 */
+  autoResumeTasks: boolean;
 }
 
 /** 通知类型；前端按类型开关过滤。 */
@@ -613,7 +615,15 @@ export interface RoomOverview {
 }
 
 /** 收件箱原因；服务端派生，前端不推断。 */
-export type InboxReason = "approval" | "question" | "failed" | "running" | "unread";
+export type InboxReason =
+  | "approval"
+  | "question"
+  | "failed"
+  | "running"
+  | "unread"
+  | "review"
+  | "blocked"
+  | "candidate";
 
 /** 收件箱分区：「现在该谁动」。 */
 export type InboxSection = "needs_you" | "running" | "snoozed" | "done";
@@ -641,6 +651,16 @@ export interface InboxItem {
   interactionId: number | null;
   interactionStatus: InboxInteractionStatus | null;
   runId: number | null;
+  /** 任务验收/阻塞项的关联任务 */
+  taskId?: number;
+  /** 工作流等待/暂停/失败项的关联运行 */
+  workflowRunId?: number;
+  /** 来源候选项的关联候选 */
+  candidateId?: number;
+  /** 候选标题；仅来源候选携带 */
+  title?: string;
+  /** 候选摘要；仅来源候选携带 */
+  summary?: string;
   snoozedUntil: number | null;
 }
 
@@ -1085,6 +1105,12 @@ export type RoomEvent =
       request: InteractionRequest;
     }
   | {
+      /** 执行器提交了结构化汇报；任务卡片按最新一条展示 */
+      type: "run_report";
+      roomId: number;
+      report: RunReport;
+    }
+  | {
       /** 审批已出结果（人工选择、自动策略、超时或取消） */
       type: "interaction_resolved";
       roomId: number;
@@ -1130,6 +1156,7 @@ export interface InteractionRequest {
 /** 用户或自动策略给出的审批结果。 */
 export type InteractionDecision =
   | { type: "selected"; optionId: string }
+  | { type: "answered"; text: string }
   | { type: "cancelled" }
   | { type: "declined" };
 
@@ -1150,6 +1177,8 @@ export interface InteractionRecord {
   status: InteractionStatus;
   createdAt: number;
   resolvedAt: number | null;
+  /** 终态决策；外部提问（moon ask）用它回传答案 */
+  decision?: InteractionDecision;
 }
 
 /** 客户端持有的实时水位：`seq` 只在同一个 `epoch`（服务端进程）内可比。 */
@@ -1231,6 +1260,98 @@ export interface Task {
   worktreePath: string | null;
   /** 任务专属分支（`moon/task-<id>`）；与 worktreePath 同时有值。 */
   worktreeBranch: string | null;
+  /** 来源类型（如 github）；手工任务为 null。 */
+  sourceKind: string | null;
+  /** 来源内稳定引用（如 issue:12）。 */
+  sourceRef: string | null;
+  /** 来源触发者（如 GitHub 登录名）。 */
+  sourceActor: string | null;
+  /** 创建时采用的确定性策略版本（SHA-256）。 */
+  policyVersion: string | null;
+  /** 任务规则文本；空串表示无额外规则。 */
+  rules: string;
+}
+
+/** 任务与话题的订阅绑定；话题内人类发言会交付给任务执行器。 */
+export interface TaskSubscription {
+  id: number;
+  taskId: number;
+  threadRootId: number;
+  createdAt: number;
+}
+
+/** 来源处理模式：关闭 / 仅观察（生成候选）/ 自动建任务。 */
+export type SourceMode = "off" | "observe" | "auto";
+
+/** 来源类型；v1 只有 GitHub 轮询。 */
+export type SourceKind = "github";
+
+/** GitHub 来源配置；响应里的 token 固定掩码为 `***`。 */
+export interface SourceConfig {
+  repo: string;
+  token: string;
+  pollSecs: number;
+  allowlist: string[];
+}
+
+/** 来源轮询状态；后端持久化，前端只读展示。 */
+export interface SourceState {
+  lastIssueCreatedAt?: number;
+  lastCommentCreatedAt?: number;
+  lastPolledAt?: number;
+  lastError?: string;
+}
+
+export interface Source {
+  id: number;
+  roomId: number;
+  kind: SourceKind;
+  name: string;
+  config: SourceConfig;
+  mode: SourceMode;
+  rulesText: string;
+  state: SourceState;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** 候选状态：待处理 / 已接受（已建任务）/ 已忽略。 */
+export type IntakeCandidateStatus = "pending" | "accepted" | "ignored";
+
+export interface IntakeCandidate {
+  id: number;
+  sourceId: number;
+  sourceName: string;
+  triggerId: number;
+  roomId: number;
+  status: IntakeCandidateStatus;
+  taskId: number | null;
+  title: string;
+  summary: string;
+  createdAt: number;
+  decidedAt: number | null;
+}
+
+/** `POST /api/sources/{id}/poll` 的本轮统计。 */
+export interface SourcePollReport {
+  issues: number;
+  comments: number;
+  candidates: number;
+  tasks: number;
+  delivered: number;
+  ignored: number;
+  rateLimited: boolean;
+  error?: string;
+}
+
+export interface SourcePollResponse {
+  source: Source;
+  report: SourcePollReport;
+}
+
+export interface SourceCandidateDecision {
+  candidate: IntakeCandidate;
+  task: Task | null;
 }
 
 /** 任务 worktree 状态；`exists=false` 表示未创建或已清理。 */
@@ -1254,6 +1375,26 @@ export interface TaskEvent {
 }
 
 export type RunStatus = "running" | "succeeded" | "failed" | "interrupted";
+
+/** 执行器结构化汇报状态；`ready` 表示可验收，`dropped` 表示放弃。 */
+export type RunReportState =
+  | "progress"
+  | "waiting"
+  | "ready"
+  | "blocked"
+  | "failed"
+  | "dropped";
+
+/** 一次执行器汇报；只追加，最新一条为准。 */
+export interface RunReport {
+  id: number;
+  runId: number;
+  taskId: number | null;
+  state: RunReportState;
+  summary: string;
+  detail: unknown | null;
+  createdAt: number;
+}
 
 /** 运行失败分类；由服务端根据错误码与错误文本推断。 */
 export type RunFailureKind =
@@ -1675,6 +1816,8 @@ export interface WorkflowRun {
   createdAt: number;
   updatedAt: number;
   endedAt: number | null;
+  /** 由工作流触发器启动时关联的触发器 id。 */
+  triggerId: number | null;
 }
 
 /** `GET /api/workflows/runs/:id` 响应。 */
@@ -1693,12 +1836,15 @@ export interface WorkflowTrigger {
   name: string;
   createdAt: number;
   lastTriggeredAt: number | null;
+  /** 终态回调地址；未配置为 null。签名密钥不回显。 */
+  callbackUrl: string | null;
 }
 
-/** 创建触发器结果；明文 token 只在此响应出现一次。 */
+/** 创建触发器结果；明文 token 与回调签名密钥只在此响应出现一次。 */
 export interface WorkflowTriggerCreated {
   trigger: WorkflowTrigger;
   token: string;
+  callbackSecret?: string;
 }
 
 /** 创建触发器请求体。 */
@@ -1706,6 +1852,25 @@ export interface WorkflowTriggerCreateInput {
   name: string;
   workflowName: string;
   version?: number;
+  callbackUrl?: string;
+}
+
+/** 终态回调投递记录；签名密钥字段不会出现在响应里。 */
+export interface CallbackDelivery {
+  id: number;
+  roomId: number;
+  hookKind: "webhook" | "workflow_trigger";
+  hookId: number;
+  targetKind: "task" | "workflow_run";
+  targetId: number;
+  url: string;
+  payload: unknown;
+  status: "pending" | "sent" | "failed";
+  attempts: number;
+  nextAt: number;
+  lastError: string | null;
+  createdAt: number;
+  updatedAt: number;
 }
 
 /** 搜索范围；缺省 all 返回三类分组。 */

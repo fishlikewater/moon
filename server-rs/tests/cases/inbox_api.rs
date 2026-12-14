@@ -279,3 +279,70 @@ async fn terminal_interactions_land_in_done() {
     assert_eq!(item["interactionStatus"], "expired");
     assert_eq!(response.body["counts"]["done"], 1);
 }
+
+#[tokio::test]
+async fn derives_task_and_workflow_attention() {
+    let app = setup().await;
+    let (room_id, _agent_id) = create_room_with_agent(&app, "注意力").await;
+
+    sqlx::query(
+        "INSERT INTO tasks (id, room_id, title, status, created_at, updated_at)
+         VALUES (101, ?, '待验收任务', 'review', 100, 101),
+                (102, ?, '阻塞任务', 'blocked', 102, 103)",
+    )
+    .bind(room_id)
+    .bind(room_id)
+    .execute(app.state.db.pool())
+    .await
+    .expect("insert tasks");
+
+    sqlx::query(
+        "INSERT INTO workflow_runs
+           (id, name, version, script_hash, room_id, status, created_at, updated_at)
+         VALUES (201, '等待流', 1, 'hash', ?, 'paused', 200, 201),
+                (202, '失败流', 1, 'hash', ?, 'failed', 202, 203)",
+    )
+    .bind(room_id)
+    .bind(room_id)
+    .execute(app.state.db.pool())
+    .await
+    .expect("insert workflows");
+    sqlx::query(
+        "INSERT INTO workflow_steps (id, run_id, name, kind, status, started_at)
+         VALUES (301, 201, '确认', 'ask', 'waiting', 201)",
+    )
+    .execute(app.state.db.pool())
+    .await
+    .expect("insert waiting step");
+
+    let response = get(&app, "/api/inbox").await;
+    assert_eq!(response.status, StatusCode::OK);
+    let items = response.body["items"].as_array().unwrap();
+    let find = |key: &str| {
+        items
+            .iter()
+            .find(|item| item["key"] == key)
+            .unwrap_or_else(|| panic!("缺少收件箱项 {key}: {items:?}"))
+    };
+
+    let review = find("task:101:review");
+    assert_eq!(review["reason"], "review");
+    assert_eq!(review["section"], "needs_you");
+    assert_eq!(review["taskId"], 101);
+    assert_eq!(find("task:102:blocked")["reason"], "blocked");
+    assert_eq!(find("workflow:201:waiting")["reason"], "question");
+    assert_eq!(find("workflow:201:waiting")["workflowRunId"], 201);
+    assert_eq!(find("workflow:202:failed")["reason"], "failed");
+
+    let done = post(&app, "/api/inbox/task:101:review/done", json!({})).await;
+    assert_eq!(done.status, StatusCode::OK, "{:?}", done.body);
+    let after = get(&app, "/api/inbox").await;
+    assert!(
+        after.body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["key"] == "task:101:review" && item["section"] == "done"),
+        "完成任务只写收件箱覆盖状态"
+    );
+}

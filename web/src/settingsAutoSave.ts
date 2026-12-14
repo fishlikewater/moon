@@ -16,6 +16,7 @@ const IMMEDIATE_KEYS: ReadonlySet<keyof SettingsDraft> = new Set([
   "notifyRunFailed",
   "notifyNeedsYou",
   "notifyDesktopEnabled",
+  "autoResumeTasks",
 ]);
 
 /** 字段修改后到发起保存的延迟；0 表示立即。 */

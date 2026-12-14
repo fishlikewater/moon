@@ -67,9 +67,15 @@ import type {
   SearchResponse,
   SessionOverview,
   SkillContent,
+  Source,
+  SourceCandidateDecision,
+  SourceKind,
+  SourceMode,
+  SourcePollResponse,
   Task,
   TaskPriority,
   TaskStatus,
+  TaskSubscription,
   TaskTimelineResponse,
   ThreadMessages,
   UsageSummary,
@@ -195,16 +201,30 @@ export interface TaskCreateInput {
   dueAt?: number | null;
   /** 定时自动启动时间（epoch 毫秒）；仅 backlog 可设置。 */
   scheduledAt?: number | null;
+  /** 任务规则文本；最多 4000 字符。 */
+  rules?: string;
+}
+
+/** 来源创建/更新输入；更新时 token 留空表示保持原令牌。 */
+export interface SourceUpsertInput {
+  name?: string;
+  kind?: SourceKind;
+  repo?: string;
+  token?: string;
+  pollSecs?: number;
+  mode?: SourceMode;
+  allowlist?: string[];
+  rulesText?: string;
 }
 
 /** 任务可编辑字段补丁；省略的键保持不变，显式 null 清除可空字段。 */
-export interface TaskUpdateInput {
-  title?: string;
+export interface TaskUpdateInput {  title?: string;
   description?: string;
   priority?: TaskPriority;
   assigneeAgentId?: number | null;
   dueAt?: number | null;
   scheduledAt?: number | null;
+  rules?: string;
 }
 
 /** 房间级暂停开关状态；`paused` 为服务端当前值（幂等接口）。 */
@@ -588,6 +608,15 @@ export const api = {
         method: "POST",
         body: JSON.stringify({ until }),
       }),
+    /** 接受或忽略来源候选；接受会建任务并启动编排。 */
+    decideCandidate: (
+      candidateId: number,
+      action: "accept" | "ignore",
+    ): Promise<SourceCandidateDecision> =>
+      requestJson<SourceCandidateDecision>(
+        `/api/intake-candidates/${candidateId}/${action}`,
+        { method: "POST" },
+      ),
   },
   notifications: {
     /** 自 `since` 之后的运行结束、失败与待处理交互。 */
@@ -769,6 +798,28 @@ export const api = {
           `/api/rooms/${id}/skills/${encodeURIComponent(name)}`,
           { method: "DELETE" },
         ),
+    },
+    /** 外部来源：GitHub 轮询、候选与立即检查。 */
+    sources: {
+      list: (id: number): Promise<Source[]> =>
+        requestJson<Source[]>(`/api/rooms/${id}/sources`),
+      create: (id: number, input: SourceUpsertInput): Promise<Source> =>
+        requestJson<Source>(`/api/rooms/${id}/sources`, {
+          method: "POST",
+          body: JSON.stringify(input),
+        }),
+      update: (id: number, input: SourceUpsertInput): Promise<Source> =>
+        requestJson<Source>(`/api/sources/${id}`, {
+          method: "PATCH",
+          body: JSON.stringify(input),
+        }),
+      remove: (id: number): Promise<void> =>
+        requestJson<void>(`/api/sources/${id}`, { method: "DELETE" }),
+      /** 立即检查；返回最新来源与本轮统计。 */
+      poll: (id: number): Promise<SourcePollResponse> =>
+        requestJson<SourcePollResponse>(`/api/sources/${id}/poll`, {
+          method: "POST",
+        }),
     },
   },
   sessions: {
@@ -1136,6 +1187,35 @@ export const api = {
       requestJson<{ removed: boolean }>(`/api/tasks/${taskId}/worktree`, {
         method: "DELETE",
       }),
+    /** 任务已绑定的话题。 */
+    subscriptions: (taskId: number): Promise<TaskSubscription[]> =>
+      requestJson<TaskSubscription[]>(`/api/tasks/${taskId}/subscriptions`),
+    /** 绑定任务到话题；重复绑定幂等。 */
+    subscribeThread: (
+      taskId: number,
+      threadRootId: number,
+    ): Promise<TaskSubscription> =>
+      requestJson<TaskSubscription>(`/api/tasks/${taskId}/subscriptions`, {
+        method: "POST",
+        body: JSON.stringify({ threadRootId }),
+      }),
+    /** 解绑话题；返回是否确有绑定被删除。 */
+    unsubscribeThread: (
+      taskId: number,
+      threadRootId: number,
+    ): Promise<{ removed: boolean }> =>
+      requestJson<{ removed: boolean }>(
+        `/api/tasks/${taskId}/subscriptions/${threadRootId}`,
+        { method: "DELETE" },
+      ),
+    /** 某话题已订阅的任务绑定。 */
+    threadSubscriptions: (
+      roomId: number,
+      threadRootId: number,
+    ): Promise<TaskSubscription[]> =>
+      requestJson<TaskSubscription[]>(
+        `/api/rooms/${roomId}/task-subscriptions?threadRootId=${threadRootId}`,
+      ),
   },
   orchestration: {
     /** 读取房间级暂停状态；页面加载时用它水合，避免刷新后显示错误。 */

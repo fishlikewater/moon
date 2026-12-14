@@ -12,7 +12,7 @@ use crate::domain::now_ms;
 use crate::error::{AppError, AppResult};
 
 const INTERACTION_COLUMNS: &str =
-    "id, run_id, payload_json, status, created_at, resolved_at";
+    "id, run_id, payload_json, status, decision_json, created_at, resolved_at";
 
 /// 概览用的房间交互计数。
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -41,6 +41,7 @@ struct InteractionRow {
     run_id: i64,
     payload_json: String,
     status: String,
+    decision_json: Option<String>,
     created_at: i64,
     resolved_at: Option<i64>,
 }
@@ -49,6 +50,11 @@ fn map_row(row: InteractionRow) -> AppResult<crate::domain::interaction::Interac
     let status = InteractionStatus::parse(&row.status)
         .ok_or_else(|| AppError::internal(format!("未知交互状态：{}", row.status)))?;
     let request: InteractionRequest = serde_json::from_str(&row.payload_json)?;
+    let decision = row
+        .decision_json
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()?;
     Ok(crate::domain::interaction::InteractionRecord {
         id: row.id,
         run_id: row.run_id,
@@ -56,6 +62,7 @@ fn map_row(row: InteractionRow) -> AppResult<crate::domain::interaction::Interac
         status,
         created_at: row.created_at,
         resolved_at: row.resolved_at,
+        decision,
     })
 }
 
@@ -307,6 +314,54 @@ impl InteractionStore {
         .fetch_optional(self.pool())
         .await?;
         row.map(map_row).transpose()
+    }
+
+    /// 按运行与请求 id 读取；跨房间访问返回 `None`。
+    ///
+    /// 外部提问（`moon ask`）没有内存登记，只能按 `(room, run, request_id)`
+    /// 定位，供回答与轮询使用。
+    pub async fn get_by_request(
+        &self,
+        room_id: i64,
+        run_id: i64,
+        request_id: &str,
+    ) -> AppResult<Option<crate::domain::interaction::InteractionRecord>> {
+        let row = sqlx::query_as::<_, InteractionRow>(&format!(
+            "SELECT {INTERACTION_COLUMNS} FROM interactions
+              WHERE room_id = ? AND run_id = ? AND request_id = ?"
+        ))
+        .bind(room_id)
+        .bind(run_id)
+        .bind(request_id)
+        .fetch_optional(self.pool())
+        .await?;
+        row.map(map_row).transpose()
+    }
+
+    /// 按运行与请求 id 条件迁移 pending 行；先到者生效。
+    pub async fn resolve_pending_by_request(
+        &self,
+        room_id: i64,
+        run_id: i64,
+        request_id: &str,
+        status: InteractionStatus,
+        decision: Option<&InteractionDecision>,
+    ) -> AppResult<bool> {
+        let decision_json = decision.map(serde_json::to_string).transpose()?;
+        let result = sqlx::query(
+            "UPDATE interactions
+                SET status = ?, decision_json = ?, resolved_at = ?
+              WHERE room_id = ? AND run_id = ? AND request_id = ? AND status = 'pending'",
+        )
+        .bind(status.as_str())
+        .bind(decision_json)
+        .bind(now_ms())
+        .bind(room_id)
+        .bind(run_id)
+        .bind(request_id)
+        .execute(self.pool())
+        .await?;
+        Ok(result.rows_affected() > 0)
     }
 }
 

@@ -20,6 +20,7 @@ vi.mock("../api/client", () => ({
     tasks: {
       list: vi.fn(),
       activate: vi.fn(),
+      update: vi.fn(),
       timeline: vi.fn(),
       worktree: vi.fn(),
       mergeWorktree: vi.fn(),
@@ -64,6 +65,11 @@ function task(overrides: Partial<Task> = {}): Task {
     createdByAgentId: null,
     worktreePath: null,
     worktreeBranch: null,
+    sourceKind: null,
+    sourceRef: null,
+    sourceActor: null,
+    policyVersion: null,
+    rules: "",
     createdAt: 1,
     updatedAt: 1,
     ...overrides,
@@ -221,6 +227,36 @@ describe("TasksPage 右键菜单", () => {
     menu = await openRowMenu("整理发布清单", "tr");
     fireEvent.click(within(menu).getByRole("menuitem", { name: "启动编排" }));
     await waitFor(() => expect(api.tasks.activate).toHaveBeenCalledWith(21));
+  });
+
+  it("任务规则在详情展示并在编辑后随保存提交", async () => {
+    const target = task({ rules: "先写测试" });
+    vi.mocked(api.tasks.update).mockResolvedValue({
+      ...target,
+      rules: "禁止直接改主分支",
+    });
+    renderPage([target], "list");
+
+    let menu = await openRowMenu("整理发布清单", "tr");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "详情" }));
+    const detail = await screen.findByRole("dialog", { name: "任务详情" });
+    expect(within(detail).getByText("先写测试")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "关闭任务详情" }));
+
+    menu = await openRowMenu("整理发布清单", "tr");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "编辑" }));
+    const form = await screen.findByRole("dialog", { name: "编辑任务" });
+    const rules = within(form).getByLabelText(/任务规则（可选）/);
+    expect((rules as HTMLTextAreaElement).value).toBe("先写测试");
+    fireEvent.change(rules, { target: { value: "禁止直接改主分支" } });
+    fireEvent.click(within(form).getByRole("button", { name: "保存修改" }));
+
+    await waitFor(() =>
+      expect(api.tasks.update).toHaveBeenCalledWith(
+        21,
+        expect.objectContaining({ rules: "禁止直接改主分支" }),
+      ),
+    );
   });
 
   it("?taskId= 在加载后选中任务并清理参数", async () => {

@@ -8,7 +8,7 @@ use crate::domain::collaboration::CollaborationBatch;
 use crate::domain::discussion::Discussion;
 use crate::domain::interaction::{InteractionDecision, InteractionRequest};
 use crate::domain::message::{Message, MessageReaction};
-use crate::domain::run::RunActivity;
+use crate::domain::run::{RunActivity, RunReport};
 use crate::domain::suggestion::RoomSuggestion;
 use crate::domain::task::Task;
 
@@ -68,6 +68,11 @@ pub enum RoomEvent {
         room_id: i64,
         run_id: i64,
         request: InteractionRequest,
+    },
+    /// 执行器提交了一次结构化汇报；任务卡片按最新一条展示。
+    RunReport {
+        room_id: i64,
+        report: RunReport,
     },
     /// 审批已出结果（人工选择、自动策略、超时或取消）。
     InteractionResolved {

@@ -13,9 +13,9 @@ use crate::domain::workflow::{
     WorkflowTrigger, WorkflowTriggerCreated, WorkflowTriggerResult,
 };
 use crate::error::{AppError, AppResult};
+use crate::services::intake::{parse_delivery_id, RateLimiter};
 use crate::services::parse_id_label;
 use crate::services::remote_access::hash_token;
-use crate::services::webhooks::RateLimiter;
 use crate::services::workflows::WorkflowService;
 use crate::store::rooms::RoomStore;
 use crate::store::workflow_triggers::{TriggerDeliveryClaim, WorkflowTriggerStore};
@@ -95,6 +95,12 @@ impl WorkflowTriggerService {
             .resolve_script(workflow_name, version)
             .await?;
         let token = random_hex(TRIGGER_TOKEN_BYTES)?;
+        let body_map = crate::services::require_body(body.clone())?;
+        let callback_url = crate::services::callbacks::parse_callback_url(&body_map)?;
+        let callback_secret = match callback_url {
+            Some(_) => Some(crate::services::callbacks::new_callback_secret()?),
+            None => None,
+        };
         let trigger = self
             .store
             .create(
@@ -103,9 +109,15 @@ impl WorkflowTriggerService {
                 room_id,
                 name,
                 &hash_token(&token),
+                callback_url.as_deref(),
+                callback_secret.as_deref(),
             )
             .await?;
-        Ok(WorkflowTriggerCreated { trigger, token })
+        Ok(WorkflowTriggerCreated {
+            trigger,
+            token,
+            callback_secret,
+        })
     }
 
     pub async fn list(&self, raw_room_id: &str) -> AppResult<Vec<WorkflowTrigger>> {
@@ -144,19 +156,16 @@ impl WorkflowTriggerService {
             return Err(AppError::too_many_requests("触发过于频繁，请稍后重试"));
         }
 
-        let delivery_id = match delivery.map(str::trim) {
-            Some("") => return Err(AppError::validation("X-Moon-Delivery 不能为空")),
-            Some(value) => Some(value),
-            None => None,
-        };
+        let delivery_id = parse_delivery_id(delivery)?;
         let Some(delivery_id) = delivery_id else {
             let run = self
                 .workflows
-                .start_version(
+                .start_version_from_trigger(
                     &trigger.workflow_name,
                     trigger.version,
                     &trigger.room_id.to_string(),
                     payload,
+                    trigger.id,
                 )
                 .await?;
             self.store.touch(trigger.id).await?;
@@ -186,11 +195,12 @@ impl WorkflowTriggerService {
 
         match self
             .workflows
-            .start_version(
+            .start_version_from_trigger(
                 &trigger.workflow_name,
                 trigger.version,
                 &trigger.room_id.to_string(),
                 payload,
+                trigger.id,
             )
             .await
         {

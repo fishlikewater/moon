@@ -11,7 +11,7 @@ use sqlx::{Row, SqlitePool, Transaction};
 
 use crate::error::AppResult;
 
-pub const LATEST_VERSION: i64 = 53;
+pub const LATEST_VERSION: i64 = 59;
 
 enum Step {
     /// 一段可包含多条语句的 DDL/DML。
@@ -647,7 +647,107 @@ const MIGRATIONS: &[Migration] = &[
         version: 53,
         steps: &[Step::Sql(V53_AGENT_MEMORY_ENTRIES)],
     },
+    Migration {
+        // v54：执行器任务作用域会话；同房间/智能体/话题/任务各自唯一。
+        version: 54,
+        steps: &[
+            Step::AddColumn {
+                table: "agent_sessions",
+                column: "executor_task_id",
+                definition: "INTEGER REFERENCES tasks(id) ON DELETE CASCADE",
+            },
+            Step::Sql(V54_EXECUTOR_SESSION_SCOPE),
+        ],
+    },
+    Migration {
+        // v55：运行控制面汇报；每次 report 追加一行，最新状态为准。
+        version: 55,
+        steps: &[Step::Sql(V55_RUN_REPORTS)],
+    },
+    Migration {
+        // v56：任务与话题绑定；同一任务同一话题只保留一行。
+        version: 56,
+        steps: &[Step::Sql(V56_TASK_THREAD_SUBSCRIPTIONS)],
+    },
+    Migration {
+        // v57：外部来源、触发记录、候选与任务来源字段。
+        version: 57,
+        steps: &[
+            Step::AddColumn {
+                table: "tasks",
+                column: "source_kind",
+                definition: "TEXT",
+            },
+            Step::AddColumn {
+                table: "tasks",
+                column: "source_ref",
+                definition: "TEXT",
+            },
+            Step::AddColumn {
+                table: "tasks",
+                column: "source_actor",
+                definition: "TEXT",
+            },
+            Step::AddColumn {
+                table: "tasks",
+                column: "policy_version",
+                definition: "TEXT",
+            },
+            Step::Sql(V57_SOURCES),
+        ],
+    },
+    Migration {
+        // v58：终态回调配置与投递记录。
+        version: 58,
+        steps: &[
+            Step::AddColumn {
+                table: "room_webhooks",
+                column: "callback_url",
+                definition: "TEXT",
+            },
+            Step::AddColumn {
+                table: "room_webhooks",
+                column: "callback_secret",
+                definition: "TEXT",
+            },
+            Step::AddColumn {
+                table: "workflow_triggers",
+                column: "callback_url",
+                definition: "TEXT",
+            },
+            Step::AddColumn {
+                table: "workflow_triggers",
+                column: "callback_secret",
+                definition: "TEXT",
+            },
+            Step::AddColumn {
+                table: "workflow_runs",
+                column: "trigger_id",
+                definition: "INTEGER",
+            },
+            Step::Sql(V58_CALLBACK_DELIVERIES),
+        ],
+    },
+    Migration {
+        // v59：任务规则文本；进入主持人任务提示词与执行器上下文。
+        version: 59,
+        steps: &[Step::AddColumn {
+            table: "tasks",
+            column: "rules",
+            definition: "TEXT NOT NULL DEFAULT ''",
+        }],
+    },
 ];
+
+/// v54：执行器会话唯一键；`COALESCE(executor_task_id,0)` 让普通会话（NULL）
+/// 与任务执行器会话（正数）各自唯一，可重放。
+const V54_EXECUTOR_SESSION_SCOPE: &str = r#"
+DROP INDEX IF EXISTS idx_agent_sessions_active;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_sessions_active
+    ON agent_sessions(room_id, agent_id,
+                      COALESCE(thread_root_id, 0), COALESCE(executor_task_id, 0))
+    WHERE status = 'active';
+"#;
 
 /// v45：待处理交互、决策结果与过期时间；`(run_id, request_id)` 唯一。
 ///
@@ -1485,4 +1585,128 @@ CREATE TABLE IF NOT EXISTS agent_memory_entries (
 
 CREATE INDEX IF NOT EXISTS idx_agent_memory_entries_agent
   ON agent_memory_entries (agent_id, id);
+"#;
+
+/// v55：执行器运行汇报。
+///
+/// 只追加不改写：同一运行可多次汇报，读取方按 `created_at, id` 取最新；
+/// 运行删除级联清理，任务删除后报告仍保留（`task_id` 置空）。
+const V55_RUN_REPORTS: &str = r#"
+CREATE TABLE IF NOT EXISTS run_reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id INTEGER NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
+  task_id INTEGER REFERENCES tasks(id) ON DELETE SET NULL,
+  state TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  detail_json TEXT,
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_run_reports_task ON run_reports (task_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_run_reports_run ON run_reports (run_id, created_at);
+"#;
+
+/// v56：任务订阅话题。
+///
+/// 话题内的人类发言会自动交付给已订阅任务的执行器；解绑直接删行。
+/// `thread_root_id` 指向同房间的根消息，房间一致性由服务层校验。
+const V56_TASK_THREAD_SUBSCRIPTIONS: &str = r#"
+CREATE TABLE IF NOT EXISTS task_thread_subscriptions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  thread_root_id INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  UNIQUE(task_id, thread_root_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_task_thread_subscriptions_thread
+  ON task_thread_subscriptions(thread_root_id);
+"#;
+
+/// v57：外部来源、触发与候选。
+///
+/// 触发以 `(source_id, external_id)` 唯一保证轮询幂等；候选以 `trigger_id`
+/// 唯一保证同一触发只产生一条候选。任务来源字段用于评论回流与审计。
+const V57_SOURCES: &str = r#"
+CREATE TABLE IF NOT EXISTS sources (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('github')),
+  name TEXT NOT NULL,
+  config_json TEXT NOT NULL DEFAULT '{}',
+  mode TEXT NOT NULL DEFAULT 'observe' CHECK (mode IN ('off','observe','auto')),
+  rules_text TEXT NOT NULL DEFAULT '',
+  state_json TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_sources_room ON sources (room_id, id);
+
+CREATE TABLE IF NOT EXISTS source_triggers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+  external_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  actor TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  body TEXT NOT NULL DEFAULT '',
+  url TEXT NOT NULL DEFAULT '',
+  payload_json TEXT NOT NULL DEFAULT '{}',
+  disposition TEXT NOT NULL CHECK (disposition IN ('ignored','candidate','accepted')),
+  created_at INTEGER NOT NULL,
+  UNIQUE (source_id, external_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_source_triggers_source
+  ON source_triggers (source_id, id);
+
+CREATE TABLE IF NOT EXISTS intake_candidates (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+  trigger_id INTEGER NOT NULL REFERENCES source_triggers(id) ON DELETE CASCADE,
+  room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','accepted','ignored')),
+  task_id INTEGER REFERENCES tasks(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  decided_at INTEGER,
+  UNIQUE (trigger_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_intake_candidates_room
+  ON intake_candidates (room_id, status, id);
+
+CREATE INDEX IF NOT EXISTS idx_tasks_source
+  ON tasks (room_id, source_kind, source_ref);
+"#;
+
+/// v58：终态回调投递。
+///
+/// 触发配置存 URL 与签名密钥；投递记录保留载荷与重试状态，状态机为
+/// `pending → sent | failed`，`(status, next_at)` 索引驱动后台重试。
+const V58_CALLBACK_DELIVERIES: &str = r#"
+CREATE TABLE IF NOT EXISTS callback_deliveries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  hook_kind TEXT NOT NULL CHECK (hook_kind IN ('webhook','workflow_trigger')),
+  hook_id INTEGER NOT NULL,
+  target_kind TEXT NOT NULL CHECK (target_kind IN ('task','workflow_run')),
+  target_id INTEGER NOT NULL,
+  url TEXT NOT NULL,
+  secret TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','sent','failed')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_at INTEGER NOT NULL,
+  last_error TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_callback_deliveries_due
+  ON callback_deliveries (status, next_at);
+CREATE INDEX IF NOT EXISTS idx_callback_deliveries_room
+  ON callback_deliveries (room_id, id);
 "#;

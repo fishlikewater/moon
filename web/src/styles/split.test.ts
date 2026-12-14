@@ -33,8 +33,9 @@ const stylesDir = path.dirname(fileURLToPath(import.meta.url));
 // V5-10 新增已删消息行内恢复入口样式，基线随之更新。
 // UI 细节修复：用量页按钮接入设计系统、新增系统消息分层样式并移除输入提示，基线随之更新。
 // macOS 窗口适配：新增左上角交通灯样式与侧栏留白，基线随之更新。
+// 执行器能力对齐：新增任务订阅、来源面板与收件箱候选样式，基线随之更新。
 const baselineSha256 =
-  "441370a610aeb210552ed0212de6a0f7ced459cf22dc9b706eccfa91afddb3b6";
+  "2bbcab808705fe50c33c2d89a67d83f3e66e8efe5c85c627969825fb29f3ad17";
 
 function normalize(value: string): string {
   return value.replace(/\r\n/g, "\n");

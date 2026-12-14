@@ -4,6 +4,7 @@ import type { Message } from "@moon/shared";
 import { Dialog } from "../../components/ui/Dialog";
 import { groupMessages } from "../../components/messageView";
 import { MessageRow } from "../chat";
+import { TaskSubscriptionPicker } from "./TaskSubscriptionPicker";
 
 export interface ThreadPanelProps {
   open: boolean;
@@ -115,6 +116,9 @@ export function ThreadPanel({
     >
       {root !== null && (
         <p className="thread-summary">共 {replyCount} 条回复</p>
+      )}
+      {root !== null && (
+        <TaskSubscriptionPicker roomId={root.roomId} threadRootId={root.id} />
       )}
       <div className="thread-body" ref={listRef}>
         {loading && root === null ? (

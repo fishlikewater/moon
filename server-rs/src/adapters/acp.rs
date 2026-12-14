@@ -208,6 +208,9 @@ async fn run_with_harness(
     for (key, value) in &provider_env {
         command.env(key, value);
     }
+    for (key, value) in crate::adapters::moon_env_pairs(&input) {
+        command.env(key, value);
+    }
 
     let mut child = command.spawn().map_err(|error| {
         AppError::harness_run_failed(format!(
@@ -1771,9 +1774,9 @@ async fn ask_acp_permission(
             .find(|option| option.option_id.0.as_ref() == option_id.as_str())
             .map(selected_outcome)
             .unwrap_or(RequestPermissionOutcome::Cancelled),
-        InteractionDecision::Cancelled | InteractionDecision::Declined => {
-            RequestPermissionOutcome::Cancelled
-        }
+        InteractionDecision::Cancelled
+        | InteractionDecision::Declined
+        | InteractionDecision::Answered { .. } => RequestPermissionOutcome::Cancelled,
     })
 }
 

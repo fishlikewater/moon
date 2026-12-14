@@ -279,6 +279,7 @@ impl Fixture {
             timeout: Some(timeout),
             system_prompt: None,
             system_prompt_delivered: false,
+            moon: None,
         }
     }
 
@@ -505,6 +506,7 @@ async fn replays_real_zcode_permission_fixture() {
             timeout: Some(Duration::from_secs(30)),
             system_prompt: None,
             system_prompt_delivered: false,
+            moon: None,
         },
         Some(broker.clone()),
     )

@@ -41,6 +41,7 @@ const settings: AppSettings = {
   notifyRunFailed: true,
   notifyNeedsYou: true,
   notifyDesktopEnabled: true,
+  autoResumeTasks: true,
 };
 
 function item(overrides: Partial<NotificationItem> = {}): NotificationItem {

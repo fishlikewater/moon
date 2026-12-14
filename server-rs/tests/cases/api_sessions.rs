@@ -489,6 +489,11 @@ async fn harness_switch_injects_handover_into_bootstrap_prompt() {
                 plan: None,
                 created_by_agent_id: None,
                 source: None,
+                source_kind: None,
+                source_ref: None,
+                source_actor: None,
+                policy_version: None,
+                rules: String::new(),
             })
             .await
             .unwrap();

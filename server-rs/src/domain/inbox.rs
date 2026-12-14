@@ -19,6 +19,12 @@ pub enum InboxReason {
     Running,
     /// 完成未读。
     Unread,
+    /// 任务等待验收。
+    Review,
+    /// 任务被阻塞。
+    Blocked,
+    /// 来源候选等待接受或忽略。
+    Candidate,
 }
 
 /// 「现在该谁动」的四个分区。
@@ -47,6 +53,21 @@ pub struct InboxItem {
     pub interaction_id: Option<i64>,
     pub interaction_status: Option<String>,
     pub run_id: Option<i64>,
+    /// 任务注意力项关联的任务。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<i64>,
+    /// 工作流注意力项关联的运行。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workflow_run_id: Option<i64>,
+    /// 来源候选关联的候选 id。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub candidate_id: Option<i64>,
+    /// 候选标题；仅来源候选携带。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// 候选摘要；仅来源候选携带。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
     pub snoozed_until: Option<i64>,
 }
 

@@ -553,3 +553,53 @@ async fn store_rejects_schedule_outside_backlog_inside_transaction() {
             .unwrap();
     assert_eq!(stored, None, "被拒绝的事务不得留下定时");
 }
+
+#[tokio::test]
+async fn task_rules_roundtrip_and_validation() {
+    let app = setup().await;
+    let room = create_room(&app, "规则房间", &[]).await;
+    let room_id = room["id"].as_i64().unwrap();
+
+    let created = create_task_with_fields(
+        &app,
+        room_id,
+        json!({ "rules": "先写测试" }),
+    )
+    .await;
+    let task_id = created["id"].as_i64().unwrap();
+    assert_eq!(created["rules"], "先写测试");
+
+    let updated = patch(
+        &app,
+        &format!("/api/tasks/{task_id}"),
+        json!({ "rules": "禁止直接改主分支" }),
+    )
+    .await;
+    assert_eq!(updated.status, StatusCode::OK, "{:?}", updated.body);
+    assert_eq!(updated.body["rules"], "禁止直接改主分支");
+
+    let cleared = patch(
+        &app,
+        &format!("/api/tasks/{task_id}"),
+        json!({ "rules": "" }),
+    )
+    .await;
+    assert_eq!(cleared.status, StatusCode::OK, "{:?}", cleared.body);
+    assert_eq!(cleared.body["rules"], "");
+
+    let too_long = "长".repeat(4_001);
+    let rejected = patch(
+        &app,
+        &format!("/api/tasks/{task_id}"),
+        json!({ "rules": too_long }),
+    )
+    .await;
+    assert_eq!(rejected.status, StatusCode::BAD_REQUEST);
+    let not_string = post(
+        &app,
+        &format!("/api/rooms/{room_id}/tasks"),
+        json!({ "title": "非法规则", "rules": 42 }),
+    )
+    .await;
+    assert_eq!(not_string.status, StatusCode::BAD_REQUEST);
+}

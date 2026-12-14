@@ -42,6 +42,7 @@ export interface SettingsDraft {
   notifyRunFailed: boolean;
   notifyNeedsYou: boolean;
   notifyDesktopEnabled: boolean;
+  autoResumeTasks: boolean;
 }
 
 export interface SettingsDraftErrors {
@@ -85,6 +86,7 @@ export function settingsToDraft(settings: AppSettings): SettingsDraft {
     notifyRunFailed: settings.notifyRunFailed ?? true,
     notifyNeedsYou: settings.notifyNeedsYou ?? true,
     notifyDesktopEnabled: settings.notifyDesktopEnabled ?? true,
+    autoResumeTasks: settings.autoResumeTasks ?? true,
   };
 }
 
@@ -215,6 +217,7 @@ export function parseSettingsDraft(draft: SettingsDraft): SettingsParseResult {
       notifyRunFailed: draft.notifyRunFailed,
       notifyNeedsYou: draft.notifyNeedsYou,
       notifyDesktopEnabled: draft.notifyDesktopEnabled,
+      autoResumeTasks: draft.autoResumeTasks,
     },
   };
 }

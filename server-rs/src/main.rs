@@ -9,6 +9,17 @@ use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // 执行器通过 MOON_CLI 直接调用本可执行文件；首参是 CLI 命令时只跑 CLI，
+    // 不启动服务。服务模式保持零参数与环境变量配置。
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    if is_cli_invocation(&argv) {
+        if let Err(error) = moon_server::cli::run(argv).await {
+            eprintln!("moon: {error}");
+            std::process::exit(if error.is_usage() { 2 } else { 1 });
+        }
+        return Ok(());
+    }
+
     // Unix 上把登录 shell 与标准安装目录并入 PATH；Windows 为空操作。
     moon_server::process::augment_process_path();
     tracing_subscriber::fmt()
@@ -45,4 +56,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("Moon Rust API listening on http://{}:{}", config.host, config.port);
     axum::serve(listener, build_app(state)).await?;
     Ok(())
+}
+
+/// 首参属于已知 CLI 命令或全局选项时按 CLI 运行。
+fn is_cli_invocation(argv: &[String]) -> bool {
+    argv.first().is_some_and(|first| {
+        matches!(
+            first.as_str(),
+            "status"
+                | "rooms"
+                | "agents"
+                | "tasks"
+                | "sessions"
+                | "send"
+                | "report"
+                | "ask"
+                | "mcp"
+                | "memory"
+                | "--data-dir"
+                | "--json"
+                | "-h"
+                | "--help"
+        )
+    })
 }

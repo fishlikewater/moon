@@ -26,6 +26,7 @@ pub mod run_event;
 pub mod search;
 pub mod session;
 pub mod settings;
+pub mod source;
 pub mod suggestion;
 pub mod task;
 pub mod timeline;

@@ -115,6 +115,26 @@ pub struct Task {
     pub worktree_path: Option<String>,
     /// 任务专属分支（`moon/task-<id>`）；与 `worktree_path` 同时有值。
     pub worktree_branch: Option<String>,
+    /// 来源类型（如 `github`）；手工任务为空。
+    pub source_kind: Option<String>,
+    /// 来源内的稳定引用（如 `issue:12`）。
+    pub source_ref: Option<String>,
+    /// 来源触发者（如 GitHub 登录名）。
+    pub source_actor: Option<String>,
+    /// 创建任务时采用的确定性策略版本（SHA-256）。
+    pub policy_version: Option<String>,
+    /// 任务规则文本（约束/偏好）；为空表示无额外规则。
+    pub rules: String,
+}
+
+/// 任务与话题的绑定；话题内人类发言会交付给任务执行器。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskSubscription {
+    pub id: i64,
+    pub task_id: i64,
+    pub thread_root_id: i64,
+    pub created_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -610,6 +610,11 @@ async fn run_zcode_app_server(
         env.extend(model_override.env.clone());
     }
     env.extend(session_plan.env.clone());
+    env.extend(
+        crate::adapters::moon_env_pairs(&input)
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), value)),
+    );
     if let Some(builtin_path) =
         crate::adapters::zcode_config::resolve_zcode_builtin_config_path()
     {
@@ -712,6 +717,9 @@ async fn run_zcode_cli(
         }
     }
     for (key, value) in &session_plan.env {
+        command.env(key, value);
+    }
+    for (key, value) in crate::adapters::moon_env_pairs(&input) {
         command.env(key, value);
     }
     // 桌面端从快捷方式启动时没有 ZCode 客户端注入的环境变量，

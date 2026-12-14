@@ -115,6 +115,7 @@ async fn replays_acp_fixture_without_node() {
             timeout: None,
             system_prompt: None,
             system_prompt_delivered: false,
+            moon: None,
         },
     )
     .await;
@@ -159,6 +160,7 @@ async fn replays_zcode_and_codex_fixtures() {
                 timeout: None,
                 system_prompt: None,
                 system_prompt_delivered: false,
+                moon: None,
             },
         )
         .await
@@ -207,6 +209,7 @@ async fn replays_zcode_and_codex_fixtures() {
                 timeout: None,
                 system_prompt: None,
                 system_prompt_delivered: false,
+                moon: None,
             },
         )
         .await
@@ -244,6 +247,7 @@ async fn replays_real_zcode_fixture() {
             timeout: None,
             system_prompt: None,
             system_prompt_delivered: false,
+            moon: None,
         },
     )
     .await;

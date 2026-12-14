@@ -147,6 +147,9 @@ impl InteractionHub {
     }
 
     /// 提交决策；未知或已处理的交互返回 409，未知选项返回 400。
+    ///
+    /// 先查内存登记（适配器审批），未命中再回落到持久化层（`moon ask`
+    /// 创建的外部提问）。两条路径都使用条件更新，先到者生效。
     pub async fn resolve(
         &self,
         room_id: i64,
@@ -154,9 +157,9 @@ impl InteractionHub {
         interaction_id: &str,
         decision: InteractionDecision,
     ) -> AppResult<()> {
-        let (entry, status) = {
-            let mut pending = self.lock();
-            let token = pending
+        let token = {
+            let pending = self.lock();
+            pending
                 .iter()
                 .find(|(_, entry)| {
                     entry.room_id == room_id
@@ -164,37 +167,120 @@ impl InteractionHub {
                         && entry.request.id == interaction_id
                 })
                 .map(|(token, _)| *token)
-                .ok_or_else(|| AppError::constraint("该审批已处理或不存在"))?;
-            if let InteractionDecision::Selected { option_id } = &decision {
-                let options = &pending[&token].request.options;
-                if !options.iter().any(|option| &option.id == option_id) {
-                    return Err(AppError::validation(format!("未知的审批选项：{option_id}")));
+        };
+        if let Some(token) = token {
+            let (entry, status) = {
+                let mut pending = self.lock();
+                if let InteractionDecision::Selected { option_id } = &decision {
+                    let options = &pending[&token].request.options;
+                    if !options.iter().any(|option| &option.id == option_id) {
+                        return Err(AppError::validation(format!(
+                            "未知的审批选项：{option_id}"
+                        )));
+                    }
+                }
+                let entry = pending
+                    .remove(&token)
+                    .expect("刚找到的登记项必须仍然存在");
+                (entry, decision_status(&decision))
+            };
+            if let Some(row_id) = entry.row_id {
+                if let Some(store) = &self.store {
+                    if !store
+                        .resolve_pending(row_id, status, Some(&decision))
+                        .await?
+                    {
+                        return Err(AppError::constraint("该审批已处理或不存在"));
+                    }
                 }
             }
-            let entry = pending
-                .remove(&token)
-                .expect("刚找到的登记项必须仍然存在");
-            let status = match decision {
-                InteractionDecision::Cancelled => InteractionStatus::Cancelled,
-                InteractionDecision::Selected { .. } | InteractionDecision::Declined => {
-                    InteractionStatus::Resolved
-                }
-            };
-            (entry, status)
-        };
+            let _ = entry.responder.send(decision);
+            return Ok(());
+        }
 
-        if let Some(row_id) = entry.row_id {
-            if let Some(store) = &self.store {
-                if !store
-                    .resolve_pending(row_id, status, Some(&decision))
-                    .await?
-                {
-                    return Err(AppError::constraint("该审批已处理或不存在"));
-                }
+        // 外部提问：没有内存登记，只存在于持久化层。
+        let Some(store) = &self.store else {
+            return Err(AppError::constraint("该审批已处理或不存在"));
+        };
+        let Some(record) = store
+            .get_by_request(room_id, run_id, interaction_id)
+            .await?
+        else {
+            return Err(AppError::constraint("该审批已处理或不存在"));
+        };
+        if record.status != InteractionStatus::Pending {
+            return Err(AppError::constraint("该审批已处理或不存在"));
+        }
+        if let InteractionDecision::Selected { option_id } = &decision {
+            if !record
+                .request
+                .options
+                .iter()
+                .any(|option| &option.id == option_id)
+            {
+                return Err(AppError::validation(format!(
+                    "未知的审批选项：{option_id}"
+                )));
             }
         }
-        let _ = entry.responder.send(decision);
+        let status = decision_status(&decision);
+        if !store
+            .resolve_pending_by_request(
+                room_id,
+                run_id,
+                interaction_id,
+                status,
+                Some(&decision),
+            )
+            .await?
+        {
+            return Err(AppError::constraint("该审批已处理或不存在"));
+        }
         Ok(())
+    }
+
+    /// 登记一次外部提问（`moon ask`）；没有持久化层时拒绝。
+    pub async fn create_question(
+        &self,
+        room_id: i64,
+        run_id: i64,
+        request: InteractionRequest,
+    ) -> AppResult<i64> {
+        let Some(store) = &self.store else {
+            return Err(AppError::constraint("当前服务未启用交互持久化"));
+        };
+        store.insert_pending(room_id, run_id, &request).await
+    }
+
+    /// 读取外部提问；pending 且已过期时惰性标记为 expired。
+    pub async fn question(
+        &self,
+        room_id: i64,
+        run_id: i64,
+        request_id: &str,
+    ) -> AppResult<Option<InteractionRecord>> {
+        let Some(store) = &self.store else {
+            return Ok(None);
+        };
+        let Some(record) = store
+            .get_by_request(room_id, run_id, request_id)
+            .await?
+        else {
+            return Ok(None);
+        };
+        if record.status == InteractionStatus::Pending
+            && record.request.expires_at <= now_ms()
+        {
+            if store.mark_expired(record.id).await? {
+                return Ok(Some(InteractionRecord {
+                    status: InteractionStatus::Expired,
+                    resolved_at: Some(now_ms()),
+                    ..record
+                }));
+            }
+            return store.get_by_request(room_id, run_id, request_id).await;
+        }
+        Ok(Some(record))
     }
 
     /// 运行收尾：移除该运行的全部待审批并落库为 orphaned，返回被改记录。
@@ -292,6 +378,15 @@ fn now_ms() -> i64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as i64
+}
+
+fn decision_status(decision: &InteractionDecision) -> InteractionStatus {
+    match decision {
+        InteractionDecision::Cancelled => InteractionStatus::Cancelled,
+        InteractionDecision::Selected { .. }
+        | InteractionDecision::Answered { .. }
+        | InteractionDecision::Declined => InteractionStatus::Resolved,
+    }
 }
 
 #[cfg(test)]

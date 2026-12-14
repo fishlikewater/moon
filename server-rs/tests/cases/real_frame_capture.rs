@@ -360,6 +360,7 @@ async fn capture_zcode_fixture() {
             timeout: Some(std::time::Duration::from_secs(180)),
             system_prompt: None,
             system_prompt_delivered: false,
+            moon: None,
         },
     )
     .await;
@@ -394,6 +395,7 @@ async fn capture_zcode_permission_fixture() {
             timeout: Some(std::time::Duration::from_secs(240)),
             system_prompt: None,
             system_prompt_delivered: false,
+            moon: None,
         },
         std::sync::Arc::new(AllowOnceBroker),
     )
@@ -474,6 +476,7 @@ async fn capture_codex_fixture() {
             timeout: Some(std::time::Duration::from_secs(180)),
             system_prompt: None,
             system_prompt_delivered: false,
+            moon: None,
         },
     )
     .await;

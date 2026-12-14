@@ -5,16 +5,17 @@ use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
 use crate::common::{
-    create_agent, create_room, delete, enable_reuse, get, post, post_empty, setup_with_adapter,
-    wait_for_runs,
+    create_agent, create_room, delete, enable_reuse, get, patch, post, post_empty,
+    setup_with_adapter, wait_for_runs,
 };
 use moon_server::adapters::{AdapterFactory, EventStream, HarnessAdapter};
 use moon_server::domain::agent::{Agent, HarnessKind};
 use moon_server::domain::message::MessageSenderType;
 use moon_server::domain::run_event::{RunEvent, RunInput};
 use moon_server::error::AppError;
+use moon_server::domain::task::TaskStatus;
 use moon_server::store::messages::AppendMessageInput;
-use moon_server::store::MessageStore;
+use moon_server::store::{MessageStore, TaskStore};
 use serde_json::{json, Value};
 
 struct RecordingAdapter {
@@ -678,5 +679,374 @@ async fn thread_failed_run_notice_stays_in_thread() {
     assert!(
         mainline.iter().all(|message| message["senderType"] != "system"),
         "失败提示不得写入主线：{mainline:?}"
+    );
+}
+
+async fn create_thread_root(app: &crate::common::TestApp, room_id: i64, content: &str) -> i64 {
+    let response = post(
+        app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": content }),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::ACCEPTED, "{:?}", response.body);
+    response.body["userMessage"]["id"].as_i64().unwrap()
+}
+
+async fn create_task_for(
+    app: &crate::common::TestApp,
+    room_id: i64,
+    agent_id: i64,
+    title: &str,
+) -> i64 {
+    let response = post(
+        app,
+        &format!("/api/rooms/{room_id}/tasks"),
+        json!({ "title": title, "assigneeAgentId": agent_id }),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::CREATED, "{:?}", response.body);
+    response.body["id"].as_i64().unwrap()
+}
+
+async fn bind_thread(app: &crate::common::TestApp, task_id: i64, thread_root_id: i64) {
+    let response = post(
+        app,
+        &format!("/api/tasks/{task_id}/subscriptions"),
+        json!({ "threadRootId": thread_root_id }),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK, "{:?}", response.body);
+    assert_eq!(response.body["taskId"], task_id);
+    assert_eq!(response.body["threadRootId"], thread_root_id);
+}
+
+async fn set_task_status(app: &crate::common::TestApp, task_id: i64, status: &str) {
+    let response = patch(
+        app,
+        &format!("/api/tasks/{task_id}/status"),
+        json!({ "status": status }),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK, "{:?}", response.body);
+}
+
+#[tokio::test]
+async fn subscribed_thread_delivers_task_executor_run() {
+    let (factory, inputs) = recording_factory();
+    let app = setup_with_adapter(Some(factory)).await;
+    let agent_json = create_agent(&app, "执行器").await;
+    let agent_id = agent_json["id"].as_i64().unwrap();
+    let room = create_room(&app, "订阅房间", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+    let task_id = create_task_for(&app, room_id, agent_id, "订阅任务").await;
+    set_task_status(&app, task_id, "in_progress").await;
+    let root_id = create_thread_root(&app, room_id, "根消息").await;
+    bind_thread(&app, task_id, root_id).await;
+
+    let first = post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "补充要求：加回归测试", "threadRootId": root_id }),
+    )
+    .await;
+    assert_eq!(first.status, StatusCode::ACCEPTED, "{:?}", first.body);
+
+    let runs = wait_for_runs(&app, room_id, 1).await;
+    assert_eq!(runs.len(), 1, "订阅消息应产生一条执行器运行");
+    assert_eq!(runs[0]["taskId"], task_id);
+    {
+        let captured = inputs.lock().unwrap();
+        assert_eq!(captured.len(), 1);
+        let prompt = &captured[0].prompt;
+        assert!(prompt.contains("【任务执行】"), "{prompt}");
+        assert!(prompt.contains("订阅任务"), "{prompt}");
+        assert!(prompt.contains("补充要求：加回归测试"), "{prompt}");
+        assert!(captured[0].moon.is_some(), "执行器运行必须注入 Moon 环境");
+        assert_eq!(captured[0].moon.as_ref().unwrap().task_id, Some(task_id));
+    }
+    let thread = get(
+        &app,
+        &format!("/api/rooms/{room_id}/messages/{root_id}/thread"),
+    )
+    .await;
+    assert_eq!(thread.status, StatusCode::OK);
+    let reply = thread
+        .body["replies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["senderType"] == "agent")
+        .expect("执行器回复应落回话题");
+    assert_eq!(reply["threadRootId"], root_id);
+
+    let second = post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "再补一条", "threadRootId": root_id }),
+    )
+    .await;
+    assert_eq!(second.status, StatusCode::ACCEPTED);
+    let runs = wait_for_runs(&app, room_id, 2).await;
+    assert_eq!(runs.len(), 2, "每条用户消息都应交付一次");
+
+    MessageStore::new(app.state.db.clone())
+        .append(AppendMessageInput::final_message(
+            room_id,
+            MessageSenderType::Agent,
+            Some(agent_id),
+            "智能体消息不触发交付".to_string(),
+        ).with_thread_root(Some(root_id)))
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let runs = get(&app, &format!("/api/rooms/{room_id}/runs")).await;
+    assert_eq!(
+        runs.body.as_array().unwrap().len(),
+        2,
+        "智能体消息不应触发任务交付"
+    );
+}
+
+#[tokio::test]
+async fn done_task_reopens_but_cancelled_is_ignored() {
+    let (factory, _inputs) = recording_factory();
+    let app = setup_with_adapter(Some(factory)).await;
+    let agent_json = create_agent(&app, "执行器").await;
+    let agent_id = agent_json["id"].as_i64().unwrap();
+    let room = create_room(&app, "重开房间", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+    let done_id = create_task_for(&app, room_id, agent_id, "已完成任务").await;
+    let cancelled_id = create_task_for(&app, room_id, agent_id, "已取消任务").await;
+    let root_id = create_thread_root(&app, room_id, "根消息").await;
+
+    set_task_status(&app, done_id, "in_progress").await;
+    set_task_status(&app, done_id, "review").await;
+    set_task_status(&app, done_id, "done").await;
+    set_task_status(&app, cancelled_id, "cancelled").await;
+    bind_thread(&app, done_id, root_id).await;
+    bind_thread(&app, cancelled_id, root_id).await;
+
+    let response = post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "这里还要改一处", "threadRootId": root_id }),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::ACCEPTED);
+
+    let runs = wait_for_runs(&app, room_id, 1).await;
+    assert_eq!(runs.len(), 1, "只有已重开的任务会交付");
+
+    let tasks = TaskStore::new(app.state.db.clone());
+    let done = tasks.get_by_id(done_id).await.unwrap().unwrap();
+    assert_eq!(done.status, TaskStatus::InProgress, "完成任务应被重开");
+    let cancelled = tasks.get_by_id(cancelled_id).await.unwrap().unwrap();
+    assert_eq!(cancelled.status, TaskStatus::Cancelled, "取消任务不重开");
+    assert!(
+        tasks
+            .list_events(done_id)
+            .await
+            .unwrap()
+            .iter()
+            .any(|event| event.event_type == "reopened"),
+        "重开必须留下 reopened 事件"
+    );
+}
+
+#[tokio::test]
+async fn done_source_task_with_revoked_source_is_not_reopened() {
+    let (factory, _inputs) = recording_factory();
+    let app = setup_with_adapter(Some(factory)).await;
+    let agent_json = create_agent(&app, "执行器").await;
+    let agent_id = agent_json["id"].as_i64().unwrap();
+    let room = create_room(&app, "来源授权房间", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+    let webhook_id = create_task_for(&app, room_id, agent_id, "Webhook 任务").await;
+    let github_id = create_task_for(&app, room_id, agent_id, "GitHub 任务").await;
+    sqlx::query("UPDATE tasks SET source_kind = 'webhook', source_ref = '999' WHERE id = ?")
+        .bind(webhook_id)
+        .execute(app.state.db.pool())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE tasks SET source_kind = 'github', source_ref = 'issue:1' WHERE id = ?")
+        .bind(github_id)
+        .execute(app.state.db.pool())
+        .await
+        .unwrap();
+    let root_id = create_thread_root(&app, room_id, "根消息").await;
+    for task_id in [webhook_id, github_id] {
+        set_task_status(&app, task_id, "in_progress").await;
+        set_task_status(&app, task_id, "review").await;
+        set_task_status(&app, task_id, "done").await;
+        bind_thread(&app, task_id, root_id).await;
+    }
+
+    let response = post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "来源失效后还能继续吗", "threadRootId": root_id }),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::ACCEPTED);
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+    let tasks = TaskStore::new(app.state.db.clone());
+    for task_id in [webhook_id, github_id] {
+        let task = tasks.get_by_id(task_id).await.unwrap().unwrap();
+        assert_eq!(task.status, TaskStatus::Done, "来源授权失效不得重开任务");
+    }
+    let runs = get(&app, &format!("/api/rooms/{room_id}/runs")).await;
+    assert!(
+        runs.body.as_array().unwrap().is_empty(),
+        "授权失效任务不得交付执行器"
+    );
+    let messages = get(&app, &format!("/api/rooms/{room_id}/messages")).await;
+    let notices: Vec<&Value> = messages
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| {
+            message["content"]
+                .as_str()
+                .is_some_and(|text| text.contains("不会重开"))
+        })
+        .collect();
+    assert_eq!(notices.len(), 2, "每个授权失效任务都应提示一次");
+    assert!(notices
+        .iter()
+        .any(|message| message["taskId"] == webhook_id));
+    assert!(notices
+        .iter()
+        .any(|message| message["taskId"] == github_id));
+}
+
+#[tokio::test]
+async fn done_github_task_reopens_while_source_authorized() {
+    let (factory, _inputs) = recording_factory();
+    let app = setup_with_adapter(Some(factory)).await;
+    let agent_json = create_agent(&app, "执行器").await;
+    let agent_id = agent_json["id"].as_i64().unwrap();
+    let room = create_room(&app, "来源有效房间", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+    let source = post(
+        &app,
+        &format!("/api/rooms/{room_id}/sources"),
+        json!({
+            "name": "上游",
+            "repo": "octo/moon",
+            "token": "token",
+            "pollSecs": 60,
+            "mode": "observe",
+            "allowlist": ["*"]
+        }),
+    )
+    .await;
+    assert_eq!(source.status, StatusCode::CREATED, "{:?}", source.body);
+    let task_id = create_task_for(&app, room_id, agent_id, "来源有效任务").await;
+    sqlx::query("UPDATE tasks SET source_kind = 'github', source_ref = 'issue:2' WHERE id = ?")
+        .bind(task_id)
+        .execute(app.state.db.pool())
+        .await
+        .unwrap();
+    set_task_status(&app, task_id, "in_progress").await;
+    set_task_status(&app, task_id, "review").await;
+    set_task_status(&app, task_id, "done").await;
+    let root_id = create_thread_root(&app, room_id, "根消息").await;
+    bind_thread(&app, task_id, root_id).await;
+
+    let response = post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "来源仍有效，继续处理", "threadRootId": root_id }),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::ACCEPTED);
+
+    let runs = wait_for_runs(&app, room_id, 1).await;
+    assert_eq!(runs.len(), 1, "来源有效时任务应重开并交付");
+    let task = TaskStore::new(app.state.db.clone())
+        .get_by_id(task_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(task.status, TaskStatus::InProgress);
+}
+
+#[tokio::test]
+async fn done_webhook_task_reopens_while_webhook_exists() {
+    let (factory, _inputs) = recording_factory();
+    let app = setup_with_adapter(Some(factory)).await;
+    let agent_json = create_agent(&app, "执行器").await;
+    let agent_id = agent_json["id"].as_i64().unwrap();
+    let room = create_room(&app, "Webhook 授权房间", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+    let webhook = post(
+        &app,
+        &format!("/api/rooms/{room_id}/webhooks"),
+        json!({ "name": "CI" }),
+    )
+    .await;
+    assert_eq!(webhook.status, StatusCode::CREATED, "{:?}", webhook.body);
+    let webhook_id = webhook.body["webhook"]["id"].as_i64().unwrap();
+    let task_id = create_task_for(&app, room_id, agent_id, "Webhook 来源任务").await;
+    sqlx::query("UPDATE tasks SET source_kind = 'webhook', source_ref = ? WHERE id = ?")
+        .bind(webhook_id.to_string())
+        .bind(task_id)
+        .execute(app.state.db.pool())
+        .await
+        .unwrap();
+    set_task_status(&app, task_id, "in_progress").await;
+    set_task_status(&app, task_id, "review").await;
+    set_task_status(&app, task_id, "done").await;
+    let root_id = create_thread_root(&app, room_id, "根消息").await;
+    bind_thread(&app, task_id, root_id).await;
+
+    let response = post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "webhook 仍有效，继续处理", "threadRootId": root_id }),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::ACCEPTED);
+
+    let runs = wait_for_runs(&app, room_id, 1).await;
+    assert_eq!(runs.len(), 1, "webhook 仍存在时应重开并交付");
+    let task = TaskStore::new(app.state.db.clone())
+        .get_by_id(task_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(task.status, TaskStatus::InProgress);
+
+    // webhook 被删除后再次完成任务，重开应被拒绝并提示。
+    set_task_status(&app, task_id, "review").await;
+    set_task_status(&app, task_id, "done").await;
+    let removed = delete(&app, &format!("/api/webhooks/{webhook_id}")).await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT);
+    let response = post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "webhook 已删除还能继续吗", "threadRootId": root_id }),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::ACCEPTED);
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let task = TaskStore::new(app.state.db.clone())
+        .get_by_id(task_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(task.status, TaskStatus::Done, "webhook 删除后不得重开");
+    let messages = get(&app, &format!("/api/rooms/{room_id}/messages")).await;
+    assert!(
+        messages.body.as_array().unwrap().iter().any(|message| {
+            message["taskId"] == task_id
+                && message["content"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("不会重开"))
+        }),
+        "webhook 删除后应提示不会重开"
     );
 }

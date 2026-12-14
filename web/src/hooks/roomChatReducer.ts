@@ -538,6 +538,12 @@ function applyEvent(
     };
   }
 
+  // 执行器汇报驱动任务状态：服务端已落库并通过 state_changed 广播任务；
+  // 聊天状态本身不需要增量动作。
+  if (event.type === "run_report") {
+    return { state, effects: [] };
+  }
+
   if (event.type === "run_started") {
     const threadRun = event.message.threadRootId != null;
     return {

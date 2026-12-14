@@ -139,6 +139,8 @@ pub struct WorkflowRun {
     pub created_at: i64,
     pub updated_at: i64,
     pub ended_at: Option<i64>,
+    /// 由工作流触发器启动时关联的触发器 id。
+    pub trigger_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -171,6 +173,8 @@ pub struct NewWorkflowRun<'a> {
     pub script_hash: &'a str,
     pub room_id: i64,
     pub payload: &'a Value,
+    /// 触发器启动时写入；手工启动为 None。
+    pub trigger_id: Option<i64>,
 }
 
 /// 工作流触发器元数据；不包含 token 或哈希。
@@ -185,14 +189,18 @@ pub struct WorkflowTrigger {
     pub name: String,
     pub created_at: i64,
     pub last_triggered_at: Option<i64>,
+    /// 终态回调地址；未配置为 None。签名密钥不回显。
+    pub callback_url: Option<String>,
 }
 
-/// 创建结果：明文 token 只在此响应出现一次。
+/// 创建结果：明文 token 与回调签名密钥只在此响应出现一次。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowTriggerCreated {
     pub trigger: WorkflowTrigger,
     pub token: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub callback_secret: Option<String>,
 }
 
 /// 外部触发结果；`duplicate` 为真时返回原运行且不重复启动。

@@ -22,6 +22,7 @@ async fn settings_defaults_and_runtime_shape() {
     assert_eq!(settings["attachmentMaxFilesPerMessage"], 10);
     assert_eq!(settings["remoteAccessEnabled"], false);
     assert_eq!(settings["remoteAccessPort"], 8_443);
+    assert_eq!(settings["autoResumeTasks"], true);
     assert_eq!(
         settings["runTimeoutSecs"], 1800,
         "运行时长默认 1800 秒（环境变量未设置时）：{:?}",
@@ -63,6 +64,19 @@ async fn notification_settings_default_and_roundtrip() {
     for key in keys {
         assert_eq!(fetched.body["settings"][key], false, "{key}");
     }
+}
+
+#[tokio::test]
+async fn auto_resume_tasks_setting_roundtrip() {
+    let app = setup().await;
+    let patched = patch(&app, "/api/settings", json!({ "autoResumeTasks": false })).await;
+    assert_eq!(patched.status, StatusCode::OK, "{:?}", patched.body);
+    assert_eq!(patched.body["autoResumeTasks"], false);
+    let fetched = get(&app, "/api/settings").await;
+    assert_eq!(fetched.body["settings"]["autoResumeTasks"], false);
+
+    let rejected = patch(&app, "/api/settings", json!({ "autoResumeTasks": "yes" })).await;
+    assert_eq!(rejected.status, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]

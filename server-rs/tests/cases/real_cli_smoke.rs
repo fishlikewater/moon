@@ -60,6 +60,7 @@ async fn run_round(
         timeout: None,
         system_prompt: None,
         system_prompt_delivered: false,
+        moon: None,
     });
     let mut text = String::new();
     let mut session_id = None;

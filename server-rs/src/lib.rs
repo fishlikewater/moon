@@ -45,6 +45,7 @@ use crate::services::agents::AgentService;
 use crate::services::api_providers::ApiProviderService;
 use crate::services::attachments::AttachmentService;
 use crate::services::builtin_moderator::BuiltinModeratorService;
+use crate::services::callbacks::{spawn_callback_loop, CallbackService};
 use crate::services::chat::{BroadcastFn, ChatService, ChatServiceOptions};
 use crate::services::collaborations::CollaborationService;
 use crate::services::custom_harnesses::CustomHarnessService;
@@ -67,8 +68,11 @@ use crate::services::routines::RoutineService;
 use crate::services::run_activity::{prune_expired, spawn_prune_loop};
 use crate::services::sessions::SessionService;
 use crate::services::settings::SettingsService;
+use crate::services::sources::{spawn_source_loop, SourceService};
 use crate::services::task_scheduler::{spawn_loop, TaskScheduler};
 use crate::services::tasks::{TaskService, TaskServiceOptions};
+use crate::services::run_report::{RunReportService, RunReportServiceOptions};
+use crate::services::task_executor::TaskExecutorService;
 use crate::services::timeline::TimelineService;
 use crate::services::webhooks::WebhookService;
 use crate::services::workflow_runtime::WorkflowRuntime;
@@ -76,14 +80,13 @@ use crate::services::workflow_triggers::WorkflowTriggerService;
 use crate::services::workflows::WorkflowService;
 use crate::static_web::StaticAssets;
 use crate::store::{
-    AgentMemoryStore, AgentStore, ApiProviderStore, AttachmentStore, CollaborationStore,
-    CustomHarnessStore,
+    AgentMemoryStore, AgentStore, ApiProviderStore, AttachmentStore, CallbackStore,
+    CollaborationStore, CustomHarnessStore,
     DiscussionStore, InboxStateStore, InteractionStore, MessageStore, ModelPriceStore,
     NotificationStore, QueueStore, ReadStateStore, RemoteDeviceStore, RoomStore,
     RunActivityStore, RunStore, RoutineStore, SearchStore, SessionStore,
-    SettingsStore, TaskStore, WebhookStore, WorkflowStore, WorkflowTriggerStore,
-};
-use crate::ws::RoomSocketHub;
+    SettingsStore, SourceStore, TaskStore, WebhookStore, WorkflowStore, WorkflowTriggerStore,
+};use crate::ws::RoomSocketHub;
 
 /// 进程内共享状态。
 #[derive(Clone)]
@@ -108,6 +111,14 @@ pub struct AppState {
     pub session_service: Arc<SessionService>,
     pub chat: Arc<ChatService>,
     pub task_service: Arc<TaskService>,
+    /// 任务执行器：话题消息交付与任务作用域会话。
+    pub task_executor_service: Arc<TaskExecutorService>,
+    /// 外部来源（GitHub 轮询）与候选决策。
+    pub source_service: Arc<SourceService>,
+    /// 执行器运行汇报：持久化、任务联动与广播。
+    pub run_report_service: Arc<RunReportService>,
+    /// 终态回调：任务/工作流进入终态时投递签名事件。
+    pub callback_service: Arc<CallbackService>,
     /// 定时任务调度器；生产启动时由 `spawn_loop` 驱动，测试可直接 `tick`。
     pub task_scheduler: Arc<TaskScheduler>,
     /// 例行任务调度器；与任务调度共用周期循环参数，测试可直接 `tick`。
@@ -181,6 +192,12 @@ impl AppState {
         options: AppStateOptions,
     ) -> AppResult<Self> {
         let storage_root = storage_root.into();
+        // 数据目录用于执行器环境（MOON_DATA_DIR）与 CLI 端点定位；
+        // 存储根通常是 `<data>/harness-sessions`，测试注入时同样成立。
+        let data_dir = storage_root
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_else(|| storage_root.clone());
         let agent_store = AgentStore::new(db.clone());
         let room_store = RoomStore::new(db.clone());
         let message_store = MessageStore::new(db.clone());
@@ -250,6 +267,9 @@ impl AppState {
             agent_store.clone(),
             interaction_store.clone(),
             run_store.clone(),
+            task_store.clone(),
+            WorkflowStore::new(db.clone()),
+            SourceStore::new(db.clone()),
             read_state_store.clone(),
             inbox_state_store,
         ));
@@ -327,6 +347,7 @@ impl AppState {
             agent_memories: agent_memory_service.clone(),
             run_activity_store: run_activity_store.clone(),
             custom_harnesses: custom_harness_store.clone(),
+            data_dir: data_dir.clone(),
         }));
 
         let routine_store = RoutineStore::new(db.clone());
@@ -358,6 +379,29 @@ impl AppState {
             worktrees,
             broadcast: broadcast.clone(),
         }));
+        let run_report_service = Arc::new(RunReportService::new(RunReportServiceOptions {
+            db: db.clone(),
+            runs: run_store.clone(),
+            tasks: task_store.clone(),
+            task_service: task_service.clone(),
+            broadcast: broadcast.clone(),
+        }));
+        let callback_service = Arc::new(CallbackService::new(
+            CallbackStore::new(db.clone()),
+            WebhookStore::new(db.clone()),
+            WorkflowTriggerStore::new(db.clone()),
+        ));
+        task_service.set_callback_service(callback_service.clone());
+        let task_executor_service = Arc::new(TaskExecutorService::new(
+            chat.clone(),
+            room_store.clone(),
+            task_store.clone(),
+            message_store.clone(),
+            SourceStore::new(db.clone()),
+            WebhookStore::new(db.clone()),
+            task_service.clone(),
+        ));
+        chat.set_task_executor(Arc::downgrade(&task_executor_service));
         let collaboration_service = Arc::new(CollaborationService::new(
             room_store.clone(),
             collaboration_store.clone(),
@@ -379,6 +423,14 @@ impl AppState {
         let task_scheduler = Arc::new(TaskScheduler::new(
             task_store.clone(),
             task_service.clone(),
+            orchestrator.clone(),
+        ));
+        let source_service = Arc::new(SourceService::new(
+            SourceStore::new(db.clone()),
+            room_store.clone(),
+            task_store.clone(),
+            task_service.clone(),
+            task_executor_service.clone(),
             orchestrator.clone(),
         ));
         chat.set_orchestrator(Arc::downgrade(&orchestrator));
@@ -409,7 +461,7 @@ impl AppState {
                 settings: settings_service.clone(),
             }));
         let timeline_service = Arc::new(TimelineService::new(
-            task_store,
+            task_store.clone(),
             message_store.clone(),
             run_store.clone(),
         ));
@@ -444,6 +496,47 @@ impl AppState {
         // 恢复标记为 interrupted，不会重复执行。
         chat.restore_persisted_queue().await?;
 
+        // 自动续跑被中断编排的任务：默认开启，可配置关闭；单任务失败只告警。
+        if settings_service.get().await?.settings.auto_resume_tasks {
+            let mut resumed = 0_u64;
+            for task_id in &recovery.blocked_task_ids {
+                let task = match task_store.get_by_id(*task_id).await {
+                    Ok(Some(task)) => task,
+                    Ok(None) => continue,
+                    Err(error) => {
+                        tracing::warn!(task_id, %error, "读取待续跑任务失败");
+                        continue;
+                    }
+                };
+                if let Err(error) = chat
+                    .post_system_message(
+                        task.room_id,
+                        crate::services::recovery::RECOVERY_RESUME_NOTE,
+                        Some(task.id),
+                        None,
+                        None,
+                    )
+                    .await
+                {
+                    tracing::warn!(task_id, %error, "写入恢复注记失败");
+                }
+                match task_service.activate(&task.id.to_string()).await {
+                    Ok((task, _)) => {
+                        if !orchestrator.is_running(task.id) {
+                            orchestrator.start(task.id);
+                        }
+                        resumed += 1;
+                    }
+                    Err(error) => {
+                        tracing::error!(task_id, error = %error.message, "自动续跑任务失败");
+                    }
+                }
+            }
+            if resumed > 0 {
+                tracing::info!(resumed, "startup auto-resumed orchestration tasks");
+            }
+        }
+
         // 工作流运行：遗留 running 全部暂停，由显式 resume 继续。
         let workflows_dir = storage_root
             .parent()
@@ -456,6 +549,7 @@ impl AppState {
             agent_store.clone(),
             room_store.clone(),
         ));
+        workflow_service.set_callback_service(callback_service.clone());
         workflow_service.recover_after_restart().await?;
         let workflow_trigger_service = Arc::new(WorkflowTriggerService::new(
             WorkflowTriggerStore::new(db.clone()),
@@ -465,6 +559,10 @@ impl AppState {
 
         // 定时任务调度：首轮延迟一个周期，避免与启动恢复抢跑。
         spawn_loop(task_scheduler.clone(), std::time::Duration::from_secs(15));
+        // 来源轮询：同样首轮延迟，按每个来源的 pollSecs 自行节流。
+        spawn_source_loop(source_service.clone(), std::time::Duration::from_secs(15));
+        // 终态回调重试：周期取 5 秒，退避由 next_at 控制。
+        spawn_callback_loop(callback_service.clone(), std::time::Duration::from_secs(5));
         // 例行任务调度：与任务调度共用周期循环参数，互不阻塞。
         crate::services::routine_scheduler::spawn_routine_loop(
             routine_scheduler.clone(),
@@ -487,6 +585,10 @@ impl AppState {
             session_service,
             chat,
             task_service,
+            task_executor_service,
+            source_service,
+            run_report_service,
+            callback_service,
             task_scheduler,
             routine_scheduler,
             timeline_service,
@@ -556,6 +658,7 @@ pub fn build_app(state: AppState) -> Router {
         .merge(routes::runs::router())
         .merge(routes::sessions::router())
         .merge(routes::tasks::router())
+        .merge(routes::sources::router())
         .merge(routes::timeline::router())
         .merge(routes::usage::router())
         .merge(routes::discussions::router())

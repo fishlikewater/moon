@@ -28,6 +28,7 @@ const VALID: SettingsDraft = {
   notifyRunFailed: true,
   notifyNeedsYou: true,
   notifyDesktopEnabled: true,
+  autoResumeTasks: true,
 };
 
 describe("parseSettingsDraft", () => {
@@ -56,6 +57,7 @@ describe("parseSettingsDraft", () => {
       notifyRunFailed: true,
       notifyNeedsYou: true,
       notifyDesktopEnabled: true,
+      autoResumeTasks: true,
     });
   });
 
@@ -174,6 +176,7 @@ describe("parseSettingsDraft", () => {
         notifyRunFailed: false,
         notifyNeedsYou: true,
         notifyDesktopEnabled: false,
+        autoResumeTasks: false,
       }),
     );
     expect(result.ok).toBe(true);

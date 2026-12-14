@@ -8,6 +8,9 @@ use std::process::Output;
 
 use moon_server::access::AccessGuard;
 use moon_server::db::Db;
+use moon_server::domain::interaction::InteractionStatus;
+use moon_server::store::runs::CreateRunInput;
+use moon_server::store::{InteractionStore, RunStore};
 use moon_server::{build_app, AppState, AppStateOptions};
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -598,6 +601,8 @@ async fn mcp_initialize_and_tools_list() {
             "moon_list_tasks",
             "moon_list_sessions",
             "moon_send_message",
+            "moon_report",
+            "moon_ask",
             "moon_list_memories",
             "moon_add_memory",
             "moon_revoke_memory",
@@ -997,4 +1002,107 @@ async fn mcp_output_never_contains_token() {
         let text = serde_json::to_string(&response).unwrap();
         assert!(!text.contains(TOKEN), "token leaked: {text}");
     }
+}
+
+#[tokio::test]
+async fn cli_report_and_ask_roundtrip() {
+    let server = TestServer::start().await;
+    let (agent_id, room_id, _task_id) = server.seed().await;
+    let db = Db::open(server.dir.path().join("moon.db")).await.unwrap();
+    let run_id = RunStore::new(db.clone())
+        .create(CreateRunInput {
+            room_id,
+            agent_id,
+            task_id: None,
+            prompt: "CLI 控制面测试".to_string(),
+            model_id: None,
+            model_price_micros: None,
+        })
+        .await
+        .unwrap()
+        .id;
+    let run_arg = run_id.to_string();
+
+    let report = run_moon(
+        server.dir.path(),
+        &[
+            "--json",
+            "report",
+            "ready",
+            "--summary",
+            "可以验收",
+            "--run",
+            &run_arg,
+        ],
+    )
+    .await;
+    assert!(report.status.success(), "{}", stderr_text(&report));
+    let value: Value = serde_json::from_str(&stdout_text(&report)).unwrap();
+    assert_eq!(value["state"], "ready");
+    assert_eq!(value["runId"], run_id);
+
+    let child = tokio::process::Command::new(env!("CARGO_BIN_EXE_moon"))
+        .arg("--data-dir")
+        .arg(server.dir.path())
+        .arg("ask")
+        .arg("继续吗？")
+        .args(["--option", "继续", "--option", "停止"])
+        .arg("--run")
+        .arg(&run_arg)
+        .args(["--timeout", "60"])
+        .env_remove("MOON_DATA_DIR")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn moon ask");
+
+    let store = InteractionStore::new(db);
+    let mut request_id = None;
+    for _ in 0..100 {
+        if let Some(record) = store
+            .list(room_id, &[InteractionStatus::Pending])
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|record| record.run_id == run_id)
+        {
+            request_id = Some(record.request.id);
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let request_id = request_id.expect("moon ask 应创建待回答提问");
+
+    let (status, _) = server
+        .api(
+            reqwest::Method::POST,
+            &format!("/api/rooms/{room_id}/runs/{run_id}/interactions"),
+            Some(json!({
+                "interactionId": request_id,
+                "action": "select",
+                "optionId": "option-1",
+            })),
+        )
+        .await;
+    assert_eq!(status, 200);
+
+    let output = child.wait_with_output().await.unwrap();
+    assert!(output.status.success(), "{}", stderr_text(&output));
+    assert_eq!(stdout_text(&output).trim(), "继续");
+}
+
+#[tokio::test]
+async fn moon_server_binary_dispatches_cli_commands() {
+    let server = TestServer::start().await;
+    let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_moon-server"))
+        .arg("--data-dir")
+        .arg(server.dir.path())
+        .args(["status", "--json"])
+        .env_remove("MOON_DATA_DIR")
+        .output()
+        .await
+        .expect("run moon-server CLI");
+    assert!(output.status.success(), "{}", stderr_text(&output));
+    let value: Value = serde_json::from_str(&stdout_text(&output)).unwrap();
+    assert_eq!(value["ok"], true);
 }

@@ -116,6 +116,64 @@ pub fn tools() -> Vec<Value> {
             },
         }),
         json!({
+            "name": "moon_report",
+            "description": "汇报当前执行器运行的结构化状态；缺省使用运行环境里的 MOON_RUN_ID",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "runId": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "运行 ID；缺省读取 MOON_RUN_ID",
+                    },
+                    "state": {
+                        "type": "string",
+                        "enum": ["progress", "waiting", "ready", "blocked", "failed", "dropped"],
+                        "description": "汇报状态",
+                    },
+                    "summary": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000,
+                        "description": "状态摘要",
+                    },
+                },
+                "required": ["state"],
+            },
+        }),
+        json!({
+            "name": "moon_ask",
+            "description": "向人提出一个问题并等待回答；缺省使用运行环境里的 MOON_RUN_ID",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "runId": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "运行 ID；缺省读取 MOON_RUN_ID",
+                    },
+                    "question": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "问题内容",
+                    },
+                    "options": {
+                        "type": "array",
+                        "items": { "type": "string", "minLength": 1 },
+                        "maxItems": 20,
+                        "description": "可选答案项；缺省等待自由文本回答",
+                    },
+                    "timeoutSecs": {
+                        "type": "integer",
+                        "minimum": 60,
+                        "maximum": 3600,
+                        "description": "等待秒数，默认 300",
+                    },
+                },
+                "required": ["question"],
+            },
+        }),
+        json!({
             "name": "moon_list_memories",
             "description": "列出指定智能体的受控记忆条目；默认只返回未撤销项",
             "inputSchema": {
@@ -330,6 +388,28 @@ async fn call_tool(params: &Value, client: &ApiClient) -> Result<Value, RpcError
                 .await
                 .map(|(status, body)| json!({ "status": status, "body": body }))
         }
+        "moon_report" => {
+            let run_id = super::require_run_id(optional_positive_int(arguments, "runId")?)
+                .map_err(|error| RpcError::invalid_params(error.message().to_string()))?;
+            let state = required_string(arguments, "state")?;
+            let summary = optional_nonempty_string(arguments, "summary")?;
+            super::submit_report(client, run_id, state, summary).await
+        }
+        "moon_ask" => {
+            let run_id = super::require_run_id(optional_positive_int(arguments, "runId")?)
+                .map_err(|error| RpcError::invalid_params(error.message().to_string()))?;
+            let question = required_content(arguments)?;
+            let options = optional_string_array(arguments, "options")?;
+            let timeout_secs = optional_positive_int(arguments, "timeoutSecs")?;
+            super::ask_question(
+                client,
+                run_id,
+                question,
+                &options,
+                timeout_secs,
+            )
+            .await
+        }
         "moon_list_memories" => {
             let agent_id = required_agent_id(arguments)?;
             let path = if optional_include_revoked(arguments)? {
@@ -491,6 +571,38 @@ fn required_content(arguments: &Map<String, Value>) -> Result<&str, RpcError> {
         return Err(RpcError::invalid_params("content 不能为空"));
     }
     Ok(content)
+}
+
+fn required_string<'a>(arguments: &'a Map<String, Value>, key: &str) -> Result<&'a str, RpcError> {
+    arguments
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| RpcError::invalid_params(format!("{key} 必须是非空字符串")))
+}
+
+fn optional_string_array(
+    arguments: &Map<String, Value>,
+    key: &str,
+) -> Result<Vec<String>, RpcError> {
+    let Some(value) = arguments.get(key) else {
+        return Ok(Vec::new());
+    };
+    if value.is_null() {
+        return Ok(Vec::new());
+    }
+    let items = value
+        .as_array()
+        .ok_or_else(|| RpcError::invalid_params(format!("{key} 必须是字符串数组")))?;
+    let mut result = Vec::with_capacity(items.len());
+    for item in items {
+        let text = item
+            .as_str()
+            .filter(|text| !text.trim().is_empty())
+            .ok_or_else(|| RpcError::invalid_params(format!("{key} 必须是非空字符串数组")))?;
+        result.push(text.to_string());
+    }
+    Ok(result)
 }
 
 fn response(id: Value, result: Value) -> Value {

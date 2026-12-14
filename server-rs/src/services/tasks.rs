@@ -1,13 +1,14 @@
 //! 任务业务规则：发布、列表、受控状态流转与编排激活。
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use serde_json::Value;
 
 use crate::domain::event::{RoomEvent, RoomState};
 use crate::domain::task::{Task, TaskPlan, TaskPriority, TaskStatus};
 use crate::error::{AppError, AppResult};
+use crate::services::callbacks::CallbackService;
 use crate::services::chat::BroadcastFn;
 use crate::services::parse_id;
 use crate::services::require_body;
@@ -42,7 +43,9 @@ pub fn is_allowed_transition(from: TaskStatus, to: TaskStatus) -> bool {
             to,
             TaskStatus::InProgress | TaskStatus::Backlog | TaskStatus::Cancelled
         ),
-        TaskStatus::Done | TaskStatus::Cancelled => false,
+        // 已完成任务可被人的新消息重开；取消是终态，不允许重开。
+        TaskStatus::Done => matches!(to, TaskStatus::InProgress),
+        TaskStatus::Cancelled => false,
     }
 }
 
@@ -52,6 +55,19 @@ pub struct ModeratorTaskInput {
     pub title: String,
     pub description: Option<String>,
     pub plan: TaskPlan,
+}
+
+/// 来源自动建任务的内部输入；来源字段随任务持久化用于审计与评论回流。
+#[derive(Debug, Clone)]
+pub struct SourceTaskInput {
+    pub title: String,
+    pub description: String,
+    pub source_kind: String,
+    pub source_ref: String,
+    pub source_actor: String,
+    pub policy_version: String,
+    /// 来源规则文本；写入任务规则，执行器与主持人提示词都会带出。
+    pub rules: String,
 }
 
 pub struct TaskServiceOptions {
@@ -66,6 +82,7 @@ pub struct TaskService {
     tasks: TaskStore,
     worktrees: Arc<WorktreeService>,
     broadcast: BroadcastFn,
+    callbacks: RwLock<Option<Arc<CallbackService>>>,
 }
 
 impl TaskService {
@@ -75,11 +92,58 @@ impl TaskService {
             tasks: options.tasks,
             worktrees: options.worktrees,
             broadcast: options.broadcast,
+            callbacks: RwLock::new(None),
+        }
+    }
+
+    /// 终态回调服务在装配后注入；未注入时终态只广播不回调。
+    pub fn set_callback_service(&self, callbacks: Arc<CallbackService>) {
+        let mut current = self
+            .callbacks
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
+        *current = Some(callbacks);
+    }
+
+    fn callback_service(&self) -> Option<Arc<CallbackService>> {
+        self.callbacks
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+    }
+
+    /// 任务终态回调；失败只告警，不影响状态流转结果。
+    async fn notify_terminal(&self, task: &Task) {
+        let Some(callbacks) = self.callback_service() else {
+            return;
+        };
+        if let Err(error) = callbacks.enqueue_task(task).await {
+            tracing::warn!(task_id = task.id, %error, "任务终态回调入队失败");
         }
     }
 
     /// 发布任务：状态固定从 `backlog` 开始，created 事件由 store 同事务写入。
     pub async fn create(&self, raw_room_id: &str, body: Value) -> AppResult<Task> {
+        self.create_scoped(raw_room_id, body, None).await
+    }
+
+    /// webhook 触发建任务：记录来源凭据 id，终态可回调该 webhook 的地址。
+    pub async fn create_from_webhook(
+        &self,
+        raw_room_id: &str,
+        webhook_id: i64,
+        body: Value,
+    ) -> AppResult<Task> {
+        self.create_scoped(raw_room_id, body, Some(webhook_id))
+            .await
+    }
+
+    async fn create_scoped(
+        &self,
+        raw_room_id: &str,
+        body: Value,
+        webhook_id: Option<i64>,
+    ) -> AppResult<Task> {
         let room_id = parse_id(raw_room_id)?;
         self.require_room(room_id).await?;
 
@@ -93,6 +157,7 @@ impl TaskService {
             .await?;
         let due_at = parse_optional_timestamp(body.get("dueAt"), "dueAt")?;
         let scheduled_at = parse_optional_timestamp(body.get("scheduledAt"), "scheduledAt")?;
+        let rules = parse_rules(body.get("rules"))?;
 
         self.tasks
             .create(CreateTaskInput {
@@ -106,7 +171,12 @@ impl TaskService {
                 scheduled_at,
                 plan,
                 created_by_agent_id: None,
-                source: None,
+                source: webhook_id.map(|_| "webhook".to_string()),
+                source_kind: webhook_id.map(|_| "webhook".to_string()),
+                source_ref: webhook_id.map(|id| id.to_string()),
+                source_actor: None,
+                policy_version: None,
+                rules,
             })
             .await
     }
@@ -140,6 +210,43 @@ impl TaskService {
                 plan: Some(plan),
                 created_by_agent_id: Some(moderator_agent_id),
                 source: Some("moderator".to_string()),
+                source_kind: None,
+                source_ref: None,
+                source_actor: None,
+                policy_version: None,
+                rules: String::new(),
+            })
+            .await
+    }
+
+    /// 来源自动建任务：记录来源与策略版本，其余字段由来源决定。
+    pub async fn create_from_source(
+        &self,
+        room_id: i64,
+        input: SourceTaskInput,
+    ) -> AppResult<Task> {
+        self.require_room(room_id).await?;
+        if input.title.trim().is_empty() {
+            return Err(AppError::validation("title 必须是非空字符串"));
+        }
+        self.tasks
+            .create(CreateTaskInput {
+                room_id,
+                title: input.title,
+                description: input.description,
+                status: TaskStatus::Backlog,
+                priority: TaskPriority::Normal,
+                assignee_agent_id: None,
+                due_at: None,
+                scheduled_at: None,
+                plan: None,
+                created_by_agent_id: None,
+                source: Some("source".to_string()),
+                source_kind: Some(input.source_kind),
+                source_ref: Some(input.source_ref),
+                source_actor: Some(input.source_actor),
+                policy_version: Some(input.policy_version),
+                rules: input.rules,
             })
             .await
     }
@@ -190,9 +297,40 @@ impl TaskService {
                         state: RoomState::Task(task.clone()),
                     },
                 );
+                self.notify_terminal(&task).await;
                 Ok(task)
             }
         }
+    }
+
+    /// 话题新消息把已完成任务重开为 in_progress，并记录 `reopened` 事件。
+    pub async fn reopen_from_done(
+        &self,
+        task_id: i64,
+        payload: serde_json::Map<String, Value>,
+    ) -> AppResult<Task> {
+        let Some(task) = self.tasks.get_by_id(task_id).await? else {
+            return Err(AppError::not_found(format!("任务不存在：{task_id}")));
+        };
+        if task.status == TaskStatus::InProgress {
+            return Ok(task);
+        }
+        if task.status != TaskStatus::Done {
+            return Err(AppError::invalid_transition(format!(
+                "任务状态 {} 不允许重开",
+                task.status.as_str()
+            )));
+        }
+        let updated = self
+            .transition(
+                &task_id.to_string(),
+                serde_json::json!({ "status": "in_progress" }),
+            )
+            .await?;
+        self.tasks
+            .append_event(task_id, "reopened", Some(&payload))
+            .await?;
+        Ok(updated)
     }
 
     /// 更新可编辑字段；未出现的键保持不变，显式 null 清除可空字段。
@@ -228,6 +366,9 @@ impl TaskService {
                 return Err(AppError::validation("只有待办任务可以设置定时启动"));
             }
             fields.scheduled_at = Some(scheduled_at);
+        }
+        if let Some(value) = body.get("rules") {
+            fields.rules = Some(parse_rules(Some(value))?);
         }
 
         let Some((updated, changed)) = self.tasks.update_fields(task_id, fields).await? else {
@@ -293,7 +434,10 @@ impl TaskService {
         let Some(task) = self.tasks.get_by_id(task_id).await? else {
             return Err(AppError::not_found(format!("任务不存在：{task_id}")));
         };
-        if !matches!(task.status, TaskStatus::Backlog | TaskStatus::InProgress) {
+        if !matches!(
+            task.status,
+            TaskStatus::Backlog | TaskStatus::InProgress | TaskStatus::Blocked
+        ) {
             return Err(AppError::invalid_transition(format!(
                 "任务状态 {} 不允许激活编排",
                 task.status.as_str()
@@ -315,7 +459,7 @@ impl TaskService {
             ));
         }
 
-        if task.status == TaskStatus::Backlog {
+        if matches!(task.status, TaskStatus::Backlog | TaskStatus::Blocked) {
             // 任务级隔离：主工作区是 Git 仓库时创建/复用 worktree；失败降级为 warn，
             // 任务仍按原有工作区选择继续（AC-001 的降级语义）。
             if let Err(error) = self.ensure_worktree(&task, &room).await {
@@ -430,6 +574,23 @@ fn parse_description(value: Option<&Value>) -> AppResult<Option<String>> {
     }
 }
 
+/// 任务规则最大字符数；空串表示明确清空。
+const TASK_RULES_MAX_CHARS: usize = 4000;
+
+fn parse_rules(value: Option<&Value>) -> AppResult<String> {
+    let text = match value {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(text)) => text.clone(),
+        Some(_) => return Err(AppError::validation("rules 必须是字符串")),
+    };
+    if text.chars().count() > TASK_RULES_MAX_CHARS {
+        return Err(AppError::validation(format!(
+            "rules 不能超过 {TASK_RULES_MAX_CHARS} 字符"
+        )));
+    }
+    Ok(text)
+}
+
 fn parse_optional_plan(value: Option<&Value>) -> AppResult<Option<TaskPlan>> {
     match value {
         None | Some(Value::Null) => Ok(None),
@@ -482,7 +643,8 @@ mod tests {
     fn state_machine_matches_contract() {
         assert!(is_allowed_transition(TaskStatus::Backlog, TaskStatus::InProgress));
         assert!(is_allowed_transition(TaskStatus::Review, TaskStatus::Done));
-        assert!(!is_allowed_transition(TaskStatus::Done, TaskStatus::InProgress));
+        assert!(is_allowed_transition(TaskStatus::Done, TaskStatus::InProgress));
+        assert!(!is_allowed_transition(TaskStatus::Cancelled, TaskStatus::InProgress));
         assert!(!is_allowed_transition(TaskStatus::Backlog, TaskStatus::Done));
     }
 

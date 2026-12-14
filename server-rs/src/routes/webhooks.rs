@@ -9,6 +9,7 @@ use axum::{Json, Router};
 use crate::domain::webhook::{RoomWebhook, WebhookCreated, WebhookTriggerResult};
 use crate::error::{AppError, AppResult};
 use crate::routes::parse_json_body;
+use crate::store::callbacks::CallbackDelivery;
 use crate::AppState;
 
 /// 触发凭据请求头；不进 URL，避免写入访问日志与代理历史。
@@ -21,6 +22,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/rooms/{id}/webhooks", get(list_webhooks).post(create_webhook))
         .route("/api/webhooks/{id}", delete(remove_webhook))
         .route("/api/webhooks/trigger", post(trigger_webhook))
+        .route("/api/rooms/{id}/callbacks", get(list_callbacks))
 }
 
 async fn create_webhook(
@@ -48,6 +50,18 @@ async fn remove_webhook(
 ) -> AppResult<StatusCode> {
     state.webhook_service.remove(&id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// 终态回调投递记录；只读，密钥字段已被序列化跳过。
+async fn list_callbacks(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<Vec<CallbackDelivery>>> {
+    let room_id = crate::services::parse_id(&id)?;
+    if state.room_store.get_by_id(room_id).await?.is_none() {
+        return Err(AppError::not_found(format!("房间不存在：{room_id}")));
+    }
+    Ok(Json(state.callback_service.list_by_room(&id).await?))
 }
 
 /// 公开触发：凭据只从请求头读取；成功后由路由启动编排。

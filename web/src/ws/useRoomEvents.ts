@@ -39,6 +39,7 @@ export function isRoomEvent(value: unknown): value is RoomEvent {
     type === "interaction_resolved" ||
     type === "state_changed" ||
     type === "run_activity" ||
+    type === "run_report" ||
     type === "history_cleared" ||
     type === "suggestion_updated"
   );

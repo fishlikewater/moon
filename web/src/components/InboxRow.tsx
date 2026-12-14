@@ -10,6 +10,9 @@ const REASON_LABELS: Record<InboxItem["reason"], string> = {
   failed: "失败",
   running: "进行中",
   unread: "未读",
+  review: "待验收",
+  blocked: "已阻塞",
+  candidate: "候选",
 };
 
 export interface InboxRowProps {
@@ -22,6 +25,7 @@ export interface InboxRowProps {
   onSnooze: (item: InboxItem, until: SnoozeUntil) => void;
   onRetry: (item: InboxItem) => void;
   onAbandon: (item: InboxItem) => void;
+  onDecideCandidate: (item: InboxItem, action: "accept" | "ignore") => void;
 }
 
 /**
@@ -40,14 +44,31 @@ export function InboxRow({
   onSnooze,
   onRetry,
   onAbandon,
+  onDecideCandidate,
 }: InboxRowProps) {
   const [snoozeOpen, setSnoozeOpen] = useState(false);
   const pending = item.interactionStatus === "pending";
   const orphaned = item.interactionStatus === "orphaned";
+  const candidate = item.reason === "candidate";
   const canDone =
-    item.section !== "done" && item.reason !== "running" && !pending && !orphaned;
-  const canSnooze = item.section !== "done";
-  const target = `/rooms/${item.roomId}`;
+    !candidate &&
+    item.section !== "done" &&
+    item.reason !== "running" &&
+    !pending &&
+    !orphaned;
+  const canSnooze = !candidate && item.section !== "done";
+  const target =
+    item.taskId !== undefined
+      ? `/tasks?taskId=${item.taskId}`
+      : item.workflowRunId !== undefined
+        ? "/workflows"
+        : `/rooms/${item.roomId}`;
+  const openLabel =
+    item.taskId !== undefined
+      ? "打开任务"
+      : item.workflowRunId !== undefined
+        ? "打开工作流"
+        : "打开";
   const actionDisabled = busy || readOnly;
   const readOnlyHint = readOnly ? "只读设备无法操作" : undefined;
 
@@ -65,6 +86,12 @@ export function InboxRow({
         <Link className="inbox-row-room" to={target}>
           {item.roomName}
         </Link>
+        {item.title !== undefined && (
+          <span className="inbox-row-title">{item.title}</span>
+        )}
+        {item.summary !== undefined && (
+          <span className="inbox-row-summary">{item.summary}</span>
+        )}
         <div className="inbox-row-meta">
           {item.agentName !== null && (
             <span className="inbox-row-agent">{item.agentName}</span>
@@ -83,6 +110,28 @@ export function InboxRow({
         </span>
       )}
       <div className="inbox-row-actions">
+        {candidate && item.candidateId !== undefined && (
+          <>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={actionDisabled}
+              title={readOnlyHint}
+              onClick={() => onDecideCandidate(item, "accept")}
+            >
+              接受
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm danger-text"
+              disabled={actionDisabled}
+              title={readOnlyHint}
+              onClick={() => onDecideCandidate(item, "ignore")}
+            >
+              忽略
+            </button>
+          </>
+        )}
         {pending && (
           <Link className="btn btn-primary btn-sm" to={target}>
             去处理
@@ -161,7 +210,7 @@ export function InboxRow({
           </div>
         )}
         <Link className="btn btn-ghost btn-sm" to={target}>
-          打开
+          {openLabel}
         </Link>
       </div>
     </article>

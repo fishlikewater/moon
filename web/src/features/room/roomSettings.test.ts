@@ -40,6 +40,7 @@ describe("房间设置草稿", () => {
       "orchestration",
       "permissions",
       "directories",
+      "sources",
       "archive",
     ]);
     expect(nextRoomSettingsSection("overview", "ArrowDown")).toBe("members");

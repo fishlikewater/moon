@@ -27,6 +27,9 @@ use crate::store::{CollaborationStore, DiscussionStore, InteractionStore};
 pub const RECOVERY_SYSTEM_MESSAGE: &str = "服务重启：编排中断，任务已标记为阻塞";
 pub const RECOVERY_DISCUSSION_MESSAGE: &str = "服务重启：讨论中断，已标记为失败";
 pub const RECOVERY_COLLABORATION_MESSAGE: &str = "服务重启：委派批次中断，已标记为失败";
+/// 自动续跑前写入任务的恢复注记。
+pub const RECOVERY_RESUME_NOTE: &str =
+    "服务重启：编排已恢复。先检查工作区、git 历史与外部动作状态，不要重复已完成的对外操作。";
 
 /// 可观测计数，便于启动日志与幂等断言。
 #[derive(Debug, Clone, Default, Serialize)]
@@ -38,6 +41,9 @@ pub struct RecoveryResult {
     pub interrupted_discussions: u64,
     pub interrupted_collaborations: u64,
     pub orphaned_interactions: u64,
+    /// 本次被标记 blocked 的任务 id；自动续跑使用，不进入序列化契约。
+    #[serde(skip)]
+    pub blocked_task_ids: Vec<i64>,
 }
 
 struct InterruptedDiscussion {
@@ -421,5 +427,6 @@ pub async fn recover_interrupted(
         interrupted_discussions: interrupted_discussions.len() as u64,
         interrupted_collaborations: interrupted_collaborations.len() as u64,
         orphaned_interactions,
+        blocked_task_ids: blocked.iter().map(|entry| entry.task_id).collect(),
     })
 }

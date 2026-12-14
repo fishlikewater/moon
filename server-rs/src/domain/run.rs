@@ -35,6 +35,64 @@ impl RunStatus {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RunReportState {
+    Progress,
+    Waiting,
+    Ready,
+    Blocked,
+    Failed,
+    Dropped,
+}
+
+impl RunReportState {
+    pub const ALL: [Self; 6] = [
+        Self::Progress,
+        Self::Waiting,
+        Self::Ready,
+        Self::Blocked,
+        Self::Failed,
+        Self::Dropped,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Progress => "progress",
+            Self::Waiting => "waiting",
+            Self::Ready => "ready",
+            Self::Blocked => "blocked",
+            Self::Failed => "failed",
+            Self::Dropped => "dropped",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "progress" => Some(Self::Progress),
+            "waiting" => Some(Self::Waiting),
+            "ready" => Some(Self::Ready),
+            "blocked" => Some(Self::Blocked),
+            "failed" => Some(Self::Failed),
+            "dropped" => Some(Self::Dropped),
+            _ => None,
+        }
+    }
+}
+
+/// 执行器在一次运行中提交的结构化汇报；只追加，不覆盖历史。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunReport {
+    pub id: i64,
+    pub run_id: i64,
+    pub task_id: Option<i64>,
+    pub state: RunReportState,
+    pub summary: String,
+    pub detail: Option<serde_json::Value>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RunFailureKind {
     /// 凭据无效、无权限。

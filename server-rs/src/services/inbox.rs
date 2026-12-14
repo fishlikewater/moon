@@ -14,24 +14,35 @@ use crate::domain::interaction::InteractionStatus;
 use crate::domain::now_ms;
 use crate::domain::room::Room;
 use crate::domain::run::{AgentRun, RunStatus};
+use crate::domain::source::IntakeCandidate;
+use crate::domain::task::{Task, TaskStatus};
+use crate::domain::workflow::{WorkflowRun, WorkflowRunStatus};
 use crate::error::{AppError, AppResult};
 use crate::store::inbox_state::{InboxStateRow, INBOX_STATUS_DONE, INBOX_STATUS_SNOOZED};
 use crate::store::interactions::InteractionInboxRow;
 use crate::store::read_state::READ_STATE_PRINCIPAL;
 use crate::store::{
-    AgentStore, InboxStateStore, InteractionStore, ReadStateStore, RoomStore, RunStore,
+    AgentStore, InboxStateStore, InteractionStore, ReadStateStore, RoomStore, RunStore, SourceStore,
+    TaskStore, WorkflowStore,
 };
 
 /// 已处理区保留的未答终态交互数量。
 const TERMINAL_INTERACTION_LIMIT: i64 = 50;
 /// 失败运行最多保留的条数；避免历史失败淹没收件箱。
 const FAILED_RUN_LIMIT: usize = 50;
+/// 暂停/失败工作流最多保留的条数。
+const WORKFLOW_RUN_LIMIT: i64 = 50;
+/// 待处理来源候选最多保留的条数。
+const CANDIDATE_LIMIT: i64 = 50;
 
 pub struct InboxService {
     rooms: RoomStore,
     agents: AgentStore,
     interactions: InteractionStore,
     runs: RunStore,
+    tasks: TaskStore,
+    workflows: WorkflowStore,
+    sources: SourceStore,
     read_state: ReadStateStore,
     inbox_state: InboxStateStore,
 }
@@ -42,6 +53,9 @@ impl InboxService {
         agents: AgentStore,
         interactions: InteractionStore,
         runs: RunStore,
+        tasks: TaskStore,
+        workflows: WorkflowStore,
+        sources: SourceStore,
         read_state: ReadStateStore,
         inbox_state: InboxStateStore,
     ) -> Self {
@@ -50,6 +64,9 @@ impl InboxService {
             agents,
             interactions,
             runs,
+            tasks,
+            workflows,
+            sources,
             read_state,
             inbox_state,
         }
@@ -85,6 +102,9 @@ impl InboxService {
         });
         failed.truncate(FAILED_RUN_LIMIT);
         let unread_by_room = self.read_state.unread_counts(READ_STATE_PRINCIPAL).await?;
+        let review_tasks = self.tasks.list_by_status(TaskStatus::Review).await?;
+        let blocked_tasks = self.tasks.list_by_status(TaskStatus::Blocked).await?;
+        let workflow_runs = self.workflows.list_attention(WORKFLOW_RUN_LIMIT).await?;
         let states: HashMap<String, InboxStateRow> = self
             .inbox_state
             .list_all()
@@ -136,6 +156,50 @@ impl InboxService {
                 ));
             }
         }
+        for task in review_tasks.iter().chain(blocked_tasks.iter()) {
+            let Some(room) = room_by_id.get(&task.room_id).copied() else {
+                continue;
+            };
+            let reason = if task.status == TaskStatus::Review {
+                InboxReason::Review
+            } else {
+                InboxReason::Blocked
+            };
+            items.push(task_item(
+                task,
+                room,
+                task.assignee_agent_id
+                    .and_then(|agent_id| agent_by_id.get(&agent_id).copied()),
+                reason,
+            ));
+        }
+        for run in &workflow_runs {
+            let Some(room) = room_by_id.get(&run.room_id).copied() else {
+                continue;
+            };
+            let running = run.status == WorkflowRunStatus::Paused;
+            if !running && run.status != WorkflowRunStatus::Failed {
+                continue;
+            }
+            let waiting = if running {
+                self.workflows.waiting_step_of(run.id).await?
+            } else {
+                None
+            };
+            let reason = if run.status == WorkflowRunStatus::Failed {
+                InboxReason::Failed
+            } else if waiting.is_some() {
+                InboxReason::Question
+            } else {
+                InboxReason::Blocked
+            };
+            items.push(workflow_item(run, room, reason));
+        }
+        for candidate in self.sources.list_pending_candidates(CANDIDATE_LIMIT).await? {
+            if let Some(room) = room_by_id.get(&candidate.room_id).copied() {
+                items.push(candidate_item(&candidate, room));
+            }
+        }
         for (room_id, unread_count) in unread_by_room {
             if unread_count <= 0 {
                 continue;
@@ -156,6 +220,11 @@ impl InboxService {
                 interaction_id: None,
                 interaction_status: None,
                 run_id: None,
+                task_id: None,
+                workflow_run_id: None,
+                candidate_id: None,
+                title: None,
+                summary: None,
                 snoozed_until: None,
             });
         }
@@ -176,8 +245,9 @@ impl InboxService {
         }
 
         needs_you.sort_by(|left, right| {
-            left.created_at
-                .cmp(&right.created_at)
+            needs_you_rank(left.reason)
+                .cmp(&needs_you_rank(right.reason))
+                .then_with(|| right.created_at.cmp(&left.created_at))
                 .then_with(|| left.key.cmp(&right.key))
         });
         running_items.sort_by(|left, right| {
@@ -288,6 +358,11 @@ fn interaction_item(
             status.as_str().to_string()
         }),
         run_id: Some(row.run_id),
+        task_id: None,
+        workflow_run_id: None,
+        candidate_id: None,
+        title: None,
+        summary: None,
         snoozed_until: None,
     }
 }
@@ -319,7 +394,100 @@ fn run_item(
         interaction_id: None,
         interaction_status: None,
         run_id: Some(run.id),
+        task_id: None,
+        workflow_run_id: None,
+        candidate_id: None,
+        title: None,
+        summary: None,
         snoozed_until: None,
+    }
+}
+
+fn task_item(task: &Task, room: &Room, agent: Option<&Agent>, reason: InboxReason) -> InboxItem {
+    let suffix = if reason == InboxReason::Review {
+        "review"
+    } else {
+        "blocked"
+    };
+    InboxItem {
+        key: format!("task:{}:{suffix}", task.id),
+        room_id: room.id,
+        room_name: room.name.clone(),
+        agent_id: task.assignee_agent_id,
+        agent_name: agent.map(|agent| agent.name.clone()),
+        reason,
+        section: InboxSection::NeedsYou,
+        created_at: task.updated_at,
+        unread_count: 0,
+        interaction_id: None,
+        interaction_status: None,
+        run_id: None,
+        task_id: Some(task.id),
+        workflow_run_id: None,
+        candidate_id: None,
+        title: None,
+        summary: None,
+        snoozed_until: None,
+    }
+}
+
+fn workflow_item(run: &WorkflowRun, room: &Room, reason: InboxReason) -> InboxItem {
+    let suffix = match reason {
+        InboxReason::Question => "waiting",
+        InboxReason::Failed => "failed",
+        _ => "paused",
+    };
+    InboxItem {
+        key: format!("workflow:{}:{suffix}", run.id),
+        room_id: room.id,
+        room_name: room.name.clone(),
+        agent_id: None,
+        agent_name: None,
+        reason,
+        section: InboxSection::NeedsYou,
+        created_at: run.ended_at.unwrap_or(run.updated_at),
+        unread_count: 0,
+        interaction_id: None,
+        interaction_status: None,
+        run_id: None,
+        task_id: None,
+        workflow_run_id: Some(run.id),
+        candidate_id: None,
+        title: None,
+        summary: None,
+        snoozed_until: None,
+    }
+}
+
+fn candidate_item(candidate: &IntakeCandidate, room: &Room) -> InboxItem {
+    InboxItem {
+        key: format!("candidate:{}", candidate.id),
+        room_id: room.id,
+        room_name: room.name.clone(),
+        agent_id: None,
+        agent_name: None,
+        reason: InboxReason::Candidate,
+        section: InboxSection::NeedsYou,
+        created_at: candidate.created_at,
+        unread_count: 0,
+        interaction_id: None,
+        interaction_status: None,
+        run_id: None,
+        task_id: None,
+        workflow_run_id: None,
+        candidate_id: Some(candidate.id),
+        title: Some(candidate.title.clone()),
+        summary: Some(format!("{} · {}", candidate.source_name, candidate.summary)),
+        snoozed_until: None,
+    }
+}
+
+/// 需要你处理时的排序权重：任务验收/阻塞与来源候选优先，其余按时间。
+fn needs_you_rank(reason: InboxReason) -> u8 {
+    match reason {
+        InboxReason::Review | InboxReason::Blocked | InboxReason::Candidate => 0,
+        InboxReason::Approval | InboxReason::Question | InboxReason::Failed => 1,
+        InboxReason::Unread | InboxReason::Running => 2,
     }
 }
 
@@ -387,6 +555,29 @@ mod tests {
              INSERT INTO agent_runs
                (id, room_id, agent_id, status, prompt, created_at, finished_at)
              VALUES (2, 1, 1, 'failed', '任务', 20, 30);
+             INSERT INTO tasks (id, room_id, title, status, created_at, updated_at)
+             VALUES (1, 1, '待验收任务', 'review', 50, 55),
+                    (2, 1, '阻塞任务', 'blocked', 56, 57);
+             INSERT INTO workflow_runs
+               (id, name, version, script_hash, room_id, status, created_at, updated_at)
+             VALUES (1, '等待流', 1, 'hash', 1, 'paused', 60, 61),
+                    (2, '失败流', 1, 'hash', 1, 'failed', 70, 71),
+                    (3, '无等待暂停流', 1, 'hash', 1, 'paused', 80, 81);
+             INSERT INTO workflow_steps
+               (id, run_id, name, kind, status, started_at)
+             VALUES (1, 1, '确认', 'ask', 'waiting', 61);
+             INSERT INTO sources
+               (id, room_id, kind, name, config_json, mode, rules_text, state_json,
+                created_at, updated_at)
+             VALUES (1, 1, 'github', '上游仓库', '{}', 'observe', '', '{}', 90, 90);
+             INSERT INTO source_triggers
+               (id, source_id, external_id, kind, actor, title, body, url,
+                payload_json, disposition, created_at)
+             VALUES (1, 1, 'issue:1', 'issue', 'alice', '候选来源', '', '',
+                     '{}', 'candidate', 90);
+             INSERT INTO intake_candidates
+               (id, source_id, trigger_id, room_id, status, title, summary, created_at)
+             VALUES (1, 1, 1, 1, 'pending', '[#1] 候选任务', '@alice · 正文', 90);
              INSERT INTO messages
                (id, room_id, seq, sender_type, sender_agent_id, status, kind,
                 content, created_at)
@@ -400,6 +591,9 @@ mod tests {
             AgentStore::new(db.clone()),
             InteractionStore::new(db.clone()),
             RunStore::new(db.clone()),
+            TaskStore::new(db.clone()),
+            WorkflowStore::new(db.clone()),
+            SourceStore::new(db.clone()),
             ReadStateStore::new(db.clone()),
             InboxStateStore::new(db.clone()),
         );
@@ -437,7 +631,53 @@ mod tests {
         let unread = find_key(&response, "room:2:unread");
         assert_eq!(unread.reason, InboxReason::Unread);
         assert_eq!(unread.unread_count, 1);
-        assert_eq!(response.counts.needs_you, 3);
+
+        let review = find_key(&response, "task:1:review");
+        assert_eq!(review.reason, InboxReason::Review);
+        assert_eq!(review.section, InboxSection::NeedsYou);
+        assert_eq!(review.task_id, Some(1));
+        let blocked = find_key(&response, "task:2:blocked");
+        assert_eq!(blocked.reason, InboxReason::Blocked);
+        assert_eq!(blocked.task_id, Some(2));
+
+        let waiting = find_key(&response, "workflow:1:waiting");
+        assert_eq!(waiting.reason, InboxReason::Question);
+        assert_eq!(waiting.workflow_run_id, Some(1));
+        assert_eq!(
+            find_key(&response, "workflow:2:failed").reason,
+            InboxReason::Failed
+        );
+        assert_eq!(
+            find_key(&response, "workflow:3:paused").reason,
+            InboxReason::Blocked
+        );
+        let candidate = find_key(&response, "candidate:1");
+        assert_eq!(candidate.reason, InboxReason::Candidate);
+        assert_eq!(candidate.section, InboxSection::NeedsYou);
+        assert_eq!(candidate.candidate_id, Some(1));
+        assert_eq!(candidate.title.as_deref(), Some("[#1] 候选任务"));
+        assert!(candidate
+            .summary
+            .as_deref()
+            .is_some_and(|text| text.contains("上游仓库")));
+
+        let position = |key: &str| {
+            response
+                .items
+                .iter()
+                .position(|item| item.key == key)
+                .unwrap()
+        };
+        assert!(
+            position("task:1:review") < position("run:2:failed"),
+            "任务验收应排在运行失败之前"
+        );
+        assert!(
+            position("candidate:1") < position("run:2:failed"),
+            "候选需要人决策，应排在运行失败之前"
+        );
+
+        assert_eq!(response.counts.needs_you, 9);
         assert_eq!(response.counts.running, 1);
         assert_eq!(response.counts.snoozed, 0);
         assert_eq!(response.counts.done, 0);

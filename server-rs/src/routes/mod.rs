@@ -25,6 +25,7 @@ pub mod search;
 pub mod sessions;
 pub mod settings;
 pub mod skills;
+pub mod sources;
 pub mod tasks;
 pub mod timeline;
 pub mod usage;

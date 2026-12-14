@@ -219,6 +219,11 @@ mod tests {
             updated_at,
             worktree_path: None,
             worktree_branch: None,
+            source_kind: None,
+            source_ref: None,
+            source_actor: None,
+            policy_version: None,
+            rules: String::new(),
         }
     }
 

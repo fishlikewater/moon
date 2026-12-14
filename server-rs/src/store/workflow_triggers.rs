@@ -8,7 +8,15 @@ use crate::domain::workflow::WorkflowTrigger;
 use crate::error::AppResult;
 
 const TRIGGER_COLUMNS: &str =
-    "id, workflow_name, version, room_id, name, created_at, last_triggered_at";
+    "id, workflow_name, version, room_id, name, created_at, last_triggered_at, callback_url";
+
+/// 回调配置（含明文签名密钥）；只供回调服务内部读取。
+#[derive(Debug, Clone)]
+pub struct TriggerCallback {
+    pub room_id: i64,
+    pub url: String,
+    pub secret: String,
+}
 /// 占位超过该时长仍未写回 run_id，视为进程中断留下的陈旧占位。
 pub const TRIGGER_DELIVERY_STALE_MS: i64 = 120_000;
 
@@ -41,12 +49,15 @@ impl WorkflowTriggerStore {
         room_id: i64,
         name: &str,
         token_hash: &str,
+        callback_url: Option<&str>,
+        callback_secret: Option<&str>,
     ) -> AppResult<WorkflowTrigger> {
         let created_at = now_ms();
         let result = sqlx::query(
             "INSERT INTO workflow_triggers
-                (workflow_name, version, room_id, name, token_hash, created_at)
-             VALUES (?, ?, ?, ?, ?, ?)",
+                (workflow_name, version, room_id, name, token_hash, created_at,
+                 callback_url, callback_secret)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(workflow_name)
         .bind(version)
@@ -54,6 +65,8 @@ impl WorkflowTriggerStore {
         .bind(name)
         .bind(token_hash)
         .bind(created_at)
+        .bind(callback_url)
+        .bind(callback_secret)
         .execute(self.pool())
         .await?;
         Ok(WorkflowTrigger {
@@ -64,7 +77,25 @@ impl WorkflowTriggerStore {
             name: name.to_string(),
             created_at,
             last_triggered_at: None,
+            callback_url: callback_url.map(str::to_string),
         })
+    }
+
+    /// 终态回调配置；未配置回调时返回 None。
+    pub async fn callback_config(&self, id: i64) -> AppResult<Option<TriggerCallback>> {
+        let row: Option<(i64, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT room_id, callback_url, callback_secret FROM workflow_triggers WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_optional(self.pool())
+        .await?;
+        Ok(row.and_then(|(room_id, url, secret)| {
+            Some(TriggerCallback {
+                room_id,
+                url: url?,
+                secret: secret?,
+            })
+        }))
     }
 
     pub async fn list_by_room(&self, room_id: i64) -> AppResult<Vec<WorkflowTrigger>> {
@@ -233,6 +264,7 @@ struct TriggerRow {
     name: String,
     created_at: i64,
     last_triggered_at: Option<i64>,
+    callback_url: Option<String>,
 }
 
 fn map_row(row: TriggerRow) -> WorkflowTrigger {
@@ -244,5 +276,6 @@ fn map_row(row: TriggerRow) -> WorkflowTrigger {
         name: row.name,
         created_at: row.created_at,
         last_triggered_at: row.last_triggered_at,
+        callback_url: row.callback_url,
     }
 }

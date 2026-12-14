@@ -28,3 +28,6 @@ mod remote_server;
 
 #[path = "cases/attachments_api.rs"]
 mod attachments_api;
+
+#[path = "cases/executor_api.rs"]
+mod executor_api;

@@ -112,6 +112,7 @@ fn run_input_with_system_prompt(
         timeout: None,
         system_prompt: system_prompt.map(str::to_string),
         system_prompt_delivered,
+        moon: None,
     }
 }
 

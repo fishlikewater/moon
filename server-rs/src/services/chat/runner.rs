@@ -150,6 +150,20 @@ impl ChatService {
         // 话题内只按显式 @ 路由；无 @ 只落消息，不触发无 @ 广播或主持人编排，
         // 也不把暂停/额度提示写进主线。
         if let Some(root) = thread_root.as_ref() {
+            // 订阅任务先接收本轮人类消息；交付失败只告警，不阻断消息落库与 @ 路由。
+            if let Some(executor) = self.task_executor() {
+                if let Err(error) = executor
+                    .deliver_thread_message(&room, root.id, &user_message)
+                    .await
+                {
+                    tracing::warn!(
+                        room_id,
+                        thread_root_id = root.id,
+                        error = %error,
+                        "话题消息交付订阅任务失败"
+                    );
+                }
+            }
             let mentions = parse_mention_targets(&content, &members);
             if mentions.is_empty() {
                 return Ok(HandleUserMessageResult {

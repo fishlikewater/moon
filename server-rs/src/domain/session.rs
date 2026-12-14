@@ -28,6 +28,9 @@ pub struct AgentSession {
     /// 话题根消息；主线会话为 None。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread_root_id: Option<i64>,
+    /// 任务执行器会话所属任务；普通会话为 None。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub executor_task_id: Option<i64>,
 }
 
 /// store 层会话对象，额外携带相对存储目录。
@@ -45,6 +48,8 @@ pub struct StoredAgentSession {
     pub last_run_id: Option<i64>,
     /// 话题根消息；主线会话为 None。
     pub thread_root_id: Option<i64>,
+    /// 任务执行器会话所属任务；普通会话为 None。
+    pub executor_task_id: Option<i64>,
     /// 该会话已投递到的全局消息 id；新会话为 0。
     pub last_context_message_id: i64,
     /// 已成功投递的 system prompt hash；新会话为 None。
@@ -66,6 +71,7 @@ impl StoredAgentSession {
             last_used_at: self.last_used_at,
             last_run_id: self.last_run_id,
             thread_root_id: self.thread_root_id,
+            executor_task_id: self.executor_task_id,
         }
     }
 }
@@ -88,6 +94,9 @@ pub struct SessionOverview {
     /// 话题根消息；主线会话为 None。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread_root_id: Option<i64>,
+    /// 任务执行器会话所属任务；普通会话为 None。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub executor_task_id: Option<i64>,
 }
 
 /// 房间成员的会话复用设置。

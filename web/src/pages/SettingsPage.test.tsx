@@ -57,6 +57,7 @@ const settings: AppSettings = {
   notifyRunFailed: true,
   notifyNeedsYou: true,
   notifyDesktopEnabled: true,
+  autoResumeTasks: true,
 };
 
 const provider: ApiProvider = {
@@ -183,6 +184,22 @@ describe("SettingsPage 通知", () => {
     await waitFor(() => expect(settingsUpdate).toHaveBeenCalledTimes(1));
     expect(settingsUpdate.mock.calls[0][0].notifyRunFailed).toBe(false);
     expect(settingsUpdate.mock.calls[0][0].notifyDesktopEnabled).toBe(true);
+  });
+});
+
+describe("SettingsPage 编排", () => {
+  it("自动续跑默认开启，关闭后自动保存", async () => {
+    renderPage();
+
+    await screen.findByRole("heading", { name: "编排" });
+    const checkbox = screen.getByLabelText(
+      "自动续跑被中断的任务",
+    ) as HTMLInputElement;
+    expect(checkbox.checked).toBe(true);
+
+    fireEvent.click(checkbox);
+    await waitFor(() => expect(settingsUpdate).toHaveBeenCalledTimes(1));
+    expect(settingsUpdate.mock.calls[0][0].autoResumeTasks).toBe(false);
   });
 });
 
@@ -366,7 +383,7 @@ describe("SettingsPage 分区导航与搜索", () => {
       within(nav)
         .getAllByRole("button")
         .map((button) => button.textContent),
-    ).toEqual(["通用", "外观", "模型", "智能体", "通知", "数据", "快捷键", "关于"]);
+    ).toEqual(["通用", "外观", "模型", "智能体", "编排", "通知", "数据", "快捷键", "关于"]);
 
     fireEvent.click(within(nav).getByRole("button", { name: "通知" }));
 
