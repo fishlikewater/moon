@@ -14,6 +14,7 @@ import type {
   CollaborationBatch,
   Message,
   QueueJob,
+  RunActivity,
   QueueSnapshot,
   Room,
   RoomSuggestion,
@@ -121,6 +122,7 @@ const pageEnv = vi.hoisted(() => {
     activeRuns: [],
     runDurations: {},
     runIdByMessageId: {},
+    activitiesByRun: {} as Record<number, RunActivity[]>,
     announcement: null,
     unseenCount: 0,
     pendingInteractions: [],
@@ -257,6 +259,7 @@ const pageEnv = vi.hoisted(() => {
     messages,
     initialQueue,
     chat,
+    chatOptions: null as Record<string, unknown> | null,
     room,
     agent,
     patchQueueJob,
@@ -298,7 +301,10 @@ vi.mock("react-router-dom", async (importOriginal) => {
 vi.mock("../hooks/useRoomChat", () => ({
   isEventForRoom: () => true,
   mergeMessages: (value: unknown) => value,
-  useRoomChat: () => pageEnv.chat,
+  useRoomChat: (_roomId: number, options: Record<string, unknown>) => {
+    pageEnv.chatOptions = options;
+    return pageEnv.chat;
+  },
 }));
 
 vi.mock("../components/layout/roomChrome", () => ({
@@ -1463,5 +1469,74 @@ describe("RoomPage 搜索与定位", () => {
     );
     // 搜索面板保持打开，主时间线筛选未被改写。
     expect(screen.getByRole("searchbox", { name: "搜索房间消息" })).toBeTruthy();
+  });
+});
+
+describe("RoomPage 运行活动组", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+    vi.unstubAllGlobals();
+    pageEnv.chat.activitiesByRun = {};
+    pageEnv.chat.messages.pop();
+  });
+
+  it("activitiesByRun 非空时房间时间线展示活动组", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    pageEnv.chat.messages.push({
+      id: 99,
+      roomId: 1,
+      seq: 99,
+      senderType: "agent",
+      senderAgentId: 2,
+      status: "final",
+      kind: "reply",
+      runId: 41,
+      content: "回复",
+      taskId: null,
+      createdAt: 99,
+    });
+    pageEnv.chat.activitiesByRun = {
+      41: [
+        {
+          runId: 41,
+          seq: 1,
+          kind: "tool",
+          title: "调用 shell",
+          detail: "ls",
+          toolCallId: "t1",
+          toolName: "shell",
+          input: '{"command":"ls"}',
+          at: 10,
+        },
+        {
+          runId: 41,
+          seq: 2,
+          kind: "tool",
+          title: "shell 完成",
+          detail: "ok",
+          toolCallId: "t1",
+          ok: true,
+          at: 20,
+        },
+      ],
+    };
+
+    render(<RoomPage />);
+
+    expect(pageEnv.chatOptions?.collectActivities).toBe(true);
+    expect(
+      await screen.findByRole("region", { name: "运行活动" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /已工作 .* 2 个动作 · 1 次工具/ }),
+    ).toBeTruthy();
   });
 });

@@ -144,6 +144,7 @@ export default function RoomPage() {
     activeRuns,
     runDurations,
     runIdByMessageId,
+    activitiesByRun,
     announcement,
     unseenCount,
     pendingInteractions,
@@ -172,6 +173,8 @@ export default function RoomPage() {
     syncUnseenCount,
     markSeen,
   } = useRoomChat(roomId, {
+    // 房间时间线在运行末尾展示活动组；活动按 run 累积，不逐条触发消息重绘。
+    collectActivities: true,
     // 讨论/委派快照按 updatedAt 丢弃迟到广播，与重拉保持同一规则。
     // task 快照由任务页消费，房间页不保留副本。
     onState: applyDiscussionState,
@@ -566,6 +569,8 @@ export default function RoomPage() {
             mentionNames={mentionNames}
             runDurations={runDurations}
             runIdByMessageId={runIdByMessageId}
+            activitiesByRun={activitiesByRun}
+            activeRuns={activeRuns}
             senderName={senderName}
             messageFilter={messageFilter}
             agentFilter={agentFilter}

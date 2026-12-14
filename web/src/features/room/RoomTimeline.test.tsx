@@ -2,7 +2,7 @@
 import { createRef } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Message, Room } from "@moon/shared";
+import type { Message, Room, RunActivity } from "@moon/shared";
 import { groupMessages } from "../../components/messageView";
 import { RoomTimeline, type RoomTimelineProps } from "./RoomTimeline";
 
@@ -60,6 +60,8 @@ function renderTimeline(
     mentionNames: ["成员2"],
     runDurations: {},
     runIdByMessageId: {},
+    activitiesByRun: {},
+    activeRuns: {},
     senderName: (item) => (item.senderType === "user" ? "我" : "成员2"),
     messageFilter: "all",
     agentFilter: null,
@@ -210,5 +212,139 @@ describe("RoomTimeline", () => {
     const props = renderTimeline();
     fireEvent.scroll(document.querySelector(".message-list")!);
     expect(props.onScroll).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("RoomTimeline 运行活动组", () => {
+  function runActivities(): RunActivity[] {
+    return [
+      { runId: 41, seq: 1, kind: "reasoning", title: "思考", detail: "先看日志", at: 10 },
+      {
+        runId: 41,
+        seq: 2,
+        kind: "tool",
+        title: "调用 shell",
+        detail: "ls",
+        toolCallId: "t1",
+        toolName: "shell",
+        input: '{"command":"ls"}',
+        at: 20,
+      },
+      {
+        runId: 41,
+        seq: 3,
+        kind: "tool",
+        title: "shell 完成",
+        detail: "ok",
+        toolCallId: "t1",
+        ok: true,
+        at: 30,
+      },
+    ];
+  }
+
+  const runMessages: Message[] = [
+    message({ id: 10, seq: 1, senderType: "user", content: "开始", createdAt: 1 }),
+    message({ id: 13, seq: 3, runId: 41, kind: "progress", content: "阶段总结", createdAt: 3 }),
+    message({ id: 15, seq: 5, runId: 41, content: "最终回复", createdAt: 5 }),
+    message({ id: 16, seq: 6, senderType: "user", content: "追问", createdAt: 6 }),
+  ];
+
+  it("活动组锚定到运行最后一条可见消息之后", () => {
+    renderTimeline(
+      {
+        activitiesByRun: { 41: runActivities() },
+        runDurations: { 41: 61_000 },
+      },
+      runMessages,
+    );
+
+    expect(
+      screen.getByRole("button", { name: /已工作 01:01 · 3 个动作 · 1 次工具/ }),
+    ).toBeTruthy();
+    const anchor = document.querySelector(
+      ".message-list > .activity-group",
+    ) as HTMLElement;
+    expect(anchor).toBeTruthy();
+    expect(anchor.previousElementSibling?.id).toBe("message-15");
+    expect(anchor.nextElementSibling?.id).toBe("message-16");
+  });
+
+  it("runIdByMessageId 回填运行时同样渲染活动组", () => {
+    renderTimeline(
+      {
+        activitiesByRun: { 41: runActivities() },
+        runIdByMessageId: { 13: 41 },
+      },
+      [
+        message({ id: 10, seq: 1, senderType: "user", content: "开始", createdAt: 1 }),
+        message({ id: 13, seq: 3, content: "回复", createdAt: 3 }),
+      ],
+    );
+
+    const anchor = document.querySelector(
+      ".message-list > .activity-group",
+    ) as HTMLElement;
+    expect(anchor?.previousElementSibling?.id).toBe("message-13");
+  });
+
+  it("运行中活动组露出最近动作", () => {
+    renderTimeline(
+      {
+        activitiesByRun: {
+          41: [
+            {
+              runId: 41,
+              seq: 1,
+              kind: "tool",
+              title: "调用 shell",
+              detail: "ls",
+              toolCallId: "t1",
+              toolName: "shell",
+              input: '{"command":"ls"}',
+              at: 10,
+            },
+          ],
+        },
+        activeRuns: { 41: { runId: 41, agentId: 2 } },
+      },
+      runMessages,
+    );
+
+    expect(screen.getByText("运行中")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /已工作 00:00 · 1 个动作 · 1 次工具/ }),
+    ).toBeTruthy();
+  });
+
+  it("锚点消息被筛选隐藏时不渲染活动组", () => {
+    renderTimeline(
+      {
+        activitiesByRun: { 41: runActivities() },
+        groupedMessages: [],
+      },
+      runMessages,
+    );
+
+    expect(screen.queryByRole("region", { name: "运行活动" })).toBeNull();
+    expect(screen.getByText("当前筛选没有消息。")).toBeTruthy();
+  });
+
+  it("部分筛选隐藏运行消息时活动组不会错挂到可见消息", () => {
+    const userA = message({ id: 10, seq: 1, senderType: "user", content: "开始", createdAt: 1 });
+    const runReply = message({ id: 13, seq: 3, runId: 41, content: "回复", createdAt: 3 });
+    const userB = message({ id: 16, seq: 5, senderType: "user", content: "追问", createdAt: 5 });
+    renderTimeline(
+      {
+        activitiesByRun: { 41: runActivities() },
+        // 运行消息被筛掉，但其他可见消息仍在；锚点必须基于筛选后的可见行。
+        groupedMessages: groupMessages([userA, userB]),
+      },
+      [userA, runReply, userB],
+    );
+
+    expect(screen.queryByRole("region", { name: "运行活动" })).toBeNull();
+    expect(screen.getByText("开始")).toBeTruthy();
+    expect(screen.getByText("追问")).toBeTruthy();
   });
 });

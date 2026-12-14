@@ -1,8 +1,8 @@
 import { Fragment, type RefObject } from "react";
-import type { Message, Room } from "@moon/shared";
+import type { Message, Room, RunActivity } from "@moon/shared";
 import { shouldShowRoundDivider } from "../../components/collaborationView";
 import type { GroupedMessage, MessageFilter } from "../../components/messageView";
-import { MessageRow } from "../chat";
+import { ActivityGroup, MessageRow } from "../chat";
 import { MessageRail } from "./MessageRail";
 import { ChevronDownIcon } from "./roomIcons";
 
@@ -28,6 +28,10 @@ export interface RoomTimelineProps {
   mentionNames: readonly string[];
   runDurations: Readonly<Record<number, number>>;
   runIdByMessageId: Readonly<Record<number, number>>;
+  /** 运行 id → 本次连接收到的活动；历史运行没有活动。 */
+  activitiesByRun: Readonly<Record<number, readonly RunActivity[]>>;
+  /** 正在运行的运行集合；活动组据此显示运行中尾随。 */
+  activeRuns: Readonly<Record<number, unknown>>;
   senderName: (message: Message) => string;
   messageFilter: MessageFilter;
   agentFilter: number | null;
@@ -72,6 +76,8 @@ export function RoomTimeline({
   mentionNames,
   runDurations,
   runIdByMessageId,
+  activitiesByRun,
+  activeRuns,
   senderName,
   messageFilter,
   agentFilter,
@@ -102,6 +108,24 @@ export function RoomTimeline({
   onOpenSearch,
   searchOpen,
 }: RoomTimelineProps) {
+  // 每个运行锚定到最后一条可见消息之后；锚点被筛选隐藏时不显示该运行的活动组。
+  const anchorRunByRow = new Map<number, number>();
+  {
+    const anchorRowByRun = new Map<number, number>();
+    groupedMessages.forEach(({ message }, index) => {
+      const runId = message.runId ?? runIdByMessageId[message.id] ?? null;
+      if (runId === null) {
+        return;
+      }
+      const previous = anchorRowByRun.get(runId);
+      if (previous !== undefined) {
+        anchorRunByRow.delete(previous);
+      }
+      anchorRowByRun.set(runId, index);
+      anchorRunByRow.set(index, runId);
+    });
+  }
+
   return (
     <>
   <div className="message-filter" role="toolbar" aria-label="消息筛选">
@@ -204,6 +228,9 @@ export function RoomTimeline({
           0;
         const runId =
           message.runId ?? runIdByMessageId[message.id] ?? null;
+        const anchorRunId = anchorRunByRow.get(index);
+        const anchorActivities =
+          anchorRunId === undefined ? undefined : activitiesByRun[anchorRunId];
         return (
           <Fragment key={message.id}>
             {showRoundDivider && round !== null && (
@@ -250,6 +277,15 @@ export function RoomTimeline({
               flash={flashMessageId === message.id}
               onLayoutChange={onLayoutChange}
             />
+            {anchorRunId !== undefined &&
+              anchorActivities !== undefined &&
+              anchorActivities.length > 0 && (
+                <ActivityGroup
+                  activities={anchorActivities}
+                  durationMs={runDurations[anchorRunId] ?? null}
+                  running={activeRuns[anchorRunId] !== undefined}
+                />
+              )}
           </Fragment>
         );
       })
