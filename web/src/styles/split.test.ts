@@ -35,8 +35,10 @@ const stylesDir = path.dirname(fileURLToPath(import.meta.url));
 // macOS 窗口适配：新增左上角交通灯样式与侧栏留白，基线随之更新。
 // 执行器能力对齐：新增任务订阅、来源面板与收件箱候选样式，基线随之更新。
 // 房间运行活动组（ZCode 式折叠与工具卡片）样式，基线随之更新。
+// ZCode 式步骤流：去折叠摘要、思考中头部与工具状态点，清理孤儿样式，基线随之更新。
+// 评审修复：删除 .msg.is-progress/.run-turn.is-progress 进度专用样式并移除 sidebar-responsive.css，基线随之更新。
 const baselineSha256 =
-  "3b91f345e2ec32ba83f0ff4df5a1bde8433f8c41461467434987adc6852912b0";
+  "9e97fad548cf9704f9a18b6cd1b03426a02030d6281c497548c8cf8e48febe70";
 
 function normalize(value: string): string {
   return value.replace(/\r\n/g, "\n");

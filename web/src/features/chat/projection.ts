@@ -73,7 +73,8 @@ function activityRow(
  *
  * - 日期行按 `message.createdAt` 的本地日插入；日期行后的首条消息强制不续接。
  * - `runId` 优先取消息持久化字段，历史流式占位才回退到 `runIdByMessageId`。
- * - 活动组按运行锚定到该运行最后一条可见消息之后；没有消息的运行追加到末尾。
+ * - 活动组按运行锚定到该运行首个最终回复之前，步骤先于回答展示；没有回复时
+ *   追加到该运行最后一条可见消息之后；没有消息的运行追加到末尾。
  * - 纯函数：不修改输入，不读取当前时间。
  */
 export function projectChatTimeline(input: ProjectionInput): TimelineEntry[] {
@@ -85,6 +86,7 @@ export function projectChatTimeline(input: ProjectionInput): TimelineEntry[] {
   const grouped = groupMessages(messages);
   const rows: TimelineEntry[] = [];
   const lastMessageRowIndexByRun = new Map<number, number>();
+  const firstReplyRowIndexByRun = new Map<number, number>();
   let previousDay: string | null = null;
 
   for (const { message, isContinuation } of grouped) {
@@ -114,6 +116,9 @@ export function projectChatTimeline(input: ProjectionInput): TimelineEntry[] {
     rows.push({ kind: "message", key: `msg:${message.id}`, ...view });
     if (runId !== null) {
       lastMessageRowIndexByRun.set(runId, rowIndex);
+      if (message.kind === "reply" && !firstReplyRowIndexByRun.has(runId)) {
+        firstReplyRowIndexByRun.set(runId, rowIndex);
+      }
     }
   }
 
@@ -121,8 +126,21 @@ export function projectChatTimeline(input: ProjectionInput): TimelineEntry[] {
     return rows;
   }
 
-  const insertions = new Map<number, TimelineEntry[]>();
+  const insertBefore = new Map<number, TimelineEntry[]>();
+  const insertAfter = new Map<number, TimelineEntry[]>();
   const tail: TimelineEntry[] = [];
+  const push = (
+    map: Map<number, TimelineEntry[]>,
+    index: number,
+    row: TimelineEntry,
+  ) => {
+    const bucket = map.get(index);
+    if (bucket === undefined) {
+      map.set(index, [row]);
+    } else {
+      bucket.push(row);
+    }
+  };
   for (const [rawRunId, activities] of Object.entries(
     input.activitiesByRun,
   )) {
@@ -131,16 +149,16 @@ export function projectChatTimeline(input: ProjectionInput): TimelineEntry[] {
     if (row === null) {
       continue;
     }
-    const anchor = lastMessageRowIndexByRun.get(runId);
-    if (anchor === undefined) {
+    const replyIndex = firstReplyRowIndexByRun.get(runId);
+    if (replyIndex !== undefined) {
+      push(insertBefore, replyIndex, row);
+      continue;
+    }
+    const lastIndex = lastMessageRowIndexByRun.get(runId);
+    if (lastIndex === undefined) {
       tail.push(row);
     } else {
-      const bucket = insertions.get(anchor);
-      if (bucket === undefined) {
-        insertions.set(anchor, [row]);
-      } else {
-        bucket.push(row);
-      }
+      push(insertAfter, lastIndex, row);
     }
   }
 
@@ -153,10 +171,14 @@ export function projectChatTimeline(input: ProjectionInput): TimelineEntry[] {
 
   const result: TimelineEntry[] = [];
   for (let index = 0; index < rows.length; index += 1) {
+    const before = insertBefore.get(index);
+    if (before !== undefined) {
+      result.push(...before.sort(byActivityTime));
+    }
     result.push(rows[index]!);
-    const bucket = insertions.get(index);
-    if (bucket !== undefined) {
-      result.push(...bucket.sort(byActivityTime));
+    const after = insertAfter.get(index);
+    if (after !== undefined) {
+      result.push(...after.sort(byActivityTime));
     }
   }
   result.push(...tail.sort(byActivityTime));

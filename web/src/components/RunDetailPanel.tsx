@@ -325,10 +325,6 @@ export function RunDetailPanel({
   );
   const running =
     selectedRun === null ? selectedActive : selectedRun.status === "running";
-  const runDurationMs =
-    selectedRun === null
-      ? null
-      : Math.max(0, (selectedRun.finishedAt ?? now) - selectedRun.createdAt);
   const timeline = buildRunTimeline(messages, activities);
   const blocks = groupTimelineBlocks(timeline);
   const hasConversation = messages.length > 0;
@@ -570,11 +566,9 @@ export function RunDetailPanel({
                     className={`run-turn is-${block.entry.message.kind} is-${block.entry.message.status}`}
                   >
                     <header className="run-turn-head">
-                      <span className="run-turn-role">
-                        {block.entry.message.kind === "progress"
-                          ? "阶段总结"
-                          : "最终结论"}
-                      </span>
+                      {block.entry.message.kind === "reply" && (
+                        <span className="run-turn-role">最终结论</span>
+                      )}
                       <span className="run-turn-meta">
                         {formatClock(block.entry.message.createdAt)}
                       </span>
@@ -609,7 +603,6 @@ export function RunDetailPanel({
                   <ActivityGroup
                     key={block.entries[0]!.key}
                     activities={block.entries.map((entry) => entry.activity)}
-                    durationMs={runDurationMs}
                     running={running}
                   />
                 ),

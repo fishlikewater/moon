@@ -68,7 +68,6 @@ function renderTimeline(rows: readonly TimelineEntry[]): void {
       rows={rows}
       agent={AGENT}
       activeRuns={{}}
-      runDurations={{}}
       onInspectRun={() => {}}
       onLayoutChange={() => {}}
       listRef={createRef<HTMLDivElement>()}
@@ -161,7 +160,6 @@ describe("ChatTimeline", () => {
         rows={[messageRow(1)]}
         agent={AGENT}
         activeRuns={{}}
-        runDurations={{}}
         onInspectRun={() => {}}
         onLayoutChange={() => {}}
         listRef={createRef<HTMLDivElement>()}
@@ -195,7 +193,6 @@ describe("ChatTimeline 消息定位", () => {
         rows={[messageRow(1), messageRow(2), messageRow(3)]}
         agent={AGENT}
         activeRuns={{}}
-        runDurations={{}}
         onInspectRun={() => {}}
         onLayoutChange={() => {}}
         listRef={createRef<HTMLDivElement>()}

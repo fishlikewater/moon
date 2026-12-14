@@ -104,7 +104,7 @@ describe("projectChatTimeline", () => {
     expect(messages[1]).toMatchObject({ runId: 8, durationMs: 2_500 });
   });
 
-  it("活动组锚定到该运行最后一条消息之后，无消息运行追加到末尾", () => {
+  it("活动组锚定到该运行首个最终回复之前，步骤先于回答展示", () => {
     const activitiesByRun = {
       1: [activity(1, 3, DAY_ONE + 30 * MINUTE), activity(1, 1, DAY_ONE + 10 * MINUTE)],
       2: [activity(2, 1, DAY_ONE + 40 * MINUTE)],
@@ -121,11 +121,11 @@ describe("projectChatTimeline", () => {
 
     expect(rows.map((row) => row.key)).toEqual([
       "day:2026-12-01",
-      "msg:1",
-      "msg:2",
-      "run:2",
-      "msg:3",
       "run:1",
+      "msg:1",
+      "run:2",
+      "msg:2",
+      "msg:3",
       "run:9",
     ]);
     const runOne = rows.find((row) => row.key === "run:1");
@@ -135,6 +135,25 @@ describe("projectChatTimeline", () => {
     }
     // 输入数组保持原顺序，投影内部只生成排序副本。
     expect(activitiesByRun[1].map((item) => item.seq)).toEqual([3, 1]);
+  });
+
+  it("没有最终回复时活动组追加到该运行最后一条消息之后", () => {
+    const rows = projectChatTimeline({
+      messages: [
+        message(1, 1, DAY_ONE, { runId: 5, kind: "progress" }),
+        message(2, 2, DAY_ONE + MINUTE, { senderType: "user", runId: null }),
+      ],
+      activitiesByRun: {
+        5: [activity(5, 1, DAY_ONE + 30_000)],
+      },
+    });
+
+    expect(rows.map((row) => row.key)).toEqual([
+      "day:2026-12-01",
+      "msg:1",
+      "run:5",
+      "msg:2",
+    ]);
   });
 
   it("无消息的多个活动组按首个活动时间排序", () => {

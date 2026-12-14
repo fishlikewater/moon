@@ -145,6 +145,13 @@ afterEach(() => {
 });
 
 describe("MessageRow（共享消息行）", () => {
+  it("阶段总结按普通文本直接输出，不显示徽标", () => {
+    renderRow({ overrides: { kind: "progress", content: "正在整理资料" } });
+
+    expect(screen.getByText("正在整理资料")).toBeTruthy();
+    expect(screen.queryByText("阶段总结")).toBeNull();
+  });
+
   it("用户消息右对齐、智能体消息占满宽度", () => {
     const user = renderRow({ overrides: { senderType: "user", senderAgentId: null } });
     const userRow = user.container.querySelector(".msg");
@@ -158,15 +165,13 @@ describe("MessageRow（共享消息行）", () => {
     expect(agentRow?.classList.contains("msg-agent")).toBe(true);
   });
 
-  it("进度消息是纯文本，不进 Markdown 渲染", () => {
+  it("进度消息直接输出纯文本，不进 Markdown 渲染", () => {
     const { container } = renderRow({
       overrides: { kind: "progress", content: "正在读取文件" },
     });
-    expect(container.querySelector(".is-progress")).not.toBeNull();
+    expect(container.querySelector(".is-progress")).toBeNull();
     expect(container.querySelector(".markdown-body")).toBeNull();
-    expect(
-      container.querySelector(".msg-progress-text")?.textContent,
-    ).toBe("正在读取文件");
+    expect(screen.getByText("正在读取文件")).toBeTruthy();
   });
 
   it("能力关闭时只有复制/链接入口，执行详情回传运行号", () => {

@@ -37,7 +37,6 @@ export interface DirectChatViewProps {
   navigate: NavigateFunction;
   rows: readonly TimelineEntry[];
   activeRuns: ReturnType<typeof useRoomChat>["activeRuns"];
-  runDurations: Readonly<Record<number, number>>;
   chat: ReturnType<typeof useRoomChat>;
   composer: DirectComposer;
   session: DirectSessionActions;
@@ -64,7 +63,6 @@ export function DirectChatView({
   navigate,
   rows,
   activeRuns,
-  runDurations,
   chat,
   composer,
   session,
@@ -157,7 +155,6 @@ export function DirectChatView({
                 rows={rows}
                 agent={agent}
                 activeRuns={activeRuns}
-                runDurations={runDurations}
                 onInspectRun={onInspectRun}
                 onLayoutChange={scroll.onLayoutChange}
                 listRef={scroll.listRef}

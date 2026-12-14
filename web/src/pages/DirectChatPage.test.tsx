@@ -594,10 +594,8 @@ describe("DirectChatPage 时间线", () => {
       render(<DirectChatPage />);
       await screen.findByRole("textbox");
 
-      expect(
-        screen.getByRole("button", { name: /已工作 01:01 · 1 个动作/ }),
-      ).toBeTruthy();
       expect(screen.getByText("读取文件")).toBeTruthy();
+      expect(screen.queryByText(/已工作/)).toBeNull();
       expect(screen.getByRole("region", { name: "运行活动" })).toBeTruthy();
       expect(directEnv.chatOptions?.collectActivities).toBe(true);
     } finally {

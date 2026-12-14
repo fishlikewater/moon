@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { RunActivity } from "@moon/shared";
 import { ActivityGroup } from "./ActivityGroup";
@@ -42,67 +42,30 @@ afterEach(() => cleanup());
 
 describe("ActivityGroup", () => {
   it("没有活动时不渲染", () => {
-    const { container } = render(
-      <ActivityGroup activities={[]} durationMs={0} running={false} />,
-    );
+    const { container } = render(<ActivityGroup activities={[]} running={false} />);
     expect(container.firstChild).toBeNull();
   });
 
-  it("默认折叠只显示摘要，展开后显示全部动作", () => {
-    render(
-      <ActivityGroup
-        activities={[activity(1), activity(2)]}
-        durationMs={61_000}
-        running={false}
-      />,
-    );
+  it("步骤常显：无需展开即可看到全部动作", () => {
+    render(<ActivityGroup activities={[activity(1), activity(2)]} running={false} />);
 
-    const summary = screen.getByRole("button", { name: /已工作 01:01 · 2 个动作/ });
-    expect(summary.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByText("动作 1")).toBeNull();
-
-    fireEvent.click(summary);
-    expect(summary.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("动作 1")).toBeTruthy();
     expect(screen.getByText("细节 2")).toBeTruthy();
-    expect(screen.getByRole("button", { name: /收起/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /展开全部/ })).toBeNull();
+    expect(screen.queryByText(/已工作/)).toBeNull();
   });
 
-  it("运行中折叠时只露出最近 5 条，展开后显示全部", () => {
-    const activities = Array.from({ length: 7 }, (_, index) => activity(index + 1));
-    render(
-      <ActivityGroup activities={activities} durationMs={5_000} running />,
-    );
-
-    expect(screen.getByText("动作 3")).toBeTruthy();
-    expect(screen.getByText("动作 7")).toBeTruthy();
-    expect(screen.queryByText("动作 1")).toBeNull();
-    expect(screen.queryByText("动作 2")).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: /展开全部/ }));
-    expect(screen.getByText("动作 1")).toBeTruthy();
-    expect(screen.getByText("动作 2")).toBeTruthy();
-  });
-
-  it("工具开始/结束配对为卡片，摘要含工具数", () => {
+  it("工具开始/结束配对为卡片并显示状态点", () => {
     const { container } = render(
-      <ActivityGroup
-        activities={[toolStart(), toolEnd(true)]}
-        durationMs={61_000}
-        running={false}
-      />,
+      <ActivityGroup activities={[toolStart(), toolEnd(true)]} running={false} />,
     );
-
-    const summary = screen.getByRole("button", {
-      name: /已工作 01:01 · 2 个动作 · 1 次工具/,
-    });
-    fireEvent.click(summary);
 
     expect(screen.getByText("shell")).toBeTruthy();
     expect(screen.getByText("成功")).toBeTruthy();
     const card = container.querySelector("details.activity-tool");
     expect(card).not.toBeNull();
     expect((card as HTMLDetailsElement).open).toBe(false);
+    expect(card?.querySelector(".activity-tool-dot")).not.toBeNull();
     expect(container.querySelector(".activity-tool-input")?.textContent).toContain(
       '"command": "cargo test"',
     );
@@ -113,13 +76,8 @@ describe("ActivityGroup", () => {
 
   it("失败工具自动展开并标红", () => {
     const { container } = render(
-      <ActivityGroup
-        activities={[toolStart(), toolEnd(false)]}
-        durationMs={61_000}
-        running={false}
-      />,
+      <ActivityGroup activities={[toolStart(), toolEnd(false)]} running={false} />,
     );
-    fireEvent.click(screen.getByRole("button", { name: /展开全部/ }));
 
     const card = container.querySelector("details.activity-tool");
     expect(card?.className).toContain("is-failed");
@@ -132,53 +90,72 @@ describe("ActivityGroup", () => {
 
   it("运行中到达失败结果时卡片自动展开", () => {
     const { container, rerender } = render(
-      <ActivityGroup activities={[toolStart()]} durationMs={5_000} running />,
+      <ActivityGroup activities={[toolStart()]} running />,
     );
-    fireEvent.click(screen.getByRole("button", { name: /展开全部/ }));
     const runningCard = container.querySelector("details.activity-tool");
     expect((runningCard as HTMLDetailsElement).open).toBe(false);
 
-    rerender(
-      <ActivityGroup
-        activities={[toolStart(), toolEnd(false)]}
-        durationMs={5_000}
-        running={false}
-      />,
-    );
+    rerender(<ActivityGroup activities={[toolStart(), toolEnd(false)]} running={false} />);
 
     const card = container.querySelector("details.activity-tool");
     expect(card?.className).toContain("is-failed");
     expect((card as HTMLDetailsElement).open).toBe(true);
   });
 
-  it("运行中未结束的工具标记为运行中", () => {
-    const { container } = render(
-      <ActivityGroup activities={[toolStart()]} durationMs={5_000} running />,
-    );
+  it("运行中未结束的工具标记为运行中并显示脉冲点", () => {
+    const { container } = render(<ActivityGroup activities={[toolStart()]} running />);
 
     expect(screen.getByText("运行中")).toBeTruthy();
-    const card = container.querySelector("details.activity-tool");
-    expect((card as HTMLDetailsElement).open).toBe(false);
+    const dot = container.querySelector(".activity-tool-dot");
+    expect(dot?.className).toContain("pulse-dot");
   });
 
-  it("连续思考合并为默认收起的折叠块", () => {
+  it("连续思考合并为常显思考块", () => {
     const { container } = render(
       <ActivityGroup
         activities={[
           activity(1, { kind: "reasoning", title: "思考", detail: "先看文件" }),
           activity(2, { kind: "reasoning", title: "思考", detail: "再跑测试" }),
         ]}
-        durationMs={2_000}
         running={false}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: /展开全部/ }));
 
-    const details = screen.getByText("思考 · 2 段").closest("details");
-    expect(details).not.toBeNull();
-    expect(details?.open).toBe(false);
+    expect(screen.getByText("思考 · 2 段")).toBeTruthy();
     expect(container.querySelector(".activity-reasoning-text")?.textContent).toBe(
       "先看文件\n再跑测试",
     );
+  });
+
+  it("运行中最后一个思考块显示思考中", () => {
+    render(
+      <ActivityGroup
+        activities={[activity(1, { kind: "reasoning", title: "思考", detail: "正在分析" })]}
+        running
+      />,
+    );
+
+    expect(screen.getByText("思考中…")).toBeTruthy();
+    expect(screen.getByText("正在分析")).toBeTruthy();
+  });
+
+  it("运行中只有最后一个思考块显示思考中", () => {
+    const { container } = render(
+      <ActivityGroup
+        activities={[
+          activity(1, { kind: "reasoning", title: "思考", detail: "先看文件" }),
+          toolStart(2),
+          activity(3, { kind: "reasoning", title: "思考", detail: "再跑测试" }),
+        ]}
+        running
+      />,
+    );
+
+    const heads = container.querySelectorAll(".activity-reasoning-head");
+    expect(heads).toHaveLength(2);
+    expect(heads[0]?.textContent).toBe("思考");
+    expect(heads[0]?.querySelector(".pulse-dot")).toBeNull();
+    expect(heads[1]?.textContent).toContain("思考中…");
+    expect(heads[1]?.querySelector(".pulse-dot")).not.toBeNull();
   });
 });

@@ -108,22 +108,38 @@ export function RoomTimeline({
   onOpenSearch,
   searchOpen,
 }: RoomTimelineProps) {
-  // 每个运行锚定到最后一条可见消息之后；锚点被筛选隐藏时不显示该运行的活动组。
-  const anchorRunByRow = new Map<number, number>();
+  // 步骤流锚定到该运行首个可见最终回复之前；没有回复时放在最后一条可见消息之后。
+  // 锚点被筛选隐藏时不显示该运行的步骤。
+  const stepsBeforeRow = new Map<number, number>();
+  const stepsAfterRow = new Map<number, number>();
   {
-    const anchorRowByRun = new Map<number, number>();
+    const firstReplyRowByRun = new Map<number, number>();
+    const lastRowByRun = new Map<number, number>();
     groupedMessages.forEach(({ message }, index) => {
       const runId = message.runId ?? runIdByMessageId[message.id] ?? null;
       if (runId === null) {
         return;
       }
-      const previous = anchorRowByRun.get(runId);
-      if (previous !== undefined) {
-        anchorRunByRow.delete(previous);
+      lastRowByRun.set(runId, index);
+      if (message.kind === "reply" && !firstReplyRowByRun.has(runId)) {
+        firstReplyRowByRun.set(runId, index);
       }
-      anchorRowByRun.set(runId, index);
-      anchorRunByRow.set(index, runId);
     });
+    for (const [rawRunId, activities] of Object.entries(activitiesByRun)) {
+      if (activities.length === 0) {
+        continue;
+      }
+      const runId = Number(rawRunId);
+      const replyRow = firstReplyRowByRun.get(runId);
+      if (replyRow !== undefined) {
+        stepsBeforeRow.set(replyRow, runId);
+        continue;
+      }
+      const lastRow = lastRowByRun.get(runId);
+      if (lastRow !== undefined) {
+        stepsAfterRow.set(lastRow, runId);
+      }
+    }
   }
 
   return (
@@ -228,9 +244,12 @@ export function RoomTimeline({
           0;
         const runId =
           message.runId ?? runIdByMessageId[message.id] ?? null;
-        const anchorRunId = anchorRunByRow.get(index);
-        const anchorActivities =
-          anchorRunId === undefined ? undefined : activitiesByRun[anchorRunId];
+        const beforeRunId = stepsBeforeRow.get(index);
+        const beforeActivities =
+          beforeRunId === undefined ? undefined : activitiesByRun[beforeRunId];
+        const afterRunId = stepsAfterRow.get(index);
+        const afterActivities =
+          afterRunId === undefined ? undefined : activitiesByRun[afterRunId];
         return (
           <Fragment key={message.id}>
             {showRoundDivider && round !== null && (
@@ -238,6 +257,14 @@ export function RoomTimeline({
                 <span>第 {round} 轮</span>
               </div>
             )}
+            {beforeRunId !== undefined &&
+              beforeActivities !== undefined &&
+              beforeActivities.length > 0 && (
+                <ActivityGroup
+                  activities={beforeActivities}
+                  running={activeRuns[beforeRunId] !== undefined}
+                />
+              )}
             <MessageRow
               message={message}
               name={name}
@@ -277,13 +304,12 @@ export function RoomTimeline({
               flash={flashMessageId === message.id}
               onLayoutChange={onLayoutChange}
             />
-            {anchorRunId !== undefined &&
-              anchorActivities !== undefined &&
-              anchorActivities.length > 0 && (
+            {afterRunId !== undefined &&
+              afterActivities !== undefined &&
+              afterActivities.length > 0 && (
                 <ActivityGroup
-                  activities={anchorActivities}
-                  durationMs={runDurations[anchorRunId] ?? null}
-                  running={activeRuns[anchorRunId] !== undefined}
+                  activities={afterActivities}
+                  running={activeRuns[afterRunId] !== undefined}
                 />
               )}
           </Fragment>

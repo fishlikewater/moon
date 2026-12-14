@@ -17,7 +17,6 @@ export interface ChatTimelineProps {
   rows: readonly TimelineEntry[];
   agent: Agent;
   activeRuns: Readonly<Record<number, unknown>>;
-  runDurations: Readonly<Record<number, number>>;
   onInspectRun: (runId: number) => void;
   onLayoutChange: () => void;
   listRef: RefObject<HTMLDivElement | null>;
@@ -51,7 +50,6 @@ interface RowViewProps {
   row: TimelineEntry;
   agent: Agent;
   activeRuns: Readonly<Record<number, unknown>>;
-  runDurations: Readonly<Record<number, number>>;
   onInspectRun: (runId: number) => void;
   onLayoutChange: () => void;
   copiedId: number | null;
@@ -67,7 +65,6 @@ function TimelineRowView({
   row,
   agent,
   activeRuns,
-  runDurations,
   onInspectRun,
   onLayoutChange,
   copiedId,
@@ -94,7 +91,6 @@ function TimelineRowView({
     return (
       <ActivityGroup
         activities={row.activities}
-        durationMs={runDurations[row.runId] ?? null}
         running={activeRuns[row.runId] !== undefined}
       />
     );
@@ -145,7 +141,6 @@ export function ChatTimeline({
   rows,
   agent,
   activeRuns,
-  runDurations,
   onInspectRun,
   onLayoutChange,
   listRef,
@@ -207,7 +202,6 @@ export function ChatTimeline({
   const rowProps = {
     agent,
     activeRuns,
-    runDurations,
     onInspectRun,
     onLayoutChange,
     copiedId,

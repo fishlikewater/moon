@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   Agent,
   AgentRun,
+  Message,
   RunActivity,
   RunChanges,
   RunDetailResponse,
@@ -84,6 +85,7 @@ function renderPanel(
   running: boolean,
   agentById: ReadonlyMap<number, Agent> = new Map(),
   activities: RunActivity[] = [],
+  messages: Message[] = [],
 ) {
   return render(
     <RunDetailPanel
@@ -92,7 +94,7 @@ function renderPanel(
       selectedRunId={nextDetail.run.id}
       detail={nextDetail}
       activities={activities}
-      messages={[]}
+      messages={messages}
       loading={false}
       error={null}
       now={2_500}
@@ -370,13 +372,36 @@ describe("RunDetailPanel 活动组", () => {
     renderPanel(detail(), false, new Map(), activities);
 
     expect(screen.getByRole("region", { name: "运行活动" })).toBeTruthy();
-    const summary = screen.getByRole("button", {
-      name: /已工作 00:01 · 3 个动作 · 1 次工具/,
-    });
-    fireEvent.click(summary);
-
     expect(screen.getByText("思考")).toBeTruthy();
+    expect(screen.getByText("先读文件")).toBeTruthy();
     expect(screen.getByText("shell")).toBeTruthy();
     expect(screen.getByText("成功")).toBeTruthy();
+  });
+
+  it("阶段总结按普通文本直接输出，不显示角色标签", () => {
+    vi.spyOn(api.runs, "changes").mockResolvedValue({
+      availability: "unavailable",
+      reason: null,
+      before: null,
+      after: null,
+      files: [],
+    });
+    const progress: Message = {
+      id: 31,
+      roomId: 3,
+      seq: 1,
+      senderType: "agent",
+      senderAgentId: 11,
+      status: "final",
+      kind: "progress",
+      runId: 7,
+      content: "正在整理资料",
+      taskId: null,
+      createdAt: 1_500,
+    };
+    renderPanel(detail(), false, new Map(), [], [progress]);
+
+    expect(screen.getByText("正在整理资料")).toBeTruthy();
+    expect(screen.queryByText("阶段总结")).toBeNull();
   });
 });

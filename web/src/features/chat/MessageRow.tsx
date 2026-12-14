@@ -316,8 +316,6 @@ export const MessageRow = memo(function MessageRow({
         message.senderType,
         isModerator,
       )}${
-        message.kind === "progress" ? " is-progress" : ""
-      }${
         isContinuation ? " is-continuation" : ""
       }${discussionKind === "judge" ? " is-judge" : ""}${
         collaborationRole === "summary" ? " is-collaboration-summary" : ""
@@ -387,9 +385,6 @@ export const MessageRow = memo(function MessageRow({
             <span className="badge badge-collaboration">
               {collaborationRoleText}
             </span>
-          )}
-          {message.kind === "progress" && (
-            <span className="badge badge-progress">阶段总结</span>
           )}
           {streaming && (
             <span className="msg-generating">
@@ -614,7 +609,7 @@ export const MessageRow = memo(function MessageRow({
             </Suspense>
           </div>
         ) : (
-          <p className={message.kind === "progress" ? "msg-content msg-progress-text" : "msg-content"}>
+          <p className="msg-content">
             {message.content === "" && streaming ? (
               "正在思考…"
             ) : mentionSegments !== null ? (

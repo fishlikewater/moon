@@ -1535,8 +1535,7 @@ describe("RoomPage 运行活动组", () => {
     expect(
       await screen.findByRole("region", { name: "运行活动" }),
     ).toBeTruthy();
-    expect(
-      screen.getByRole("button", { name: /已工作 .* 2 个动作 · 1 次工具/ }),
-    ).toBeTruthy();
+    expect(screen.getByText("shell")).toBeTruthy();
+    expect(screen.getByText("成功")).toBeTruthy();
   });
 });

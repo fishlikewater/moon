@@ -250,7 +250,7 @@ describe("RoomTimeline 运行活动组", () => {
     message({ id: 16, seq: 6, senderType: "user", content: "追问", createdAt: 6 }),
   ];
 
-  it("活动组锚定到运行最后一条可见消息之后", () => {
+  it("步骤流位于首个可见最终回复之前", () => {
     renderTimeline(
       {
         activitiesByRun: { 41: runActivities() },
@@ -259,15 +259,16 @@ describe("RoomTimeline 运行活动组", () => {
       runMessages,
     );
 
-    expect(
-      screen.getByRole("button", { name: /已工作 01:01 · 3 个动作 · 1 次工具/ }),
-    ).toBeTruthy();
+    expect(screen.getByText("思考")).toBeTruthy();
+    expect(screen.getByText("shell")).toBeTruthy();
+    expect(screen.getByText("成功")).toBeTruthy();
+    expect(screen.queryByText(/已工作/)).toBeNull();
     const anchor = document.querySelector(
       ".message-list > .activity-group",
     ) as HTMLElement;
     expect(anchor).toBeTruthy();
-    expect(anchor.previousElementSibling?.id).toBe("message-15");
-    expect(anchor.nextElementSibling?.id).toBe("message-16");
+    expect(anchor.previousElementSibling?.id).toBe("message-13");
+    expect(anchor.nextElementSibling?.id).toBe("message-15");
   });
 
   it("runIdByMessageId 回填运行时同样渲染活动组", () => {
@@ -285,7 +286,8 @@ describe("RoomTimeline 运行活动组", () => {
     const anchor = document.querySelector(
       ".message-list > .activity-group",
     ) as HTMLElement;
-    expect(anchor?.previousElementSibling?.id).toBe("message-13");
+    expect(anchor?.previousElementSibling?.id).toBe("message-10");
+    expect(anchor?.nextElementSibling?.id).toBe("message-13");
   });
 
   it("运行中活动组露出最近动作", () => {
@@ -312,9 +314,38 @@ describe("RoomTimeline 运行活动组", () => {
     );
 
     expect(screen.getByText("运行中")).toBeTruthy();
-    expect(
-      screen.getByRole("button", { name: /已工作 00:00 · 1 个动作 · 1 次工具/ }),
-    ).toBeTruthy();
+    expect(screen.getByText("shell")).toBeTruthy();
+  });
+
+  it("没有可见回复时步骤流回退到该运行最后一条消息之后", () => {
+    const progress = message({
+      id: 13,
+      seq: 3,
+      runId: 41,
+      kind: "progress",
+      content: "阶段总结",
+      createdAt: 3,
+    });
+    const nextUser = message({
+      id: 16,
+      seq: 5,
+      senderType: "user",
+      senderAgentId: null,
+      content: "追问",
+      createdAt: 5,
+    });
+
+    renderTimeline({ activitiesByRun: { 41: runActivities() } }, [
+      progress,
+      nextUser,
+    ]);
+
+    const anchor = document.querySelector(
+      ".message-list > .activity-group",
+    ) as HTMLElement;
+    expect(anchor).toBeTruthy();
+    expect(anchor.previousElementSibling?.id).toBe("message-13");
+    expect(anchor.nextElementSibling?.id).toBe("message-16");
   });
 
   it("锚点消息被筛选隐藏时不渲染活动组", () => {

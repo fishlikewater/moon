@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import type { RunActivity } from "@moon/shared";
-import { formatElapsed } from "../../components/messageView";
 import {
   buildActivityGroups,
   type ActivityGroupEntry,
+  type MetaEntry,
   type ReasoningEntry,
   type ToolCardEntry,
   type ToolCardStatus,
@@ -38,6 +38,7 @@ function ToolEntryView({ entry }: { entry: ToolCardEntry }) {
     }
   }, [failed]);
   const input = prettyJson(entry.input);
+  const running = entry.status === "running";
   return (
     <details
       className={`activity-tool is-${entry.status}`}
@@ -47,6 +48,12 @@ function ToolEntryView({ entry }: { entry: ToolCardEntry }) {
       }
     >
       <summary>
+        <span
+          className={
+            running ? "activity-tool-dot pulse-dot" : "activity-tool-dot"
+          }
+          aria-hidden="true"
+        />
         <span className="activity-tool-name">{entry.name}</span>
         {entry.summary !== null && entry.summary !== "" && (
           <span className="activity-tool-arg">{entry.summary}</span>
@@ -63,19 +70,28 @@ function ToolEntryView({ entry }: { entry: ToolCardEntry }) {
   );
 }
 
-function ReasoningEntryView({ entry }: { entry: ReasoningEntry }) {
+function ReasoningEntryView({
+  entry,
+  live,
+}: {
+  entry: ReasoningEntry;
+  live: boolean;
+}) {
   const label = entry.count > 1 ? `思考 · ${entry.count} 段` : "思考";
   return (
-    <details className="activity-reasoning">
-      <summary>{label}</summary>
+    <div className="activity-reasoning">
+      <div className="activity-reasoning-head">
+        {live && <span className="pulse-dot" aria-hidden="true" />}
+        <span>{live ? "思考中…" : label}</span>
+      </div>
       {entry.text !== "" && (
         <p className="activity-reasoning-text">{entry.text}</p>
       )}
-    </details>
+    </div>
   );
 }
 
-function MetaEntryView({ entry }: { entry: Extract<ActivityGroupEntry, { kind: "meta" }> }) {
+function MetaEntryView({ entry }: { entry: MetaEntry }) {
   const { activity } = entry;
   const kindLabel =
     activity.kind === "usage" ? "用量" : activity.kind === "approval" ? "审批" : "提示";
@@ -90,9 +106,15 @@ function MetaEntryView({ entry }: { entry: Extract<ActivityGroupEntry, { kind: "
   );
 }
 
-function EntryView({ entry }: { entry: ActivityGroupEntry }) {
+function EntryView({
+  entry,
+  live,
+}: {
+  entry: ActivityGroupEntry;
+  live: boolean;
+}) {
   if (entry.kind === "reasoning") {
-    return <ReasoningEntryView entry={entry} />;
+    return <ReasoningEntryView entry={entry} live={live} />;
   }
   if (entry.kind === "tool") {
     return <ToolEntryView entry={entry} />;
@@ -112,60 +134,35 @@ function EntryView({ entry }: { entry: ActivityGroupEntry }) {
 
 export interface ActivityGroupProps {
   activities: readonly RunActivity[];
-  durationMs: number | null;
   running: boolean;
 }
 
 /**
- * 一次运行的活动组（ZCode 式）：默认折叠；运行中即使折叠也露出最近 5 组。
+ * 一次运行的步骤流（ZCode 式）：思考块与工具卡按发生顺序常显，
+ * 不做整体折叠；运行中最后一个思考块显示「思考中…」。
  *
- * 连续思考合并为折叠块，工具按 toolCallId 配对成卡片；失败卡片自动展开
- * 并标红。无结构化字段的旧活动回退为标题+明细。
+ * 失败工具卡自动展开并标红；无结构化字段的旧活动回退为标题+明细。
  */
-export function ActivityGroup({
-  activities,
-  durationMs,
-  running,
-}: ActivityGroupProps) {
-  const [open, setOpen] = useState(false);
+export function ActivityGroup({ activities, running }: ActivityGroupProps) {
   if (activities.length === 0) {
     return null;
   }
 
   const model = buildActivityGroups(activities, running);
-  const elapsed = formatElapsed(durationMs ?? 0);
-  const summary =
-    model.toolCount > 0
-      ? `已工作 ${elapsed} · ${model.activityCount} 个动作 · ${model.toolCount} 次工具`
-      : `已工作 ${elapsed} · ${model.activityCount} 个动作`;
-  const toggleLabel = open ? "收起" : "展开全部";
-
-  const visible = open
-    ? model.entries
-    : running
-      ? model.entries.slice(-5)
-      : [];
+  const lastIndex = model.entries.length - 1;
 
   return (
     <section className="activity-group" aria-label="运行活动">
-      <button
-        type="button"
-        className="activity-summary"
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-      >
-        <span>{summary}</span>
-        <span className="activity-toggle">{toggleLabel}</span>
-      </button>
-      {visible.length > 0 && (
-        <ul className="activity-list">
-          {visible.map((entry) => (
-            <li key={entry.key} className={`activity-item is-${entry.kind}`}>
-              <EntryView entry={entry} />
-            </li>
-          ))}
-        </ul>
-      )}
+      <ul className="activity-list">
+        {model.entries.map((entry, index) => (
+          <li key={entry.key} className={`activity-item is-${entry.kind}`}>
+            <EntryView
+              entry={entry}
+              live={running && index === lastIndex && entry.kind === "reasoning"}
+            />
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

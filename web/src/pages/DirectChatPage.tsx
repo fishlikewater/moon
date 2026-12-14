@@ -293,7 +293,6 @@ export default function DirectChatPage() {
       navigate={navigate}
       rows={timeline}
       activeRuns={chat.activeRuns}
-      runDurations={chat.runDurations}
       chat={chat}
       composer={composer}
       session={session}

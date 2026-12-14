@@ -17,12 +17,6 @@
   border-style: dashed;
 }
 
-.run-turn.is-progress {
-  margin-right: 24px;
-  background: var(--color-surface-muted);
-  border-left: 3px solid var(--color-primary-border);
-}
-
 .run-turn.is-failed {
   border-color: var(--color-danger-border, var(--color-border));
 }
@@ -38,10 +32,6 @@
   color: var(--color-text-secondary);
   font-size: 12px;
   font-weight: 650;
-}
-
-.run-turn.is-progress .run-turn-role {
-  color: var(--color-text-muted);
 }
 
 .run-turn-meta {

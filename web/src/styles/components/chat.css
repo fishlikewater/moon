@@ -58,49 +58,18 @@
   color: var(--color-primary-deep);
 }
 
-/* 一次运行的活动组：默认折叠，运行中露出最近 5 条。 */
+/* 一次运行的步骤流：思考块与工具卡按序常显，不做整体折叠。 */
 .activity-group {
   width: 100%;
   max-width: 100%;
   min-width: 0;
 }
 
-.activity-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  width: 100%;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-muted);
-  color: var(--color-text-muted);
-  font: inherit;
-  font-size: var(--text-xs);
-  text-align: left;
-  cursor: pointer;
-}
-
-.activity-summary:hover {
-  border-color: var(--color-border-strong);
-}
-
-.activity-summary:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
-}
-
-.activity-toggle {
-  flex: none;
-  color: var(--color-primary);
-}
-
 .activity-list {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  margin: var(--space-2) 0 0;
+  margin: 0;
   padding: 0 0 0 var(--space-3);
   list-style: none;
 }
@@ -124,11 +93,14 @@
   overflow-wrap: anywhere;
 }
 
-/* 思考聚合块：连续 reasoning 合并后默认收起。 */
-.activity-reasoning summary {
+/* 思考块：连续 reasoning 合并后常显；运行中头部显示「思考中…」。 */
+.activity-reasoning-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
-  cursor: pointer;
+  font-weight: 600;
 }
 
 .activity-reasoning-text {
@@ -159,6 +131,22 @@
   align-items: center;
   gap: var(--space-2);
   cursor: pointer;
+}
+
+.activity-tool-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--color-text-muted);
+}
+
+.activity-tool.is-ok .activity-tool-dot {
+  background: var(--color-success);
+}
+
+.activity-tool.is-failed .activity-tool-dot {
+  background: var(--color-danger);
 }
 
 .activity-tool-name {
