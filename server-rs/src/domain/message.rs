@@ -209,6 +209,9 @@ pub struct Message {
     /// 作为话题根时的回复数；非根消息为 0。
     pub thread_reply_count: i64,
     pub created_at: i64,
+    /// 所属运行创建时间；用于将运行耗时与内容锚定后的 `created_at` 解耦。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_started_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]

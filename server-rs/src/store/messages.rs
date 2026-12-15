@@ -23,7 +23,8 @@ const MESSAGE_COLUMNS: &str = "id, room_id, seq, sender_type, sender_agent_id, s
      collaboration_batch_id, collaboration_round, collaboration_role, created_at, \
      thread_root_id, deleted_at, \
      (SELECT COUNT(*) FROM messages AS thread_replies \
-       WHERE thread_replies.thread_root_id = messages.id) AS thread_reply_count";
+       WHERE thread_replies.thread_root_id = messages.id) AS thread_reply_count, \
+     (SELECT created_at FROM agent_runs WHERE agent_runs.id = messages.run_id) AS run_started_at";
 
 #[derive(Debug, Clone)]
 pub struct AppendMessageInput {
@@ -98,6 +99,8 @@ pub struct UpdateMessageInput {
     pub content: Option<String>,
     pub status: Option<MessageStatus>,
     pub kind: Option<MessageKind>,
+    /// 占位消息内容锚定时间：首次产出内容时更新 `created_at`。
+    pub created_at: Option<i64>,
 }
 
 /// 讨论消息的结构化字段补丁；discussionId/round 在创建时固定。
@@ -481,19 +484,24 @@ impl MessageStore {
         let content = patch.content.unwrap_or_else(|| existing.content.clone());
         let status = patch.status.unwrap_or(existing.status);
         let kind = patch.kind.unwrap_or(existing.kind);
+        let created_at = patch.created_at.unwrap_or(existing.created_at);
 
-        sqlx::query("UPDATE messages SET content = ?, status = ?, kind = ? WHERE id = ?")
-            .bind(&content)
-            .bind(status.as_str())
-            .bind(kind.as_str())
-            .bind(id)
-            .execute(self.pool())
-            .await?;
+        sqlx::query(
+            "UPDATE messages SET content = ?, status = ?, kind = ?, created_at = ? WHERE id = ?",
+        )
+        .bind(&content)
+        .bind(status.as_str())
+        .bind(kind.as_str())
+        .bind(created_at)
+        .bind(id)
+        .execute(self.pool())
+        .await?;
 
         Ok(Some(Message {
             content,
             status,
             kind,
+            created_at,
             ..existing
         }))
     }
@@ -826,6 +834,7 @@ fn message_from(input: AppendMessageInput, id: i64, seq: i64, created_at: i64) -
         deleted_at: None,
         thread_reply_count: 0,
         created_at,
+        run_started_at: None,
     }
 }
 
@@ -863,6 +872,7 @@ struct MessageRow {
     deleted_at: Option<i64>,
     thread_reply_count: i64,
     created_at: i64,
+    run_started_at: Option<i64>,
 }
 
 fn map_message_row(row: MessageRow) -> AppResult<Message> {
@@ -939,5 +949,6 @@ fn map_message_row(row: MessageRow) -> AppResult<Message> {
         deleted_at: row.deleted_at,
         thread_reply_count: row.thread_reply_count,
         created_at: row.created_at,
+        run_started_at: row.run_started_at,
     })
 }

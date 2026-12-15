@@ -16,17 +16,14 @@ use crate::store::RunActivityStore;
 
 /// 单个运行保留的活动条数上限；超出时丢弃最旧条目。
 pub const RUN_ACTIVITY_LIMIT: usize = 300;
-/// 单条活动明细的最大字符数。
-pub const RUN_ACTIVITY_DETAIL_LIMIT: usize = 800;
 /// 注册表最多保留的运行数。
 pub const RUN_ACTIVITY_RUN_LIMIT: usize = 200;
 /// 活动保留期：早于 30 天的活动由启动与周期清理删除。
 pub const RUN_ACTIVITY_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
 const RUN_ACTIVITY_TITLE_LIMIT: usize = 120;
+/// ToolStart 单行摘要上限；工具结果全文直接存 `detail`，不经该摘要截断。
 const TOOL_PAYLOAD_LIMIT: usize = 400;
-/// 工具输入落库前的 JSON 文本上限；超出时截断为 JSON 字符串。
-pub const TOOL_INPUT_LIMIT: usize = 2000;
 
 const PREFERRED_INPUT_KEYS: [&str; 8] = [
     "command",
@@ -74,7 +71,7 @@ impl RunActivityRegistry {
             detail: if trimmed.is_empty() {
                 None
             } else {
-                Some(truncate(trimmed, RUN_ACTIVITY_DETAIL_LIMIT))
+                Some(trimmed.to_string())
             },
             tool_call_id: clean_meta_text(meta.tool_call_id),
             tool_name: clean_meta_text(meta.tool_name),
@@ -177,20 +174,15 @@ fn clean_meta_text(value: Option<String>) -> Option<String> {
     }
 }
 
-/// 序列化工具输入；超长时截断文本再包成 JSON 字符串，字段始终是合法 JSON。
+/// 序列化工具输入；完整保留 JSON 文本，仅空值返回 None。
 fn serialize_tool_input(value: &Value) -> Option<String> {
     if value.is_null() {
         return None;
     }
-    let text = serde_json::to_string(value).ok()?;
-    if text.chars().count() > TOOL_INPUT_LIMIT {
-        serde_json::to_string(&truncate(&text, TOOL_INPUT_LIMIT)).ok()
-    } else {
-        Some(text)
-    }
+    serde_json::to_string(value).ok()
 }
 
-/// 把工具输入压缩成一行可读摘要；返回值已截断。
+/// 把工具输入压缩成一行可读摘要（ToolStart 单行展示用，最多 400 字符）。
 pub fn summarize_tool_payload(value: &Value) -> Option<String> {
     match value {
         Value::Null => None,
@@ -330,7 +322,7 @@ mod tests {
     }
 
     #[test]
-    fn records_tool_meta_and_truncates_long_input() {
+    fn records_tool_meta_and_preserves_full_input() {
         let registry = RunActivityRegistry::default();
         let start = registry.record(
             1,
@@ -368,22 +360,70 @@ mod tests {
         assert_eq!(end.input, None);
         assert_eq!(end.ok, Some(false));
 
-        let long_input = "x".repeat(TOOL_INPUT_LIMIT + 50);
-        let truncated = registry.record(
+        // 结构化长输入：完整 JSON 落库，不经截断包装。
+        let long_object = json!({
+            "path": "notes.md",
+            "content": format!("{}{}", "x".repeat(2500), "TAIL_OBJECT"),
+        });
+        let stored_object = registry.record(
+            1,
+            RunActivityKind::Tool,
+            "调用 write",
+            None,
+            RunActivityMeta {
+                input: Some(long_object.clone()),
+                ..RunActivityMeta::default()
+            },
+        );
+        let stored = stored_object
+            .input
+            .as_deref()
+            .expect("完整输入必须落库");
+        let parsed_object: Value =
+            serde_json::from_str(stored).expect("完整输入必须是合法 JSON 对象");
+        assert_eq!(parsed_object, long_object);
+
+        // 非对象长输入（字符串）：仍作为完整 JSON 字符串保存。
+        let long_input = format!("{}{}", "y".repeat(2500), "TAIL_TEXT");
+        let stored_string = registry.record(
             1,
             RunActivityKind::Tool,
             "调用 shell",
             None,
             RunActivityMeta {
-                input: Some(Value::String(long_input)),
+                input: Some(Value::String(long_input.clone())),
                 ..RunActivityMeta::default()
             },
         );
-        let stored = truncated.input.as_deref().expect("截断输入仍要落库");
-        let parsed: Value = serde_json::from_str(stored).expect("截断后必须是合法 JSON");
-        let text = parsed.as_str().expect("超长输入保存为 JSON 字符串");
-        assert!(text.chars().count() <= TOOL_INPUT_LIMIT + 1);
-        assert!(text.ends_with('…'), "截断标记必须保留：{}", &text[text.len()-8..]);
+        let stored = stored_string.input.as_deref().expect("长输入必须落库");
+        let parsed: Value = serde_json::from_str(stored).expect("输入必须是合法 JSON");
+        assert_eq!(parsed.as_str(), Some(long_input.as_str()));
+        assert!(!stored.contains('…'), "完整输入不应附加截断标记");
+    }
+
+    #[test]
+    fn record_preserves_full_detail_while_title_stays_bounded() {
+        let registry = RunActivityRegistry::default();
+        let long_detail = format!("{}{}", "d".repeat(1400), "TAIL_DETAIL");
+        let activity = registry.record(
+            1,
+            RunActivityKind::Tool,
+            &"长标题".repeat(80),
+            Some(&long_detail),
+            RunActivityMeta::default(),
+        );
+        assert_eq!(activity.detail.as_deref(), Some(long_detail.as_str()));
+        assert_eq!(activity.title.chars().count(), RUN_ACTIVITY_TITLE_LIMIT + 1);
+        assert!(activity.title.ends_with('…'));
+    }
+
+    #[test]
+    fn summarize_tool_payload_keeps_compact_summary_limit() {
+        let long_command = format!("{}{}", "c".repeat(TOOL_PAYLOAD_LIMIT + 30), "TAIL");
+        let summary = summarize_tool_payload(&json!({ "command": long_command }))
+            .expect("应生成摘要");
+        assert_eq!(summary.chars().count(), TOOL_PAYLOAD_LIMIT + 1);
+        assert!(summary.ends_with('…'));
     }
 
     #[test]

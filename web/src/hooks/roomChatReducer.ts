@@ -265,6 +265,7 @@ export function isEventForRoom(
  */
 export function collectStreamingRuns(
   messages: readonly Message[],
+  previousRuns: Readonly<Record<number, ActiveRun>> = {},
 ): {
   runs: Record<number, ActiveRun>;
   byMessage: Record<number, number>;
@@ -283,7 +284,12 @@ export function collectStreamingRuns(
       runId: message.runId,
       agentId: message.senderAgentId,
       messageId: message.id,
-      startedAt: message.createdAt,
+      // createdAt 会锚定到首片内容时刻；运行起点优先取服务端关联运行时间，
+      // 其次保留本会话已登记的起点，最后才回退消息时间。
+      startedAt:
+        message.runStartedAt ??
+        previousRuns[message.runId]?.startedAt ??
+        message.createdAt,
     };
     byMessage[message.id] = message.runId;
   }
@@ -313,7 +319,7 @@ export function roomChatReducer(
           };
     case "history": {
       const merged = mergeMessages(state.messages, action.messages);
-      const { runs } = collectStreamingRuns(merged);
+      const { runs } = collectStreamingRuns(merged, state.activeRuns);
       return {
         state: {
           ...state,
@@ -325,7 +331,7 @@ export function roomChatReducer(
       };
     }
     case "replace_history": {
-      const { runs } = collectStreamingRuns(action.messages);
+      const { runs } = collectStreamingRuns(action.messages, state.activeRuns);
       return {
         state: {
           ...state,
@@ -408,7 +414,7 @@ function applyResync(
     return { state, effects };
   }
   const merged = mergeMessages(state.messages, messages);
-  const { runs, byMessage } = collectStreamingRuns(merged);
+  const { runs, byMessage } = collectStreamingRuns(merged, state.activeRuns);
   return {
     state: {
       ...state,
@@ -601,7 +607,13 @@ function applyEvent(
         ...state,
         messages: state.messages.map((item) =>
           item.id === event.messageId
-            ? { ...item, content: item.content + event.text }
+            ? {
+                ...item,
+                content: item.content + event.text,
+                ...(event.createdAt !== undefined
+                  ? { createdAt: event.createdAt }
+                  : {}),
+              }
             : item,
         ),
       },

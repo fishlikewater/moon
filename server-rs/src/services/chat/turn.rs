@@ -224,6 +224,8 @@ impl ChatService {
             room_id,
             current_message.id,
         );
+        // 占位消息的 created_at 先锚定到首次内容产出时刻，避免活动被排到回复之后。
+        let mut current_message_started = false;
         let progress_enabled = options.progress.unwrap_or(!options.moderator_chat);
 
         let mut segment = String::new();
@@ -411,8 +413,37 @@ impl ChatService {
                         match event {
                             RunEvent::TextDelta(text) => {
                                 segment.push_str(&text);
+                                let mut anchor: Option<i64> = None;
+                                if !text.is_empty() && !current_message_started {
+                                    current_message_started = true;
+                                    let at = crate::domain::now_ms();
+                                    match self
+                                        .messages
+                                        .update(
+                                            current_message.id,
+                                            UpdateMessageInput {
+                                                created_at: Some(at),
+                                                ..UpdateMessageInput::default()
+                                            },
+                                        )
+                                        .await
+                                    {
+                                        Ok(Some(updated)) => current_message = updated,
+                                        Ok(None) => {}
+                                        Err(error) => {
+                                            tracing::warn!(
+                                                room_id,
+                                                run_id = run.id,
+                                                message_id = current_message.id,
+                                                error = %error.message,
+                                                "message content time anchor failed"
+                                            );
+                                        }
+                                    }
+                                    anchor = Some(at);
+                                }
                                 if streaming {
-                                    writer.push(&text).await;
+                                    writer.push(&text, anchor).await;
                                 }
                             }
                             RunEvent::Final(text) => final_text = Some(text),
@@ -437,6 +468,7 @@ impl ChatService {
                                                     content: Some(segment.clone()),
                                                     status: Some(MessageStatus::Final),
                                                     kind: Some(MessageKind::Progress),
+                                                    ..UpdateMessageInput::default()
                                                 },
                                             )
                                             .await
@@ -489,6 +521,7 @@ impl ChatService {
                                         room_id,
                                         current_message.id,
                                     );
+                                    current_message_started = false;
                                     progress_count += 1;
                                     shown_progress.push_str(&segment);
                                     segment.clear();
@@ -531,7 +564,7 @@ impl ChatService {
                                     run.id,
                                     RunActivityKind::Tool,
                                     &title,
-                                    summarize_tool_payload(&Value::String(detail)).as_deref(),
+                                    Some(detail.as_str()),
                                     RunActivityMeta {
                                         tool_call_id,
                                         ok: Some(ok),
@@ -770,6 +803,11 @@ impl ChatService {
                         content: Some(stopped_content.clone()),
                         status: Some(MessageStatus::Final),
                         kind: Some(MessageKind::Reply),
+                        created_at: if current_message_started {
+                            None
+                        } else {
+                            Some(crate::domain::now_ms())
+                        },
                     },
                 )
                 .await?
@@ -905,6 +943,11 @@ impl ChatService {
                         content: Some(failed_content.clone()),
                         status: Some(MessageStatus::Failed),
                         kind: Some(MessageKind::Reply),
+                        created_at: if current_message_started {
+                            None
+                        } else {
+                            Some(crate::domain::now_ms())
+                        },
                     },
                 )
                 .await?
@@ -991,6 +1034,11 @@ impl ChatService {
                         content: Some(content.clone()),
                         status: Some(MessageStatus::Final),
                         kind: Some(MessageKind::Reply),
+                        created_at: if current_message_started {
+                            None
+                        } else {
+                            Some(crate::domain::now_ms())
+                        },
                     },
                 )
                 .await?
@@ -1263,7 +1311,7 @@ impl<'a> StreamingWriter<'a> {
         }
     }
 
-    async fn push(&mut self, text: &str) {
+    async fn push(&mut self, text: &str, created_at: Option<i64>) {
         if text.is_empty() {
             return;
         }
@@ -1272,6 +1320,7 @@ impl<'a> StreamingWriter<'a> {
             room_id: self.room_id,
             message_id: self.message_id,
             text: text.to_string(),
+            created_at,
         });
         if self.last_persist.elapsed() >= Duration::from_millis(STREAM_FLUSH_INTERVAL_MS) {
             self.persist().await;

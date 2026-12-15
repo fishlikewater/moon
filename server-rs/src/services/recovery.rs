@@ -186,6 +186,7 @@ pub async fn recover_interrupted(
                 deleted_at: None,
                 thread_reply_count: 0,
                 created_at: now,
+                run_started_at: None,
             },
         });
     }
@@ -267,6 +268,7 @@ pub async fn recover_interrupted(
                     deleted_at: None,
                     thread_reply_count: 0,
                     created_at: now,
+                    run_started_at: None,
                 },
             });
         }
@@ -341,6 +343,7 @@ pub async fn recover_interrupted(
                     deleted_at: None,
                     thread_reply_count: 0,
                     created_at: now,
+                    run_started_at: None,
                 },
             });
         }

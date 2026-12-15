@@ -97,6 +97,35 @@ describe("buildActivityGroups", () => {
     expect(model.activityCount).toBe(2);
   });
 
+  it("长工具输入与输出在模型层完整保留，不做截断", () => {
+    const longContent = `${"参".repeat(2400)}TAIL_INPUT`;
+    const longOutput = `${"出".repeat(900)}TAIL_OUTPUT`;
+    const model = buildActivityGroups(
+      [
+        start(1, {
+          toolName: "Write",
+          input: JSON.stringify({
+            path: "big.txt",
+            content: longContent,
+            kind: "edit",
+            status: "pending",
+          }),
+        }),
+        end(2, { detail: longOutput }),
+      ],
+      false,
+    );
+    const card = model.entries[0];
+    expect(card?.kind).toBe("tool");
+    if (card?.kind !== "tool") {
+      return;
+    }
+    expect(toolArgsText(card)).toContain("TAIL_INPUT");
+    expect(toolArgsText(card)?.length ?? 0).toBeGreaterThan(2400);
+    expect(card.resultText).toBe(longOutput);
+    expect(card.resultText).toContain("TAIL_OUTPUT");
+  });
+
   it("结束 ok=false 时卡片标记为失败", () => {
     const model = buildActivityGroups([start(1), end(2, { ok: false, detail: "boom" })], false);
 

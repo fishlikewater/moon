@@ -130,6 +130,81 @@ async fn ws_receives_run_and_message_events_for_subscribed_room() {
 }
 
 #[tokio::test]
+async fn ws_message_delta_carries_created_at_only_on_first_chunk() {
+    let app = setup_with_adapter(Some(factory(vec![
+        RunEvent::TextDelta("流".to_string()),
+        RunEvent::TextDelta("式".to_string()),
+        RunEvent::Final("流式".to_string()),
+    ])))
+    .await;
+    let agent = create_agent(&app, "锚点成员").await;
+    let agent_id = agent["id"].as_i64().unwrap();
+    let room = create_room(&app, "锚点房间", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+
+    let (address, server) = start_server(app.state.clone()).await;
+    let url = format!("ws://{address}/ws?roomId={room_id}");
+    let (mut socket, _) = tokio_tungstenite::connect_async(url)
+        .await
+        .expect("connect ws");
+
+    post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@锚点成员 你好" }),
+    )
+    .await;
+
+    let mut events: Vec<Value> = Vec::new();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while tokio::time::Instant::now() < deadline {
+        let incoming = tokio::time::timeout(
+            std::time::Duration::from_millis(500),
+            socket.next(),
+        )
+        .await;
+        let Some(Ok(Message::Text(text))) = incoming.ok().flatten() else {
+            continue;
+        };
+        let event: Value = serde_json::from_str(text.as_str()).unwrap();
+        events.push(event.clone());
+        if event["type"] == "message_final"
+            && event["message"]["senderType"] == "agent"
+        {
+            break;
+        }
+    }
+
+    let deltas: Vec<&Value> = events
+        .iter()
+        .filter(|event| event["type"] == "message_delta")
+        .collect();
+    assert_eq!(deltas.len(), 2, "两片增量应分别广播：{events:?}");
+    let first_created_at = deltas[0]["createdAt"]
+        .as_i64()
+        .expect("首片 message_delta 必须携带内容时间锚");
+    assert!(
+        deltas[1].get("createdAt").is_none(),
+        "后续增量不应携带 createdAt：{:?}",
+        deltas[1]
+    );
+    let final_event = events
+        .iter()
+        .find(|event| {
+            event["type"] == "message_final" && event["message"]["senderType"] == "agent"
+        })
+        .expect("agent message_final");
+    assert_eq!(
+        final_event["message"]["createdAt"].as_i64(),
+        Some(first_created_at),
+        "持久化消息时间应与首片内容锚一致"
+    );
+    assert_eq!(final_event["message"]["content"], "流式");
+
+    server.abort();
+}
+
+#[tokio::test]
 async fn ws_rejects_missing_or_invalid_room_id() {
     let app = setup_with_adapter(None).await;
     let (address, server) = start_server(app.state.clone()).await;

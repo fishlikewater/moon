@@ -763,6 +763,7 @@ mod tests {
                 deleted_at: None,
                 thread_reply_count: 0,
                 created_at: 1,
+                run_started_at: None,
             })
             .collect();
         let compaction = CompactionOptions {

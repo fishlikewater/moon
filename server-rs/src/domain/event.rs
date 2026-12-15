@@ -33,6 +33,9 @@ pub enum RoomEvent {
         room_id: i64,
         message_id: i64,
         text: String,
+        /// 占位消息首次产出内容时携带，客户端据此更新消息时间。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        created_at: Option<i64>,
     },
     MessageFinal {
         room_id: i64,

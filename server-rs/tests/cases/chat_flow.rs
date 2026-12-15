@@ -1,7 +1,9 @@
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::http::StatusCode;
+use futures_util::StreamExt;
 use crate::common::{
     builtin_moderator_id, create_agent, create_room, delete, enable_reuse, get, patch, post, put,
     setup_with_adapter, wait_for_runs, wait_for_system_message,
@@ -10,6 +12,7 @@ use moon_server::adapters::{AdapterFactory, EventStream, HarnessAdapter};
 use moon_server::domain::agent::{Agent, HarnessKind};
 use moon_server::domain::room::RoomPermissionMode;
 use moon_server::domain::run_event::{RunEvent, RunInput};
+use moon_server::services::chat::RunAgentOptions;
 use serde_json::{json, Value};
 
 struct RecordingAdapter {
@@ -39,6 +42,43 @@ fn flow_factory(events: Vec<RunEvent>) -> (AdapterFactory, Arc<Mutex<Vec<RunInpu
     let factory: AdapterFactory = Arc::new(move |_agent: &Agent| {
         Ok(Arc::new(RecordingAdapter {
             events: events.clone(),
+            inputs: captured.clone(),
+        }))
+    });
+    (factory, inputs)
+}
+
+struct DelayedAdapter {
+    steps: Vec<(u64, RunEvent)>,
+    inputs: Arc<Mutex<Vec<RunInput>>>,
+}
+
+impl HarnessAdapter for DelayedAdapter {
+    fn kind(&self) -> HarnessKind {
+        HarnessKind::Fake
+    }
+
+    fn run(&self, input: RunInput) -> EventStream {
+        self.inputs.lock().unwrap().push(input);
+        Box::pin(
+            futures_util::stream::iter(self.steps.clone()).then(|(delay_ms, event)| async move {
+                if delay_ms > 0 {
+                    tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                }
+                Ok::<_, moon_server::error::AppError>(event)
+            }),
+        )
+    }
+}
+
+fn delayed_factory(
+    steps: Vec<(u64, RunEvent)>,
+) -> (AdapterFactory, Arc<Mutex<Vec<RunInput>>>) {
+    let inputs = Arc::new(Mutex::new(Vec::new()));
+    let captured = inputs.clone();
+    let factory: AdapterFactory = Arc::new(move |_agent: &Agent| {
+        Ok(Arc::new(DelayedAdapter {
+            steps: steps.clone(),
             inputs: captured.clone(),
         }))
     });
@@ -94,6 +134,7 @@ async fn mention_runs_member_and_persists_messages() {
     assert_eq!(messages[1]["status"], "final");
     assert_eq!(messages[1]["senderAgentId"], agent_id);
     assert_eq!(messages[1]["runId"], runs[0]["id"]);
+    assert_eq!(messages[1]["runStartedAt"], runs[0]["createdAt"]);
 
     let captured = inputs.lock().unwrap();
     assert_eq!(captured.len(), 1);
@@ -462,6 +503,259 @@ async fn tool_boundaries_split_progress_from_final_reply() {
     let activities = detail.body["activities"].as_array().unwrap();
     assert!(activities.iter().any(|activity| activity["kind"] == "tool"));
     assert_eq!(detail.body["messages"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn final_reply_timestamp_is_anchored_after_last_tool_activity() {
+    let stage = "这是第一阶段的总结，包含足够多的字符用于触发阶段拆分。";
+    let (factory, _inputs) = delayed_factory(vec![
+        (0, RunEvent::TextDelta(stage.to_string())),
+        (
+            30,
+            RunEvent::ToolStart {
+                tool_call_id: "t1".to_string(),
+                name: "shell".to_string(),
+                input: json!({ "command": "cargo test" }),
+            },
+        ),
+        (
+            30,
+            RunEvent::ToolEnd {
+                tool_call_id: Some("t1".to_string()),
+                name: Some("shell".to_string()),
+                ok: true,
+                detail: "ok".to_string(),
+            },
+        ),
+        (30, RunEvent::TextDelta("最终结论是完成。".to_string())),
+        (0, RunEvent::Final("最终结论是完成。".to_string())),
+    ]);
+    let app = setup_with_adapter(Some(factory)).await;
+    let agent = create_agent(&app, "时序成员").await;
+    let agent_id = agent["id"].as_i64().unwrap();
+    let room = create_room(&app, "时序房间", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+
+    post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@时序成员 开始" }),
+    )
+    .await;
+    let runs = wait_for_runs(&app, room_id, 1).await;
+    let run_id = runs[0]["id"].as_i64().unwrap();
+
+    let messages = get(&app, &format!("/api/rooms/{room_id}/messages"))
+        .await
+        .body
+        .as_array()
+        .unwrap()
+        .clone();
+    let agent_messages: Vec<&Value> = messages
+        .iter()
+        .filter(|message| message["senderType"] == "agent")
+        .collect();
+    assert_eq!(agent_messages.len(), 2);
+    assert_eq!(agent_messages[0]["kind"], "progress");
+    assert_eq!(agent_messages[1]["kind"], "reply");
+    let progress_at = agent_messages[0]["createdAt"].as_i64().unwrap();
+    let reply_at = agent_messages[1]["createdAt"].as_i64().unwrap();
+    let run_started_at = runs[0]["createdAt"].as_i64().unwrap();
+    assert_eq!(
+        agent_messages[1]["runStartedAt"].as_i64(),
+        Some(run_started_at),
+        "运行起点保留 agent_runs.created_at，不受内容锚定影响"
+    );
+    assert!(reply_at > run_started_at);
+
+    let detail = get(&app, &format!("/api/rooms/{room_id}/runs/{run_id}")).await;
+    let activities = detail.body["activities"].as_array().unwrap();
+    let tool_start = activities
+        .iter()
+        .find(|item| item["title"] == "调用 shell")
+        .expect("缺少工具开始活动");
+    let tool_end = activities
+        .iter()
+        .find(|item| item["title"] == "shell 完成")
+        .expect("缺少工具完成活动");
+    let tool_start_at = tool_start["at"].as_i64().unwrap();
+    let tool_end_at = tool_end["at"].as_i64().unwrap();
+    assert!(
+        progress_at < tool_start_at,
+        "阶段总结时间应早于后续工具调用：progress={progress_at} tool_start={tool_start_at}"
+    );
+    assert!(
+        reply_at > tool_end_at,
+        "最终回复时间必须晚于最后一次工具结束，避免活动被排到回复下方：reply={reply_at} tool_end={tool_end_at}"
+    );
+    assert!(reply_at > progress_at);
+}
+
+#[tokio::test]
+async fn final_reply_timestamp_follows_tools_when_tools_run_before_any_text() {
+    let (factory, _inputs) = delayed_factory(vec![
+        (
+            0,
+            RunEvent::ToolStart {
+                tool_call_id: "t1".to_string(),
+                name: "shell".to_string(),
+                input: json!({ "command": "pwd" }),
+            },
+        ),
+        (
+            30,
+            RunEvent::ToolEnd {
+                tool_call_id: Some("t1".to_string()),
+                name: Some("shell".to_string()),
+                ok: true,
+                detail: "/workspace".to_string(),
+            },
+        ),
+        (30, RunEvent::TextDelta("最终结论是完成。".to_string())),
+        (0, RunEvent::Final("最终结论是完成。".to_string())),
+    ]);
+    let app = setup_with_adapter(Some(factory)).await;
+    let agent = create_agent(&app, "先工具成员").await;
+    let agent_id = agent["id"].as_i64().unwrap();
+    let room = create_room(&app, "先工具房间", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+
+    post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@先工具成员 开始" }),
+    )
+    .await;
+    let runs = wait_for_runs(&app, room_id, 1).await;
+    let run_id = runs[0]["id"].as_i64().unwrap();
+
+    let messages = get(&app, &format!("/api/rooms/{room_id}/messages"))
+        .await
+        .body
+        .as_array()
+        .unwrap()
+        .clone();
+    let agent_messages: Vec<&Value> = messages
+        .iter()
+        .filter(|message| message["senderType"] == "agent")
+        .collect();
+    assert_eq!(agent_messages.len(), 1);
+    let reply_at = agent_messages[0]["createdAt"].as_i64().unwrap();
+
+    let detail = get(&app, &format!("/api/rooms/{room_id}/runs/{run_id}")).await;
+    let activities = detail.body["activities"].as_array().unwrap();
+    let tool_end = activities
+        .iter()
+        .find(|item| item["title"] == "shell 完成")
+        .expect("缺少工具完成活动");
+    let tool_end_at = tool_end["at"].as_i64().unwrap();
+    assert!(
+        reply_at > tool_end_at,
+        "无前置文本时最终回复也必须晚于工具结束：reply={reply_at} tool_end={tool_end_at}"
+    );
+}
+
+#[tokio::test]
+async fn non_stream_text_delta_still_anchors_persisted_message_time() {
+    // TextDelta 延后 80ms、Final 再延后 300ms：同时锁住首片锚定与终态兜底之间的时间差。
+    let (factory, _inputs) = delayed_factory(vec![
+        (80, RunEvent::TextDelta("非流式回复".to_string())),
+        (300, RunEvent::Final("非流式回复".to_string())),
+    ]);
+    let app = setup_with_adapter(Some(factory)).await;
+    let agent = create_agent(&app, "非流式成员").await;
+    let agent_id = agent["id"].as_i64().unwrap();
+    let room = create_room(&app, "非流式房间", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+    let agent_record = app
+        .state
+        .agent_service
+        .list()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|item| item.id == agent_id)
+        .expect("成员");
+    let mut options = RunAgentOptions::default();
+    options.stream = Some(false);
+    let before = moon_server::domain::now_ms();
+    let run = app
+        .state
+        .chat
+        .run_agent(room_id, &agent_record, "直接运行", None, &options)
+        .await
+        .unwrap();
+    let finished_at = moon_server::domain::now_ms();
+    let run_started_at = run.created_at;
+
+    let messages = get(&app, &format!("/api/rooms/{room_id}/messages"))
+        .await
+        .body
+        .as_array()
+        .unwrap()
+        .clone();
+    let reply = messages
+        .iter()
+        .find(|message| message["senderType"] == "agent")
+        .expect("非流式回复");
+    let reply_at = reply["createdAt"].as_i64().unwrap();
+    assert!(
+        reply_at >= before + 40,
+        "非流式路径也应在内容到达时更新持久化时间：before={before} reply={reply_at}"
+    );
+    assert!(
+        finished_at - reply_at >= 200,
+        "非流式首片内容到达时就必须锚定时间，不能等到终态落定：reply={reply_at} finished={finished_at}"
+    );
+    assert!(reply_at > run_started_at);
+    assert_eq!(reply["runStartedAt"].as_i64(), Some(run_started_at));
+}
+
+#[tokio::test]
+async fn non_stream_final_only_anchors_persisted_message_time_at_finish() {
+    let (factory, _inputs) =
+        delayed_factory(vec![(80, RunEvent::Final("仅终态回复".to_string()))]);
+    let app = setup_with_adapter(Some(factory)).await;
+    let agent = create_agent(&app, "仅终态成员").await;
+    let agent_id = agent["id"].as_i64().unwrap();
+    let room = create_room(&app, "仅终态房间", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+    let agent_record = app
+        .state
+        .agent_service
+        .list()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|item| item.id == agent_id)
+        .expect("成员");
+    let mut options = RunAgentOptions::default();
+    options.stream = Some(false);
+    let before = moon_server::domain::now_ms();
+    let run = app
+        .state
+        .chat
+        .run_agent(room_id, &agent_record, "直接运行", None, &options)
+        .await
+        .unwrap();
+
+    let messages = get(&app, &format!("/api/rooms/{room_id}/messages"))
+        .await
+        .body
+        .as_array()
+        .unwrap()
+        .clone();
+    let reply = messages
+        .iter()
+        .find(|message| message["senderType"] == "agent")
+        .expect("仅终态回复");
+    let reply_at = reply["createdAt"].as_i64().unwrap();
+    assert!(
+        reply_at >= before + 40,
+        "非流式且无流式正文时终态落定也必须锚定时间：before={before} reply={reply_at}"
+    );
+    assert!(reply_at > run.created_at);
+    assert_eq!(reply["runStartedAt"].as_i64(), Some(run.created_at));
 }
 
 #[tokio::test]

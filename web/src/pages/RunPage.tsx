@@ -131,11 +131,40 @@ export default function RunPage() {
             changed = true;
             next[Number(runId)] = list.map((message) =>
               message.id === event.messageId
-                ? { ...message, content: message.content + event.text }
+                ? {
+                    ...message,
+                    content: message.content + event.text,
+                    ...(event.createdAt !== undefined
+                      ? { createdAt: event.createdAt }
+                      : {}),
+                  }
                 : message,
             );
           }
           return changed ? next : previous;
+        });
+        // 中途打开运行页时目标消息只存在于已加载详情里，同样需要累积内容与锚定时间。
+        setDetail((previous) => {
+          if (
+            previous === null ||
+            !previous.messages.some((message) => message.id === event.messageId)
+          ) {
+            return previous;
+          }
+          return {
+            ...previous,
+            messages: previous.messages.map((message) =>
+              message.id === event.messageId
+                ? {
+                    ...message,
+                    content: message.content + event.text,
+                    ...(event.createdAt !== undefined
+                      ? { createdAt: event.createdAt }
+                      : {}),
+                  }
+                : message,
+            ),
+          };
         });
         return;
       }

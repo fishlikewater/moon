@@ -22,7 +22,7 @@ export interface ToolCardEntry {
   name: string;
   /** 参数摘要：开始活动的明细（原始值，保留兼容）。 */
   summary: string | null;
-  /** 参数 JSON 文本；超长时服务端已存为截断字符串。 */
+  /** 参数 JSON 文本；新数据完整保存，旧数据可能为截断字符串。 */
   input: string | null;
   status: ToolCardStatus;
   /** 结果明细：结束活动的明细（原始值，保留兼容）。 */
@@ -71,7 +71,7 @@ export interface ActivityGroupModel {
 export interface ParsedToolInput {
   /** 剔除 kind/status 元数据后的参数对象；为空或非对象时为 null。 */
   args: Record<string, unknown> | null;
-  /** 无法解析为参数对象时的原始文本（截断 JSON、字符串或数组）。 */
+  /** 无法解析为参数对象时的原始文本（旧数据截断 JSON、字符串或数组）。 */
   rawText: string | null;
   /** ACP 工具元数据里的 kind（execute/read/edit/...）；缺失为 null。 */
   kind: string | null;
@@ -138,7 +138,7 @@ export function toolCardName(activity: RunActivity): string {
   return activity.title;
 }
 
-/** 解析工具输入 JSON；剔除 kind/status 元数据，截断内容保留原文。 */
+/** 解析工具输入 JSON；剔除 kind/status 元数据，旧数据截断内容保留原文。 */
 export function parseToolInput(input: string | null): ParsedToolInput {
   if (input === null || input.trim() === "") {
     return { args: null, rawText: null, kind: null };
@@ -241,7 +241,7 @@ export function extractReadableToolText(text: string | null): string | null {
       }
     }
   } catch {
-    // 截断或普通文本：按原文展示。
+    // 旧数据截断或普通文本：按原文展示。
   }
   return trimmed;
 }

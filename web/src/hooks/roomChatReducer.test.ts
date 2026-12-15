@@ -92,6 +92,48 @@ describe("roomChatReducer / 消息流", () => {
     expect(state.messages.find((item) => item.id === 2)?.content).toBe("另一条");
   });
 
+  it("message_delta 首片携带 createdAt 时更新目标消息时间，后续增量保持不变", () => {
+    let state = apply(initialRoomChatState, {
+      kind: "history",
+      messages: [
+        message({ id: 1, seq: 1, content: "另一条" }),
+        message({ id: 2, seq: 2, content: "", createdAt: 100 }),
+      ],
+    });
+    const untouched = state.messages[0];
+
+    state = apply(
+      state,
+      eventAction({
+        type: "message_delta",
+        roomId: ROOM,
+        messageId: 2,
+        text: "首片",
+        createdAt: 250,
+      }),
+    );
+    expect(state.messages.find((item) => item.id === 2)).toMatchObject({
+      content: "首片",
+      createdAt: 250,
+    });
+    expect(state.messages[0]).toBe(untouched);
+
+    state = apply(
+      state,
+      eventAction({
+        type: "message_delta",
+        roomId: ROOM,
+        messageId: 2,
+        text: "续片",
+      }),
+    );
+    expect(state.messages.find((item) => item.id === 2)).toMatchObject({
+      content: "首片续片",
+      createdAt: 250,
+    });
+    expect(state.messages[0]).toBe(untouched);
+  });
+
   it("2000 条消息上 300 次增量只替换目标消息对象", () => {
     const history = Array.from({ length: 2000 }, (_, index) =>
       message({
@@ -598,6 +640,130 @@ describe("roomChatReducer / 房间与同步", () => {
       messageId: 2,
       startedAt: 500,
     });
+  });
+
+  it("history 优先用 runStartedAt 作为运行起点，内容锚定后仍保留工具阶段耗时", () => {
+    const state = apply(initialRoomChatState, {
+      kind: "history",
+      messages: [
+        message({
+          id: 2,
+          seq: 2,
+          runId: 43,
+          createdAt: 900,
+          runStartedAt: 500,
+          content: "首片内容后锚定",
+        }),
+      ],
+    });
+
+    expect(state.activeRuns[43]).toEqual({
+      runId: 43,
+      agentId: 7,
+      messageId: 2,
+      startedAt: 500,
+    });
+  });
+
+  it("history 与 resync 保留本会话已登记起点，不被锚定后的 createdAt 覆盖", () => {
+    let state = apply(
+      initialRoomChatState,
+      eventAction(
+        {
+          type: "run_started",
+          roomId: ROOM,
+          runId: 43,
+          agentId: 7,
+          messageId: 2,
+          message: message({ id: 2, seq: 2, runId: 43, createdAt: 100 }),
+        },
+        true,
+        400,
+      ),
+    );
+    expect(state.activeRuns[43]?.startedAt).toBe(400);
+
+    state = apply(state, {
+      kind: "history",
+      messages: [
+        message({
+          id: 2,
+          seq: 2,
+          runId: 43,
+          createdAt: 900,
+          content: "历史快照",
+        }),
+      ],
+    });
+    expect(state.activeRuns[43]?.startedAt).toBe(400);
+
+    state = apply(state, {
+      kind: "resync",
+      messages: [
+        message({
+          id: 2,
+          seq: 2,
+          runId: 43,
+          createdAt: 950,
+          content: "重同步快照",
+        }),
+      ],
+      now: 2_000,
+    });
+    expect(state.activeRuns[43]?.startedAt).toBe(400);
+  });
+
+  it("message_delta 锚定内容时间后，运行耗时仍从运行起点计算", () => {
+    let state = apply(
+      initialRoomChatState,
+      eventAction(
+        {
+          type: "run_started",
+          roomId: ROOM,
+          runId: 43,
+          agentId: 7,
+          messageId: 2,
+          message: message({ id: 2, seq: 2, runId: 43, createdAt: 1_000 }),
+        },
+        true,
+        1_000,
+      ),
+    );
+    state = apply(
+      state,
+      eventAction(
+        {
+          type: "message_delta",
+          roomId: ROOM,
+          messageId: 2,
+          text: "首片",
+          createdAt: 2_000,
+        },
+        true,
+        2_000,
+      ),
+    );
+    state = apply(
+      state,
+      eventAction(
+        {
+          type: "message_final",
+          roomId: ROOM,
+          message: message({
+            id: 2,
+            seq: 2,
+            runId: 43,
+            status: "final",
+            content: "完成",
+            createdAt: 2_000,
+          }),
+        },
+        true,
+        5_000,
+      ),
+    );
+
+    expect(state.runDurations[43]).toBe(4_000);
   });
 
   it("history 没有 streaming 消息时清空旧的活跃运行", () => {

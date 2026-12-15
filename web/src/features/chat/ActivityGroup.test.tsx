@@ -97,6 +97,41 @@ describe("ActivityGroup", () => {
     expect(head.getAttribute("aria-expanded")).toBe("false");
   });
 
+  it("展开面板完整展示长参数 JSON 与长输出，不省略末尾内容", () => {
+    const longContent = `${"参数".repeat(1200)}TAIL_INPUT`;
+    const longOutput = `${"输出".repeat(700)}TAIL_OUTPUT`;
+    const { container } = render(
+      <ActivityGroup
+        activities={[
+          toolStart(1, {
+            toolName: "Write",
+            detail: "写入 big.txt",
+            input: JSON.stringify({
+              path: "big.txt",
+              content: longContent,
+              kind: "edit",
+              status: "pending",
+            }),
+          }),
+          toolEnd(2, true, longOutput),
+        ]}
+        running={false}
+      />,
+    );
+
+    fireEvent.click(
+      container.querySelector("button.activity-tool-head") as HTMLButtonElement,
+    );
+    const args = container.querySelector(".activity-tool-args")?.textContent ?? "";
+    const output =
+      container.querySelector(".activity-tool-output")?.textContent ?? "";
+    expect(args).toContain("TAIL_INPUT");
+    expect(args.length).toBeGreaterThan(2400);
+    expect(output).toBe(longOutput);
+    expect(output).toContain("TAIL_OUTPUT");
+    expect(output).not.toContain("…");
+  });
+
   it("运行中工具标签扫光，完成后切换为已执行", () => {
     const { container, rerender } = render(
       <ActivityGroup activities={[toolStart()]} running />,

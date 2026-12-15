@@ -315,7 +315,7 @@ pub struct RunActivity {
     /// 工具名；结构化保存，避免前端从标题解析。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_name: Option<String>,
-    /// 工具输入的 JSON 文本；超长时服务端存为截断后的 JSON 字符串。
+    /// 工具输入的完整 JSON 文本；旧数据可能为截断后的字符串。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub input: Option<String>,
     /// 工具调用结果；运行中的 start 活动缺省。

@@ -222,6 +222,99 @@ async fn activities_are_capped_at_limit() {
 }
 
 #[tokio::test]
+async fn run_detail_preserves_full_tool_payload() {
+    let long_input = json!({
+        "url": "https://example.com/notice",
+        "content": format!("{}{}", "i".repeat(2400), "TAIL_INPUT"),
+    });
+    let long_detail = format!(
+        "The returned content is the main text extracted from the page.\n\n{}{}",
+        "正文段落。".repeat(400),
+        "TAIL_OUTPUT"
+    );
+    let (factory, _inputs) = flow_factory(vec![
+        RunEvent::ToolStart {
+            tool_call_id: "t-long".to_string(),
+            name: "FetchURL".to_string(),
+            input: long_input.clone(),
+        },
+        RunEvent::ToolEnd {
+            tool_call_id: Some("t-long".to_string()),
+            name: Some("FetchURL".to_string()),
+            ok: true,
+            detail: long_detail.clone(),
+        },
+        RunEvent::TextDelta("完整结果已返回。".to_string()),
+        RunEvent::Final("完整结果已返回。".to_string()),
+    ]);
+    let app = setup_with_adapter(Some(factory)).await;
+    let agent = create_agent(&app, "完整载荷成员").await;
+    let agent_id = agent["id"].as_i64().unwrap();
+    let room = create_room(&app, "完整载荷房间", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+
+    post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@完整载荷成员 获取页面" }),
+    )
+    .await;
+    let runs = wait_for_runs(&app, room_id, 1).await;
+    let run_id = runs[0]["id"].as_i64().unwrap();
+
+    let detail = get(&app, &format!("/api/rooms/{room_id}/runs/{run_id}")).await;
+    assert_eq!(detail.status, StatusCode::OK);
+    let activities = detail.body["activities"].as_array().unwrap();
+    let start = activities
+        .iter()
+        .find(|item| item["title"] == "调用 FetchURL")
+        .expect("缺少工具开始活动");
+    let start_input: Value =
+        serde_json::from_str(start["input"].as_str().expect("input 应为 JSON 文本"))
+            .expect("input 必须是合法 JSON");
+    assert_eq!(start_input, long_input, "工具输入应完整保留");
+    assert!(start_input["content"].as_str().unwrap().ends_with("TAIL_INPUT"));
+    // ToolStart 明细仍是一行摘要，不承载完整输入。
+    assert!(
+        start["detail"].as_str().unwrap().chars().count() <= 401,
+        "ToolStart 摘要应保持紧凑：{:?}",
+        start["detail"]
+    );
+
+    let end = activities
+        .iter()
+        .find(|item| item["title"] == "FetchURL 完成")
+        .expect("缺少工具完成活动");
+    assert_eq!(end["detail"].as_str(), Some(long_detail.as_str()));
+    assert!(long_detail.chars().count() > 800);
+
+    // 直接核对数据库持久化内容，避免只验证内存快照。
+    let stored: (String, Option<String>) = sqlx::query_as(
+        "SELECT detail, input_json FROM run_activities
+          WHERE run_id = ? AND seq = ? AND ok = 1",
+    )
+    .bind(run_id)
+    .bind(2_i64)
+    .fetch_one(app.state.db.pool())
+    .await
+    .expect("应存在工具完成活动行");
+    assert_eq!(stored.0, long_detail);
+    assert_eq!(stored.1, None);
+
+    let stored_start: (String, Option<String>) = sqlx::query_as(
+        "SELECT detail, input_json FROM run_activities
+          WHERE run_id = ? AND seq = ? AND tool_name = 'FetchURL'",
+    )
+    .bind(run_id)
+    .bind(1_i64)
+    .fetch_one(app.state.db.pool())
+    .await
+    .expect("应存在工具开始活动行");
+    let expected_input_json = serde_json::to_string(&long_input).unwrap();
+    assert_eq!(stored_start.1.as_deref(), Some(expected_input_json.as_str()));
+}
+
+#[tokio::test]
 async fn startup_prune_removes_expired_activities() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("prune.db");

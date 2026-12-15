@@ -881,6 +881,8 @@ export interface Message {
   deletedAt?: number | null;
   /** epoch 毫秒 */
   createdAt: number;
+  /** 所属运行创建时间；用于将运行耗时与内容锚定后的 createdAt 解耦。 */
+  runStartedAt?: number;
 }
 
 /** 话题面板响应：根消息与按时间排序的线程回复。 */
@@ -1058,6 +1060,8 @@ export type RoomEvent =
       messageId: number;
       /** 增量文本；客户端按 messageId 累积 */
       text: string;
+      /** 占位消息首次产出内容时携带的内容时间锚；客户端据此更新消息时间 */
+      createdAt?: number;
     }
   | {
       type: "message_final";
