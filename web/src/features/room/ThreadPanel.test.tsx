@@ -170,6 +170,36 @@ describe("ThreadPanel（话题检查器）", () => {
     ).toBeNull();
   });
 
+  it("空失败智能体回复不渲染空行，系统失败提示保留", () => {
+    renderPanel({
+      root: message({ id: 1, threadReplyCount: 2 }),
+      replies: [
+        message({
+          id: 2,
+          seq: 2,
+          threadRootId: 1,
+          senderType: "agent",
+          senderAgentId: 2,
+          status: "failed",
+          content: "",
+        }),
+        message({
+          id: 3,
+          seq: 3,
+          threadRootId: 1,
+          senderType: "system",
+          senderAgentId: null,
+          content: "智能体「小助手」运行失败：boom",
+        }),
+      ],
+    });
+
+    expect(document.getElementById("message-2")).toBeNull();
+    expect(document.body.querySelector(".msg-failed")).toBeNull();
+    expect(screen.getByText("智能体「小助手」运行失败：boom")).toBeTruthy();
+    expect(document.body.querySelectorAll(".msg")).toHaveLength(2);
+  });
+
   it("已删除的线程回复显示占位且不提供表情", () => {
     renderPanel({
       root: message({ id: 1, threadReplyCount: 1 }),

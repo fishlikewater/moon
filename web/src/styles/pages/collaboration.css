@@ -215,12 +215,6 @@
   max-width: 92%;
 }
 
-.msg.is-collaboration-summary .msg-content {
-  background: var(--color-primary-soft);
-  border-color: var(--color-primary-border);
-  border-left: 3px solid var(--color-primary);
-}
-
 .msg.is-collaboration-summary .markdown-body a {
   color: var(--color-primary-deep);
 }

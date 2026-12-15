@@ -731,6 +731,10 @@ describe("DirectMessage", () => {
     expect(html).toMatch(/status-pill blocked[^>]*>失败</);
   });
 
+  it("空失败智能体消息不渲染空行", () => {
+    expect(renderMessage({ status: "failed", content: "  " })).toBe("");
+  });
+
   it("消息操作区提供复制与链接入口", () => {
     const html = renderMessage({ content: "可复制内容" }, 7);
 

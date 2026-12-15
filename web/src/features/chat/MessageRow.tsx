@@ -21,6 +21,7 @@ import {
   formatElapsed,
   moderatorMessageClass,
   shouldCollapse,
+  shouldHideEmptyFailedMessage,
 } from "../../components/messageView";
 import { formatModeratorTranscript } from "../../components/moderatorProtocol";
 import { MessageAttachments } from "./attachments";
@@ -61,7 +62,7 @@ export function isSystemBlock(content: string): boolean {
 }
 
 /**
- * 消息卡片：最终智能体消息走 Markdown；长消息默认折叠。
+ * 消息行：最终智能体消息走 Markdown；长消息默认折叠；空失败智能体消息不渲染。
  *
  * 折叠只限制可视高度，不截断 DOM，因此展开/复制都保留完整正文。
  */
@@ -209,7 +210,7 @@ export const MessageRow = memo(function MessageRow({
     onLayoutChange();
   }, [expanded, onLayoutChange]);
 
-  // 懒加载的 Markdown、字体或折叠状态都会改变卡片高度；尺寸变化后重新对齐底部。
+  // 懒加载的 Markdown、字体或折叠状态都会改变消息高度；尺寸变化后重新对齐底部。
   useEffect(() => {
     const shell = markdownShellRef.current;
     if (shell === null) {
@@ -219,6 +220,9 @@ export const MessageRow = memo(function MessageRow({
     observer.observe(shell);
     return () => observer.disconnect();
   }, [onLayoutChange, message.status]);
+  if (shouldHideEmptyFailedMessage(message)) {
+    return null;
+  }
   const streaming = message.status === "streaming";
   const discussionKind = discussionMessageKind(message, moderatorId);
   const stance = message.discussion?.stance ?? null;

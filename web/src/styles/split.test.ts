@@ -41,8 +41,9 @@ const stylesDir = path.dirname(fileURLToPath(import.meta.url));
 // 移除消息行执行详情按钮：删除孤儿 .msg-inspect 样式，基线随之更新。
 // ZCode 式活动摘要流（单行摘要、思考折叠、统计分组、扫光与工具详情面板）替换旧折叠组样式，基线随之更新。
 // 评审修复：补思考流式摘要左右渐隐遮罩，基线随之更新。
+// 消息内容去气泡（用户/智能体/系统统一无框正文）并更新折叠渐隐底色，基线随之更新。
 const baselineSha256 =
-  "8f23473045a7fc1680e4dd6fd9cb16632a668f0e4fd9162ec5f3594cbd83574a";
+  "9a47f449181bd16c0cabf3a412d75dd92e487322876462ebca9849c0c2cb3885";
 
 function normalize(value: string): string {
   return value.replace(/\r\n/g, "\n");

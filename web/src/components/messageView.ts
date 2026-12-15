@@ -56,10 +56,24 @@ export function extractHeadings(content: string, limit = 3): string[] {
   return headings;
 }
 
-/** 只把连续的同发送者、同类型消息标记为续接；系统消息始终独立展示。 */
+/** 空失败智能体消息无正文可展示；失败原因由系统失败提示呈现。 */
+export function shouldHideEmptyFailedMessage(message: Message): boolean {
+  return (
+    message.status === "failed" &&
+    message.senderType === "agent" &&
+    message.content.trim() === "" &&
+    (message.attachments?.length ?? 0) === 0 &&
+    message.deletedAt == null
+  );
+}
+
+/** 先过滤空失败智能体消息，再把连续同发送者、同类型消息标记为续接。 */
 export function groupMessages(messages: readonly Message[]): GroupedMessage[] {
-  return messages.map((message, index) => {
-    const previous = messages[index - 1];
+  const visible = messages.filter(
+    (message) => !shouldHideEmptyFailedMessage(message),
+  );
+  return visible.map((message, index) => {
+    const previous = visible[index - 1];
     const isContinuation =
       previous !== undefined &&
       message.senderType !== "system" &&

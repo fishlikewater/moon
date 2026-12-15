@@ -7,6 +7,7 @@ import {
   groupMessages,
   moderatorMessageClass,
   shouldCollapse,
+  shouldHideEmptyFailedMessage,
 } from "./messageView";
 
 function message(overrides: Partial<Message> = {}): Message {
@@ -104,6 +105,81 @@ describe("groupMessages", () => {
       false,
       true,
     ]);
+  });
+
+  it("过滤空失败智能体消息后再计算续接", () => {
+    const items = groupMessages([
+      message({ id: 1, seq: 1, senderAgentId: 10, content: "前一条" }),
+      message({ id: 2, seq: 2, senderAgentId: 10, status: "failed", content: "" }),
+      message({ id: 3, seq: 3, senderAgentId: 10, content: "后一条" }),
+    ]);
+
+    expect(items.map((item) => item.message.id)).toEqual([1, 3]);
+    expect(items.map((item) => item.isContinuation)).toEqual([false, true]);
+  });
+});
+
+describe("shouldHideEmptyFailedMessage", () => {
+  it("只隐藏无内容、无附件、未软删的空失败智能体消息", () => {
+    expect(
+      shouldHideEmptyFailedMessage(
+        message({ status: "failed", content: "" }),
+      ),
+    ).toBe(true);
+    expect(
+      shouldHideEmptyFailedMessage(
+        message({ status: "failed", content: " \n\t" }),
+      ),
+    ).toBe(true);
+    expect(
+      shouldHideEmptyFailedMessage(
+        message({ status: "failed", content: "失败输出" }),
+      ),
+    ).toBe(false);
+    expect(
+      shouldHideEmptyFailedMessage(
+        message({
+          status: "failed",
+          content: "",
+          attachments: [
+            { id: 1, name: "a.txt", mimeType: "text/plain", size: 1, createdAt: 1 },
+          ],
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      shouldHideEmptyFailedMessage(
+        message({ status: "failed", content: "", deletedAt: 5 }),
+      ),
+    ).toBe(false);
+    expect(
+      shouldHideEmptyFailedMessage(
+        message({
+          status: "failed",
+          content: "",
+          senderType: "user",
+          senderAgentId: null,
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      shouldHideEmptyFailedMessage(
+        message({
+          status: "failed",
+          content: "",
+          senderType: "system",
+          senderAgentId: null,
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      shouldHideEmptyFailedMessage(message({ status: "final", content: "" })),
+    ).toBe(false);
+    expect(
+      shouldHideEmptyFailedMessage(
+        message({ status: "streaming", content: "" }),
+      ),
+    ).toBe(false);
   });
 });
 

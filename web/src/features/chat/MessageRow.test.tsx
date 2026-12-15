@@ -252,6 +252,13 @@ describe("MessageRow（共享消息行）", () => {
     expect(container.querySelector(".msg-failed")).not.toBeNull();
   });
 
+  it("空失败智能体消息不渲染空行", () => {
+    const { container } = renderRow({
+      overrides: { status: "failed", content: "  \n " },
+    });
+    expect(container.firstChild).toBeNull();
+  });
+
   it("话题入口显示回复数并可打开检查器", () => {
     const { onOpenThread } = renderRow({
       direct: false,
@@ -441,7 +448,7 @@ describe("MessageRow 系统消息", () => {
     expect(container.querySelector(".msg-content")?.textContent).toBe(content);
   });
 
-  it("短系统通知保持居中气泡", () => {
+  it("短系统通知居中显示", () => {
     const { container } = renderRow({
       overrides: { senderType: "system", content: "讨论已结束：全员同意结束" },
     });

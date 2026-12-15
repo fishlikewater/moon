@@ -51,26 +51,11 @@
 }
 
 .msg-content {
-  padding: 10px 14px;
   color: var(--color-text);
   font-size: 14.5px;
   line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  background: var(--color-surface-muted);
-  border: 1px solid var(--color-border);
-  border-radius: 14px;
-}
-
-.msg-agent .msg-content {
-  border-top-left-radius: 4px;
-}
-
-.msg-user .msg-content {
-  color: var(--color-primary-deep);
-  background: var(--color-primary-soft);
-  border-color: var(--color-primary-border);
-  border-top-right-radius: 4px;
 }
 
 .msg-system .msg-body {
@@ -80,30 +65,13 @@
 
 .msg-system .msg-content {
   width: 100%;
-  padding: 8px 12px;
   color: var(--color-text-secondary);
   font-size: 12.5px;
   text-align: center;
-  background: var(--color-surface-muted);
-  border-color: var(--color-border);
-  border-radius: 10px;
 }
 
 .msg-failed .msg-content {
   color: var(--color-danger-strong);
-  background: var(--color-danger-soft);
-  border-color: var(--color-danger-border);
-  border-left: 3px solid var(--color-danger);
-}
-
-.msg-streaming .msg-content {
-  border-style: dashed;
-}
-
-.msg.is-judge .msg-content {
-  background: var(--color-surface);
-  border-color: var(--color-primary-border);
-  border-left: 3px solid var(--color-primary);
 }
 
 .msg.msg-moderator .markdown-body h2,
@@ -194,11 +162,7 @@
   bottom: 0;
   left: 0;
   height: 76px;
-  background: linear-gradient(
-    to bottom,
-    transparent,
-    var(--color-surface-muted)
-  );
+  background: linear-gradient(to bottom, transparent, var(--color-surface));
   pointer-events: none;
   content: "";
 }

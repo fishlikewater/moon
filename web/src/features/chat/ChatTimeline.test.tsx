@@ -7,6 +7,7 @@ import {
   ChatTimeline,
   VIRTUALIZE_THRESHOLD,
 } from "./ChatTimeline";
+import { projectChatTimeline } from "./projection";
 
 vi.mock("../../components/MarkdownContent", () => ({
   default: ({ text }: { text: string }) => (
@@ -125,6 +126,34 @@ describe("ChatTimeline", () => {
     expect(screen.getByText("消息 1")).toBeTruthy();
     expect(screen.getByRole("region", { name: "运行活动" })).toBeTruthy();
     expect(document.querySelector(".chat-virtual")).toBeNull();
+  });
+
+  it("直聊投影隐藏空失败智能体消息，保留系统失败提示", () => {
+    const rows = projectChatTimeline({
+      messages: [
+        message(1),
+        {
+          ...message(2),
+          senderType: "agent",
+          senderAgentId: 2,
+          status: "failed",
+          content: "",
+          runId: 5,
+        },
+        {
+          ...message(3),
+          senderType: "system",
+          senderAgentId: null,
+          content: "智能体「小助手」运行失败：boom",
+        },
+      ],
+    });
+    renderTimeline(rows);
+
+    expect(document.getElementById("message-2")).toBeNull();
+    expect(document.querySelector(".msg-failed")).toBeNull();
+    expect(screen.getByText("智能体「小助手」运行失败：boom")).toBeTruthy();
+    expect(screen.getByText("消息 1")).toBeTruthy();
   });
 
   it("低于阈值时普通渲染全部行", () => {

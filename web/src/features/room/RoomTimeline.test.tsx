@@ -215,6 +215,39 @@ describe("RoomTimeline", () => {
     fireEvent.scroll(document.querySelector(".message-list")!);
     expect(props.onScroll).toHaveBeenCalledTimes(1);
   });
+
+  it("空失败智能体回复不渲染空行，系统失败提示保留", () => {
+    const messages = [
+      message({
+        id: 1,
+        seq: 1,
+        senderType: "user",
+        senderAgentId: null,
+        content: "跑一下",
+      }),
+      message({
+        id: 2,
+        seq: 2,
+        status: "failed",
+        content: "",
+        runId: 41,
+      }),
+      message({
+        id: 3,
+        seq: 3,
+        senderType: "system",
+        senderAgentId: null,
+        content: "智能体「成员2」运行失败：boom",
+      }),
+    ];
+    renderTimeline({}, messages);
+
+    expect(document.getElementById("message-2")).toBeNull();
+    expect(document.querySelector(".msg-failed")).toBeNull();
+    expect(document.querySelector(".status-pill.blocked")).toBeNull();
+    expect(screen.getByText("智能体「成员2」运行失败：boom")).toBeTruthy();
+    expect(document.querySelectorAll(".msg")).toHaveLength(2);
+  });
 });
 
 describe("RoomTimeline 运行活动组", () => {

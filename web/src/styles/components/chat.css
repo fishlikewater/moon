@@ -27,7 +27,7 @@
   background: var(--color-surface);
 }
 
-/* 智能体消息占满正文宽度；用户消息靠右形成气泡。 */
+/* 智能体消息占满正文宽度；用户消息靠右对齐为无框正文。 */
 .msg.is-agent {
   align-self: stretch;
   width: 100%;
@@ -45,17 +45,6 @@
 
 .msg.is-user .msg-body {
   align-items: flex-end;
-}
-
-/* 用户消息保留右侧气泡；智能体消息保持全宽正文。 */
-.msg.is-user .msg-body > .markdown-body {
-  max-width: 100%;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-primary-border);
-  border-radius: var(--radius-md) var(--space-1) var(--radius-md)
-    var(--radius-md);
-  background: var(--color-primary-soft);
-  color: var(--color-primary-deep);
 }
 
 /* 运行活动流（ZCode 式）：单行摘要行、思考折叠、摘要分组与工具详情面板。 */

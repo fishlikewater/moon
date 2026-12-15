@@ -216,6 +216,56 @@ describe("projectChatTimeline", () => {
     expect(messageRows.at(-1)?.message.seq).toBe(2000);
   });
 
+  it("隐藏空失败智能体回复，不生成消息行与日期行并保留活动与系统失败提示", () => {
+    const rows = projectChatTimeline({
+      messages: [
+        message(1, 1, DAY_ONE, {
+          senderType: "user",
+          senderAgentId: null,
+          runId: null,
+        }),
+        message(2, 2, DAY_ONE + MINUTE, {
+          status: "failed",
+          content: "",
+          runId: 5,
+        }),
+        message(3, 3, DAY_ONE + 2 * MINUTE, {
+          senderType: "system",
+          senderAgentId: null,
+          runId: null,
+          content: "智能体「小助手」运行失败：boom",
+        }),
+      ],
+      activitiesByRun: { 5: [activity(5, 1, DAY_ONE + 30_000)] },
+    });
+
+    expect(rows.map((row) => row.key)).toEqual([
+      "day:2026-12-01",
+      "msg:1",
+      "run:5:1",
+      "msg:3",
+    ]);
+    expect(
+      rows.some(
+        (row) => row.kind === "message" && row.message.id === 2,
+      ),
+    ).toBe(false);
+  });
+
+  it("仅含空失败智能体回复时投影为空，不留下孤立日期行", () => {
+    const rows = projectChatTimeline({
+      messages: [
+        message(1, 1, DAY_ONE, {
+          status: "failed",
+          content: "",
+          runId: 9,
+        }),
+      ],
+    });
+
+    expect(rows).toEqual([]);
+  });
+
   it("空输入返回空数组；日期文案覆盖今天/昨天/更早", () => {
     expect(projectChatTimeline({ messages: [] })).toEqual([]);
 
