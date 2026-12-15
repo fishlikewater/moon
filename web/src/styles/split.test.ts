@@ -37,8 +37,10 @@ const stylesDir = path.dirname(fileURLToPath(import.meta.url));
 // 房间运行活动组（ZCode 式折叠与工具卡片）样式，基线随之更新。
 // ZCode 式步骤流：去折叠摘要、思考中头部与工具状态点，清理孤儿样式，基线随之更新。
 // 评审修复：删除 .msg.is-progress/.run-turn.is-progress 进度专用样式并移除 sidebar-responsive.css，基线随之更新。
+// 运行步骤折叠组：组头折叠与思考单行摘要样式，基线随之更新。
+// 移除消息行执行详情按钮：删除孤儿 .msg-inspect 样式，基线随之更新。
 const baselineSha256 =
-  "9e97fad548cf9704f9a18b6cd1b03426a02030d6281c497548c8cf8e48febe70";
+  "558a2c267f0ae33b787dc27e2dcfd01395e1c1eb8edb72653bd4426c5f128b17";
 
 function normalize(value: string): string {
   return value.replace(/\r\n/g, "\n");

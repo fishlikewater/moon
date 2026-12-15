@@ -569,7 +569,10 @@ describe("DirectChatPage 时间线", () => {
       expect(separators[0].textContent).toMatch(/^1970年1月1日$/);
       expect(separators[1].textContent).toMatch(/^1970年1月2日$/);
 
-      fireEvent.click(screen.getByRole("button", { name: "执行详情" }));
+      fireEvent.contextMenu(
+        document.getElementById("message-2") as HTMLElement,
+      );
+      fireEvent.click(screen.getByRole("menuitem", { name: "执行详情" }));
       expect(directEnv.navigate).toHaveBeenCalledWith("/rooms/20/runs/41");
     } finally {
       directEnv.messages[1] = original;
@@ -714,12 +717,12 @@ describe("DirectMessage", () => {
     expect(html).not.toContain("执行详情");
   });
 
-  it("智能体消息显示名字；有运行时可进入执行详情", () => {
+  it("智能体消息显示名字；不显示执行详情按钮", () => {
     const html = renderMessage({ content: "收到" }, 7);
 
     expect(html).toContain("小助手");
     expect(html).toContain("收到");
-    expect(html).toContain("执行详情");
+    expect(html).not.toContain("执行详情");
   });
 
   it("失败消息带失败状态标记", () => {
@@ -734,7 +737,7 @@ describe("DirectMessage", () => {
     expect(html).toContain('aria-haspopup="menu"');
     expect(html).toContain(">复制<");
     expect(html).toContain(">链接<");
-    expect(html).toContain("执行详情");
+    expect(html).not.toContain("执行详情");
   });
 });
 

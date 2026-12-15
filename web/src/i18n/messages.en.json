@@ -711,6 +711,7 @@
   "待启动": "Pending start",
   "待回答": "Awaiting answer",
   "待处理交互": "Pending interactions",
+  "执行工具 {0} 次": "Executed {0} tool step(s)",
   "待审批": "Awaiting approval",
   "待补全": "To complete",
   "待验收": "Awaiting review",

@@ -174,7 +174,7 @@ describe("MessageRow（共享消息行）", () => {
     expect(screen.getByText("正在读取文件")).toBeTruthy();
   });
 
-  it("能力关闭时只有复制/链接入口，执行详情回传运行号", () => {
+  it("能力关闭时只有复制/链接入口，不显示执行详情按钮", () => {
     const { onInspectRun, container } = renderRow({ runId: 41 });
 
     expect(screen.getByRole("button", { name: "复制" })).toBeTruthy();
@@ -182,10 +182,10 @@ describe("MessageRow（共享消息行）", () => {
     expect(screen.queryByRole("button", { name: "回复" })).toBeNull();
     expect(screen.queryByRole("button", { name: "边聊" })).toBeNull();
     expect(screen.queryByRole("button", { name: "表情" })).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "执行详情" }));
-    expect(onInspectRun).toHaveBeenCalledWith(41);
+    expect(screen.queryByRole("button", { name: "执行详情" })).toBeNull();
+    expect(container.querySelector(".msg-inspect")).toBeNull();
     expect(container.querySelector(".msg-run")).toBeNull();
+    expect(onInspectRun).not.toHaveBeenCalled();
   });
 
   it("能力开启时渲染回复/边聊/表情（房间路径）", () => {
@@ -218,7 +218,7 @@ describe("MessageRow（共享消息行）", () => {
   });
 
   it("右键菜单只有复制类与执行详情，没有回复/表情", () => {
-    const { container } = renderRow({ runId: 41 });
+    const { container, onInspectRun } = renderRow({ runId: 41 });
     fireEvent.contextMenu(container.querySelector(".msg") as HTMLElement);
 
     expect(screen.getByRole("menuitem", { name: "复制文本" })).toBeTruthy();
@@ -226,6 +226,9 @@ describe("MessageRow（共享消息行）", () => {
     expect(screen.getByRole("menuitem", { name: "执行详情" })).toBeTruthy();
     expect(screen.queryByRole("menuitem", { name: "回复" })).toBeNull();
     expect(screen.queryByRole("menuitem", { name: "👍" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "执行详情" }));
+    expect(onInspectRun).toHaveBeenCalledWith(41);
   });
 
   it("长终态智能体回复默认折叠，可展开与收起", () => {

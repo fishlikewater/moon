@@ -398,15 +398,6 @@ export const MessageRow = memo(function MessageRow({
           {durationMs !== null && (
             <span className="msg-duration">耗时 {formatElapsed(durationMs)}</span>
           )}
-          {runId !== null && (
-            <button
-              type="button"
-              className="msg-inspect"
-              onClick={() => onInspectRun(runId)}
-            >
-              执行详情
-            </button>
-          )}
           <time
             className="msg-time"
             dateTime={new Date(message.createdAt).toISOString()}

@@ -330,15 +330,8 @@ describe("RunDetailPanel 模型尝试", () => {
   });
 });
 describe("RunDetailPanel 活动组", () => {
-  it("复用活动组组件渲染结构化思考与工具卡片", () => {
-    vi.spyOn(api.runs, "changes").mockResolvedValue({
-      availability: "unavailable",
-      reason: null,
-      before: null,
-      after: null,
-      files: [],
-    });
-    const activities: RunActivity[] = [
+  function sampleActivities(): RunActivity[] {
+    return [
       {
         runId: 7,
         seq: 1,
@@ -369,13 +362,48 @@ describe("RunDetailPanel 活动组", () => {
         at: 1_300,
       },
     ];
-    renderPanel(detail(), false, new Map(), activities);
+  }
+
+  const unavailableChanges: RunChanges = {
+    availability: "unavailable",
+    reason: null,
+    before: null,
+    after: null,
+    files: [],
+  };
+
+  it("运行中默认展开结构化思考与工具卡片", () => {
+    vi.spyOn(api.runs, "changes").mockResolvedValue(unavailableChanges);
+    renderPanel(
+      detail({ status: "running" }),
+      true,
+      new Map(),
+      sampleActivities(),
+    );
 
     expect(screen.getByRole("region", { name: "运行活动" })).toBeTruthy();
+    expect(screen.getByText("执行工具 2 次")).toBeTruthy();
+    const fold = document.querySelector(
+      "details.activity-fold",
+    ) as HTMLDetailsElement;
+    expect(fold.open).toBe(true);
     expect(screen.getByText("思考")).toBeTruthy();
-    expect(screen.getByText("先读文件")).toBeTruthy();
+    expect(
+      document.querySelector(".activity-reasoning-preview")?.textContent,
+    ).toBe("先读文件");
     expect(screen.getByText("shell")).toBeTruthy();
     expect(screen.getByText("成功")).toBeTruthy();
+  });
+
+  it("历史运行默认收起组头", () => {
+    vi.spyOn(api.runs, "changes").mockResolvedValue(unavailableChanges);
+    renderPanel(detail(), false, new Map(), sampleActivities());
+
+    const fold = document.querySelector(
+      "details.activity-fold",
+    ) as HTMLDetailsElement;
+    expect(fold.open).toBe(false);
+    expect(screen.getByText("执行工具 2 次")).toBeTruthy();
   });
 
   it("阶段总结按普通文本直接输出，不显示角色标签", () => {

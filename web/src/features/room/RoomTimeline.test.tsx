@@ -180,9 +180,11 @@ describe("RoomTimeline", () => {
     expect(props.onJumpToLatest).toHaveBeenCalledTimes(1);
   });
 
-  it("消息卡携带持久化 runId 时显示执行详情", () => {
+  it("消息卡携带持久化 runId 时右键菜单可进入执行详情", () => {
     const props = renderTimeline({}, [message({ runId: 77 })]);
-    fireEvent.click(screen.getByRole("button", { name: "执行详情" }));
+    expect(screen.queryByRole("button", { name: "执行详情" })).toBeNull();
+    fireEvent.contextMenu(document.querySelector(".msg") as HTMLElement);
+    fireEvent.click(screen.getByRole("menuitem", { name: "执行详情" }));
     expect(props.onInspectRun).toHaveBeenCalledWith(77);
   });
 
@@ -262,6 +264,7 @@ describe("RoomTimeline 运行活动组", () => {
     expect(screen.getByText("思考")).toBeTruthy();
     expect(screen.getByText("shell")).toBeTruthy();
     expect(screen.getByText("成功")).toBeTruthy();
+    expect(screen.getByText("执行工具 2 次")).toBeTruthy();
     expect(screen.queryByText(/已工作/)).toBeNull();
     const anchor = document.querySelector(
       ".message-list > .activity-group",
@@ -269,6 +272,10 @@ describe("RoomTimeline 运行活动组", () => {
     expect(anchor).toBeTruthy();
     expect(anchor.previousElementSibling?.id).toBe("message-13");
     expect(anchor.nextElementSibling?.id).toBe("message-15");
+    const fold = anchor.querySelector(
+      "details.activity-fold",
+    ) as HTMLDetailsElement;
+    expect(fold.open).toBe(false);
   });
 
   it("runIdByMessageId 回填运行时同样渲染活动组", () => {
@@ -315,6 +322,11 @@ describe("RoomTimeline 运行活动组", () => {
 
     expect(screen.getByText("运行中")).toBeTruthy();
     expect(screen.getByText("shell")).toBeTruthy();
+    expect(screen.getByText("执行工具 1 次")).toBeTruthy();
+    const fold = document.querySelector(
+      "details.activity-fold",
+    ) as HTMLDetailsElement;
+    expect(fold.open).toBe(true);
   });
 
   it("没有可见回复时步骤流回退到该运行最后一条消息之后", () => {

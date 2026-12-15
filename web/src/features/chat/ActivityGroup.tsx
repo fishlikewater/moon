@@ -70,6 +70,11 @@ function ToolEntryView({ entry }: { entry: ToolCardEntry }) {
   );
 }
 
+/** 单行摘要：折叠空白，过长由 CSS 截断。 */
+function reasoningPreview(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
 function ReasoningEntryView({
   entry,
   live,
@@ -78,16 +83,20 @@ function ReasoningEntryView({
   live: boolean;
 }) {
   const label = entry.count > 1 ? `思考 · ${entry.count} 段` : "思考";
+  const preview = reasoningPreview(entry.text);
   return (
-    <div className="activity-reasoning">
-      <div className="activity-reasoning-head">
+    <details className="activity-reasoning">
+      <summary className="activity-reasoning-head">
         {live && <span className="pulse-dot" aria-hidden="true" />}
         <span>{live ? "思考中…" : label}</span>
-      </div>
+        {preview !== "" && (
+          <span className="activity-reasoning-preview">{preview}</span>
+        )}
+      </summary>
       {entry.text !== "" && (
         <p className="activity-reasoning-text">{entry.text}</p>
       )}
-    </div>
+    </details>
   );
 }
 
@@ -138,12 +147,18 @@ export interface ActivityGroupProps {
 }
 
 /**
- * 一次运行的步骤流（ZCode 式）：思考块与工具卡按发生顺序常显，
- * 不做整体折叠；运行中最后一个思考块显示「思考中…」。
+ * 一次运行的步骤组（ZCode 式折叠阶段组）：组头「执行工具 N 次」可点击开关；
+ * 运行中默认展开步骤详情，运行结束自动收起；非运行中默认收起。
  *
- * 失败工具卡自动展开并标红；无结构化字段的旧活动回退为标题+明细。
+ * 组内思考块与工具卡都是单行收缩行，点击展开全文；失败工具卡自动展开并标红；
+ * 运行中最后一个思考块显示「思考中…」；无结构化字段的旧活动回退为标题+明细。
  */
 export function ActivityGroup({ activities, running }: ActivityGroupProps) {
+  const [open, setOpen] = useState(running);
+  // 阶段执行完自动收起；重新进入运行中自动展开。
+  useEffect(() => {
+    setOpen(running);
+  }, [running]);
   if (activities.length === 0) {
     return null;
   }
@@ -153,16 +168,29 @@ export function ActivityGroup({ activities, running }: ActivityGroupProps) {
 
   return (
     <section className="activity-group" aria-label="运行活动">
-      <ul className="activity-list">
-        {model.entries.map((entry, index) => (
-          <li key={entry.key} className={`activity-item is-${entry.kind}`}>
-            <EntryView
-              entry={entry}
-              live={running && index === lastIndex && entry.kind === "reasoning"}
-            />
-          </li>
-        ))}
-      </ul>
+      <details
+        className="activity-fold"
+        open={open}
+        onToggle={(event) =>
+          setOpen((event.currentTarget as HTMLDetailsElement).open)
+        }
+      >
+        <summary className="activity-fold-head">
+          <span>执行工具 {model.entries.length} 次</span>
+        </summary>
+        <ul className="activity-list">
+          {model.entries.map((entry, index) => (
+            <li key={entry.key} className={`activity-item is-${entry.kind}`}>
+              <EntryView
+                entry={entry}
+                live={
+                  running && index === lastIndex && entry.kind === "reasoning"
+                }
+              />
+            </li>
+          ))}
+        </ul>
+      </details>
     </section>
   );
 }
