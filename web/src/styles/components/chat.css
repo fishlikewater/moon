@@ -58,91 +58,86 @@
   color: var(--color-primary-deep);
 }
 
-/* 一次运行的步骤组：折叠阶段组，运行中展开、结束自动收起为组头。 */
+/* 运行活动流（ZCode 式）：单行摘要行、思考折叠、摘要分组与工具详情面板。 */
 .activity-group {
   width: 100%;
   max-width: 100%;
   min-width: 0;
 }
 
-.activity-fold-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  list-style: none;
-  cursor: pointer;
-}
-
-.activity-fold-head::-webkit-details-marker,
-.activity-reasoning-head::-webkit-details-marker {
-  display: none;
-}
-
-.activity-fold-head::before,
-.activity-reasoning-head::before {
-  content: "";
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-right: 1.5px solid var(--color-text-muted);
-  border-bottom: 1.5px solid var(--color-text-muted);
-  transform: rotate(-45deg);
-  transition: transform var(--duration-fast) var(--ease);
-}
-
-.activity-fold[open] > .activity-fold-head::before,
-.activity-reasoning[open] > .activity-reasoning-head::before {
-  transform: rotate(45deg);
-}
-
-.activity-fold[open] > .activity-list {
-  margin-top: var(--space-2);
-}
-
-.activity-list {
+.activity-work {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  margin: 0;
-  padding: 0 0 0 var(--space-3);
-  list-style: none;
-}
-
-.activity-item {
+  gap: var(--space-1);
   min-width: 0;
-  padding-left: var(--space-2);
-  border-left: 2px solid var(--color-primary-border, var(--color-border));
 }
 
-.activity-title {
-  font-size: var(--text-xs);
-  overflow-wrap: anywhere;
+.activity-collapsible {
+  min-width: 0;
 }
 
-.activity-detail {
-  margin: var(--space-1) 0 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-/* 思考块：单行收缩行，头部显示标签与摘要，展开后显示正文。 */
-.activity-reasoning-head {
+/* 单行摘要触发器：无边框、行内截断；hover 时正文提亮并显示箭头。 */
+.activity-line {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  list-style: none;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: var(--text-base);
+  text-align: left;
   cursor: pointer;
+  transition: color var(--duration-fast) var(--ease);
 }
 
-.activity-reasoning-preview {
+.activity-line:hover,
+.activity-line:focus-visible {
+  color: var(--color-text);
+}
+
+.activity-line:focus-visible {
+  outline: none;
+  border-radius: var(--radius-sm);
+  box-shadow: var(--focus-ring);
+}
+
+.activity-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--color-text-muted);
+}
+
+.activity-icon svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
+.activity-line:hover .activity-icon {
+  color: var(--color-text);
+}
+
+.activity-label {
+  flex: none;
+  color: var(--color-text-secondary);
+  font-weight: 400;
+  white-space: nowrap;
+  transition: color var(--duration-fast) var(--ease);
+}
+
+.activity-label.is-failed {
+  color: var(--color-danger-strong);
+}
+
+.activity-tool-text {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -152,100 +147,249 @@
   white-space: nowrap;
 }
 
-.activity-reasoning-text {
-  margin: var(--space-1) 0 0;
-  padding-left: var(--space-2);
-  border-left: 2px solid var(--color-border);
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.activity-line:hover .activity-tool-text {
+  color: var(--color-text-secondary);
 }
 
-/* 工具卡片：名称 + 参数摘要 + 状态；展开后看输入与结果。 */
-.activity-tool {
-  padding: var(--space-1-5) var(--space-2);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface-muted);
-}
-
-.activity-tool.is-failed {
-  border-color: var(--color-danger-border);
-  background: var(--color-danger-soft);
-}
-
-.activity-tool summary {
-  display: flex;
+.activity-chevron {
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
-  cursor: pointer;
-}
-
-.activity-tool-dot {
-  width: 6px;
-  height: 6px;
+  justify-content: center;
   flex: none;
-  border-radius: 50%;
-  background: var(--color-text-muted);
+  width: 16px;
+  height: 16px;
+  color: var(--color-text-muted);
+  opacity: 0;
+  transform: rotate(0deg);
+  transition: opacity var(--duration-fast) var(--ease),
+    transform var(--duration-fast) var(--ease);
 }
 
-.activity-tool.is-ok .activity-tool-dot {
-  background: var(--color-success);
+.activity-chevron svg {
+  display: block;
+  width: 16px;
+  height: 16px;
 }
 
-.activity-tool.is-failed .activity-tool-dot {
-  background: var(--color-danger);
+.activity-line:hover .activity-chevron,
+.activity-line:focus-visible .activity-chevron,
+.activity-collapsible.is-open > .activity-line .activity-chevron {
+  opacity: 1;
 }
 
-.activity-tool-name {
-  flex: none;
-  font-size: var(--text-xs);
-  font-weight: 600;
+.activity-collapsible.is-open > .activity-line .activity-chevron {
+  transform: rotate(90deg);
 }
 
-.activity-tool-arg {
+/* 折叠体：0fr ↔ 1fr 网格行高过渡，内容在内部滚动。 */
+.activity-collapsible-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--duration-base) var(--ease);
+}
+
+.activity-collapsible.is-open > .activity-collapsible-body {
+  grid-template-rows: 1fr;
+}
+
+.activity-collapsible-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* 运行态扫光：替代旋转 loading，只用文字扫光表达仍在进行。 */
+.activity-shimmer {
+  background-image: linear-gradient(
+    90deg,
+    var(--color-text-muted) 0%,
+    var(--color-text) 34%,
+    var(--color-text) 66%,
+    var(--color-text-muted) 100%
+  );
+  background-size: 300% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: activity-gradient-flow var(--duration-shimmer) linear infinite;
+  will-change: background-position;
+}
+
+@keyframes activity-gradient-flow {
+  0% {
+    background-position: 100% 0;
+  }
+  50% {
+    background-position: 0% 0;
+  }
+  100% {
+    background-position: 0% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .activity-shimmer {
+    animation: none;
+    background-image: none;
+    color: var(--color-text-secondary);
+    -webkit-text-fill-color: currentColor;
+  }
+  .activity-collapsible-body,
+  .activity-chevron,
+  .activity-line,
+  .activity-label,
+  .activity-group-preview {
+    transition: none;
+  }
+}
+
+/* 思考行：运行中显示「正在思考」与最后一行摘要；完成后只保留「思考」。 */
+.activity-reasoning-preview {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   color: var(--color-text-muted);
-  font-size: var(--text-xs);
+  font-weight: 400;
+  white-space: nowrap;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    currentColor var(--space-3),
+    currentColor calc(100% - var(--space-3)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    currentColor var(--space-3),
+    currentColor calc(100% - var(--space-3)),
+    transparent 100%
+  );
+}
+
+.activity-reasoning-preview-text {
+  display: inline-block;
+  min-width: max-content;
+}
+
+.activity-reasoning-text {
+  max-height: calc(var(--space-12) * 5);
+  margin: var(--space-1) 0 var(--space-1) var(--space-2);
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--color-border);
+  overflow-y: auto;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 工具展开面板：圆角边框卡片，命令/参数 + 输出（对齐 ZCode Execute 详情）。 */
+.activity-tool-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-muted);
+}
+
+.activity-tool-command,
+.activity-tool-args,
+.activity-tool-output {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.activity-tool-command {
+  color: var(--color-text);
+}
+
+.activity-tool-args {
+  color: var(--color-text-secondary);
+}
+
+.activity-tool-output {
+  max-height: calc(var(--space-12) * 2.5);
+  overflow-y: auto;
+  color: var(--color-text-secondary);
+}
+
+.activity-tool-command + .activity-tool-output,
+.activity-tool-args + .activity-tool-output {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border);
+}
+
+.activity-tool-output.is-failed {
+  color: var(--color-danger-strong);
+}
+
+.activity-tool-empty {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.activity-tool-command + .activity-tool-empty,
+.activity-tool-args + .activity-tool-empty {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border);
+}
+
+/* 摘要分组：运行尾组收起时头部显示当前活动；展开后左导线列出子项。 */
+.activity-group-preview {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  animation: activity-roll-in var(--duration-roll) var(--ease);
+}
+
+@keyframes activity-roll-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--space-1));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.activity-group-statistics {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-secondary);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.activity-tool-status {
-  flex: none;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
+.activity-group-scroll {
+  max-height: calc(var(--space-12) * 8);
+  margin: var(--space-2) 0 var(--space-1);
+  overflow-y: auto;
 }
 
-.activity-tool.is-running .activity-tool-status {
-  color: var(--color-primary);
+.activity-group-rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-left: var(--space-2);
+  padding-left: var(--space-4);
+  border-left: 1px solid var(--color-border);
 }
 
-.activity-tool.is-ok .activity-tool-status {
-  color: var(--color-success);
-}
-
-.activity-tool.is-failed .activity-tool-status {
-  color: var(--color-danger-strong);
-}
-
-.activity-tool-input {
-  margin: var(--space-1) 0 0;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.activity-tool-result {
-  margin: var(--space-1) 0 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+/* 旧工具活动回退行：无展开详情，保持低干扰。 */
+.activity-legacy {
+  cursor: default;
 }
 
 /* 用量/提示/审批等元信息行。 */
@@ -253,6 +397,7 @@
   display: flex;
   align-items: baseline;
   gap: var(--space-2);
+  color: var(--color-text-muted);
   font-size: var(--text-xs);
 }
 
@@ -261,7 +406,6 @@
   padding: 0 var(--space-1);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-pill);
-  color: var(--color-text-muted);
   font-size: var(--text-xs);
 }
 
@@ -272,8 +416,9 @@
 .activity-meta-detail {
   flex: 1;
   min-width: 0;
-  color: var(--color-text-muted);
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 虚拟化时间线：行绝对定位，按测量高度铺排；间距由行内边距模拟。 */

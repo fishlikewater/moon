@@ -142,6 +142,15 @@ export function RoomTimeline({
       left.at === right.at ? left.runId - right.runId : left.at - right.at,
     );
   }
+  // planActivitySegments 按运行内活动顺序生成段，每个运行最后一段才是运行中尾段。
+  const tailPlanKeyByRun = new Map<number, string>();
+  for (const plan of plans) {
+    tailPlanKeyByRun.set(plan.runId, `${plan.runId}:${plan.activities[0]!.seq}`);
+  }
+  const planRunning = (plan: (typeof plans)[number]) =>
+    activeRuns[plan.runId] !== undefined &&
+    tailPlanKeyByRun.get(plan.runId) ===
+      `${plan.runId}:${plan.activities[0]!.seq}`;
 
   return (
     <>
@@ -229,7 +238,7 @@ export function RoomTimeline({
           <ActivityGroup
             key={`${plan.runId}:${plan.activities[0]!.seq}`}
             activities={plan.activities}
-            running={activeRuns[plan.runId] !== undefined}
+            running={planRunning(plan)}
           />
         ))}
         {groupedMessages.map(({ message, isContinuation }, index) => {
@@ -304,7 +313,7 @@ export function RoomTimeline({
               <ActivityGroup
                 key={`${plan.runId}:${plan.activities[0]!.seq}`}
                 activities={plan.activities}
-                running={activeRuns[plan.runId] !== undefined}
+                running={planRunning(plan)}
               />
             ))}
           </Fragment>

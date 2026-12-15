@@ -278,12 +278,8 @@ describe("RoomTimeline 运行活动组", () => {
       runMessages,
     );
 
-    expect(screen.getAllByText("思考")).toHaveLength(2);
-    expect(screen.getByText("shell")).toBeTruthy();
-    expect(screen.getByText("成功")).toBeTruthy();
-    expect(screen.getByText("grep")).toBeTruthy();
     expect(screen.queryByText(/已工作/)).toBeNull();
-    expect(screen.getAllByText("执行工具 2 次")).toHaveLength(2);
+    expect(screen.queryByText(/执行工具/)).toBeNull();
 
     const groups = activityGroups();
     expect(groups).toHaveLength(2);
@@ -293,12 +289,31 @@ describe("RoomTimeline 运行活动组", () => {
     // 段 2（4000-4500）位于阶段总结之后、最终回复之前。
     expect(groups[1]!.previousElementSibling?.id).toBe("message-13");
     expect(groups[1]!.nextElementSibling?.id).toBe("message-15");
-    const folds = groups.map(
+    const heads = groups.map(
       (group) =>
-        group.querySelector("details.activity-fold") as HTMLDetailsElement,
+        group.querySelector(
+          "button.activity-group-head",
+        ) as HTMLButtonElement,
     );
-    expect(folds[0]?.open).toBe(false);
-    expect(folds[1]?.open).toBe(false);
+    expect(heads[0]?.getAttribute("aria-expanded")).toBe("false");
+    expect(heads[1]?.getAttribute("aria-expanded")).toBe("false");
+    expect(
+      groups[0]!.querySelector(".activity-group-statistics")?.textContent,
+    ).toBe("已执行 1 命令");
+    expect(
+      groups[1]!.querySelector(".activity-group-statistics")?.textContent,
+    ).toBe("已查阅 1 项");
+
+    fireEvent.click(heads[0]!);
+    expect(
+      groups[0]!.querySelector(".activity-group-rail .activity-reasoning-head")
+        ?.textContent,
+    ).toContain("思考");
+    const toolHead = groups[0]!.querySelector(
+      ".activity-group-rail .activity-tool-head",
+    );
+    expect(toolHead?.textContent).toContain("已执行");
+    expect(toolHead?.textContent).toContain("ls");
   });
 
   it("runIdByMessageId 回填运行时按可见消息时间分段", () => {
@@ -325,7 +340,7 @@ describe("RoomTimeline 运行活动组", () => {
     expect(groups[1]!.previousElementSibling?.id).toBe("message-13");
   });
 
-  it("运行中分段活动组默认展开并露出运行中状态", () => {
+  it("运行中只有最后一个活动段显示活动摘要，已完成段仍显示统计", () => {
     renderTimeline(
       {
         activitiesByRun: { 41: runActivities() },
@@ -334,15 +349,20 @@ describe("RoomTimeline 运行活动组", () => {
       runMessages,
     );
 
-    expect(screen.getByText("运行中")).toBeTruthy();
-    expect(screen.getByText("shell")).toBeTruthy();
-    expect(screen.getByText("grep")).toBeTruthy();
-    const folds = activityGroups().map(
-      (group) =>
-        group.querySelector("details.activity-fold") as HTMLDetailsElement,
-    );
-    expect(folds.length).toBeGreaterThan(0);
-    expect(folds.every((fold) => fold.open)).toBe(true);
+    expect(screen.queryByText("运行中")).toBeNull();
+    const groups = activityGroups();
+    expect(groups).toHaveLength(2);
+    expect(
+      groups[0]!.querySelector(".activity-group-statistics")?.textContent,
+    ).toBe("已执行 1 命令");
+    expect(groups[0]!.querySelector(".activity-group-preview")).toBeNull();
+    const runningPreview = groups[1]!.querySelector(".activity-group-preview");
+    expect(runningPreview?.textContent).toContain("正在查看");
+    expect(runningPreview?.textContent).toContain("x");
+    expect(
+      runningPreview?.querySelector(".activity-shimmer"),
+    ).not.toBeNull();
+    expect(groups[1]!.querySelector(".activity-group-statistics")).toBeNull();
   });
 
   it("活动早于首条可见消息时渲染在列表最前", () => {

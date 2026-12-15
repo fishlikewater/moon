@@ -17,12 +17,12 @@
 //! 与 zcode app-server 传输同构：每次运行 spawn 一个 agent 进程，运行结束
 //! 终止整个进程树；文本经 stdin JSON 传递，不受 Windows 命令行长度限制。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use agent_client_protocol::v1::schema::{
     AuthenticateRequest, AuthMethod, AuthMethodId, ClientCapabilities, ContentBlock,
@@ -32,7 +32,7 @@ use agent_client_protocol::v1::schema::{
     RequestPermissionResponse, SelectedPermissionOutcome, SessionConfigId,
     SessionConfigOptionValue, SessionId, SessionModeId, SessionNotification, SessionUpdate,
     SetSessionConfigOptionRequest, SetSessionModeRequest, StopReason, SystemPrompt, TextContent,
-    ToolCallStatus, WriteTextFileRequest, WriteTextFileResponse,
+    ToolCallContent, ToolCallStatus, WriteTextFileRequest, WriteTextFileResponse,
 };
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::{
@@ -249,6 +249,12 @@ async fn run_with_harness(
     // 桥接供应商模型来自 Moon 注入的隔离配置，agent 宣告列表必然不含它；
     // 模型链命中不了宣告值时不得提示「未宣告模型」（与 model_via_env 同理）。
     let model_from_bridge = model_override.is_some();
+    let kimi_home_dir = kimi_home(harness, &bridge);
+    // Kimi 被后台任务通知 steer 后会以 end_turn 结束当前轮并立刻另起通知轮；
+    // 这类桥接运行在收尾时需等待通知轮完成，避免提前终止子进程丢失输出。
+    let kimi_continuation = kimi_home_dir
+        .as_ref()
+        .map(|_| ContinuationTimings::resolve(harness));
     let clock = super::RunClock::new();
     let result = super::with_run_timeout(
         input.timeout,
@@ -263,6 +269,7 @@ async fn run_with_harness(
             model_override,
             model_via_env,
             model_from_bridge,
+            kimi_continuation,
             interactions.as_deref(),
             &clock,
             store,
@@ -297,7 +304,7 @@ async fn run_with_harness(
             if !outcome.produced_text {
                 // Kimi 把 provider 错误写进自己的会话日志，但 ACP 只返回
                 // end_turn；空回复时读取该会话的失败 turn 透传到运行错误。
-                if let Some(home) = kimi_home(harness, &bridge) {
+                if let Some(home) = kimi_home_dir {
                     if let Some(detail) = super::acp_diagnostics::kimi_last_upstream_error(
                         &home,
                         &outcome.session_id,
@@ -319,6 +326,204 @@ async fn run_with_harness(
                 }
             }
             Ok(())
+        }
+    }
+}
+
+/// Kimi 后台通知续跑的时间阈值；harness.env 优先，其次进程环境变量。
+#[derive(Debug, Clone, Copy)]
+struct ContinuationTimings {
+    grace: Duration,
+    quiet: Duration,
+}
+
+const CONTINUATION_GRACE_ENV: &str = "MOON_ACP_CONTINUATION_GRACE_MS";
+const CONTINUATION_QUIET_ENV: &str = "MOON_ACP_CONTINUATION_QUIET_MS";
+const DEFAULT_CONTINUATION_GRACE_MS: u64 = 8_000;
+const DEFAULT_CONTINUATION_QUIET_MS: u64 = 12_000;
+
+impl ContinuationTimings {
+    fn resolve(harness: &CustomHarness) -> Self {
+        let read_ms = |key: &str| -> Option<u64> {
+            harness
+                .env
+                .get(key)
+                .and_then(|value| value.trim().parse::<u64>().ok())
+                .or_else(|| {
+                    std::env::var(key)
+                        .ok()
+                        .and_then(|value| value.trim().parse::<u64>().ok())
+                })
+        };
+        Self {
+            grace: Duration::from_millis(
+                read_ms(CONTINUATION_GRACE_ENV).unwrap_or(DEFAULT_CONTINUATION_GRACE_MS),
+            ),
+            quiet: Duration::from_millis(
+                read_ms(CONTINUATION_QUIET_ENV).unwrap_or(DEFAULT_CONTINUATION_QUIET_MS),
+            ),
+        }
+    }
+}
+
+/// 通知处理器与 prompt 收尾共享的续跑信号快照。
+#[derive(Debug, Clone, Copy)]
+struct ContinuationSnapshot {
+    /// 已映射的活动事件数（文本/思考/工具开始与结束）。
+    activity: u64,
+    /// 最后一个活动事件是否为助手文本增量。
+    trailing_text: bool,
+    /// 尚未结束的工具调用数。
+    open_tools: usize,
+    /// 最近一次任意 session/update 通知时间。
+    last_notification: Option<Instant>,
+}
+
+impl ContinuationSnapshot {
+    /// 本轮存在活动且不是以助手文本收尾：Kimi 可能因后台任务 steer 转入通知轮。
+    fn should_await_continuation(&self) -> bool {
+        self.activity > 0 && !self.trailing_text
+    }
+}
+
+#[derive(Default)]
+struct ContinuationState {
+    activity: u64,
+    trailing_text: bool,
+    open_tools: HashSet<String>,
+    last_notification: Option<Instant>,
+    final_text: String,
+}
+
+impl ContinuationState {
+    fn snapshot(&self) -> ContinuationSnapshot {
+        ContinuationSnapshot {
+            activity: self.activity,
+            trailing_text: self.trailing_text,
+            open_tools: self.open_tools.len(),
+            last_notification: self.last_notification,
+        }
+    }
+}
+
+/// ACP 通知回调顺序执行；该信号在同一临界区内维护本轮累计助手文本与
+/// 活动快照，供收尾判断是否需要等待通知轮并拼装 Final。
+#[derive(Default)]
+struct ContinuationSignal {
+    state: Mutex<ContinuationState>,
+}
+
+impl ContinuationSignal {
+    fn record(&self, event: Option<&RunEvent>, now: Instant) {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        state.last_notification = Some(now);
+        match event {
+            Some(RunEvent::TextDelta(delta)) => {
+                state.final_text.push_str(delta);
+                state.activity += 1;
+                state.trailing_text = true;
+            }
+            Some(RunEvent::Reasoning(_)) => {
+                state.activity += 1;
+                state.trailing_text = false;
+            }
+            Some(RunEvent::ToolStart { tool_call_id, .. }) => {
+                state.activity += 1;
+                state.trailing_text = false;
+                state.open_tools.insert(tool_call_id.clone());
+            }
+            Some(RunEvent::ToolEnd { tool_call_id, .. }) => {
+                state.activity += 1;
+                state.trailing_text = false;
+                if let Some(id) = tool_call_id {
+                    state.open_tools.remove(id);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn snapshot(&self) -> ContinuationSnapshot {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        state.snapshot()
+    }
+
+    /// 原子读取收尾快照与已累计文本；快照中的 activity 即续跑等待基线。
+    fn final_state(&self) -> (ContinuationSnapshot, String) {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        (state.snapshot(), state.final_text.clone())
+    }
+
+    fn final_text(&self) -> String {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        state.final_text.clone()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ContinuationStep {
+    Waiting,
+    NoContinuation,
+    Finalize,
+}
+
+/// 续跑等待判定：先等续跑活动出现（grace），出现后等待工具清空且静默超过 quiet。
+fn continuation_step(
+    snapshot: &ContinuationSnapshot,
+    activity_base: u64,
+    activity_started: Option<Instant>,
+    wait_started: Instant,
+    now: Instant,
+    timings: &ContinuationTimings,
+) -> ContinuationStep {
+    let Some(started) = activity_started else {
+        if snapshot.activity > activity_base {
+            return ContinuationStep::Waiting;
+        }
+        return if now.saturating_duration_since(wait_started) >= timings.grace {
+            ContinuationStep::NoContinuation
+        } else {
+            ContinuationStep::Waiting
+        };
+    };
+    if snapshot.open_tools > 0 {
+        return ContinuationStep::Waiting;
+    }
+    let quiet_since = snapshot.last_notification.unwrap_or(started).max(started);
+    if now.saturating_duration_since(quiet_since) >= timings.quiet {
+        ContinuationStep::Finalize
+    } else {
+        ContinuationStep::Waiting
+    }
+}
+
+/// 等待 Kimi 通知轮结束；activity_base 为收尾快照的活动数，此后任何活动都算续跑。
+async fn wait_for_kimi_continuation(
+    signal: &ContinuationSignal,
+    activity_base: u64,
+    timings: ContinuationTimings,
+) {
+    let poll = Duration::from_millis(50);
+    let wait_started = Instant::now();
+    let mut activity_started: Option<Instant> = None;
+    loop {
+        tokio::time::sleep(poll).await;
+        let now = Instant::now();
+        let snapshot = signal.snapshot();
+        if activity_started.is_none() && snapshot.activity > activity_base {
+            activity_started = Some(now);
+            continue;
+        }
+        match continuation_step(
+            &snapshot,
+            activity_base,
+            activity_started,
+            wait_started,
+            now,
+            &timings,
+        ) {
+            ContinuationStep::Waiting => {}
+            ContinuationStep::NoContinuation | ContinuationStep::Finalize => return,
         }
     }
 }
@@ -596,20 +801,21 @@ async fn run_protocol(
     model_override: Option<&str>,
     model_via_env: bool,
     model_from_bridge: bool,
+    kimi_continuation: Option<ContinuationTimings>,
     interactions: Option<&dyn InteractionBroker>,
     clock: &super::RunClock,
     store: &CustomHarnessStore,
     harness_id: i64,
 ) -> AppResult<RunOutcome> {
-    // prompt 期间的文本增量在通知处理器里累积，prompt 响应返回后拼装 Final。
-    let final_text = Arc::new(Mutex::new(String::new()));
+    // prompt 期间的文本增量在通知处理器里累积到续跑信号，prompt 响应返回后拼装 Final。
     // ACP session/load 会在响应前回放历史 session/update；prompt 发送前的
     // 更新不属于本轮输出，统一丢弃，避免旧回复进入 Final 或 progress。
     let accept_updates = Arc::new(AtomicBool::new(false));
+    let continuation = Arc::new(ContinuationSignal::default());
 
     let notify_sender = sender.clone();
-    let notify_final = Arc::clone(&final_text);
     let notify_accept = Arc::clone(&accept_updates);
+    let notify_continuation = Arc::clone(&continuation);
     let read_scope = Arc::clone(&scope);
     let write_scope = Arc::clone(&scope);
 
@@ -623,11 +829,9 @@ async fn run_protocol(
                 if !notify_accept.load(Ordering::SeqCst) {
                     return Ok(());
                 }
-                if let Some(event) = map_update(notification.update) {
-                    if let RunEvent::TextDelta(delta) = &event {
-                        let mut guard = lock_final(&notify_final);
-                        guard.push_str(delta);
-                    }
+                let event = map_update(notification.update);
+                notify_continuation.record(event.as_ref(), Instant::now());
+                if let Some(event) = event {
                     send_event(&notify_sender, event)
                         .await
                         .map_err(sdk_internal)?;
@@ -696,8 +900,9 @@ async fn run_protocol(
                     connection,
                     input,
                     sender,
-                    &final_text,
                     &accept_updates,
+                    &continuation,
+                    kimi_continuation,
                     model_override,
                     model_via_env,
                     model_from_bridge,
@@ -717,8 +922,9 @@ async fn run_session(
     connection: ConnectionTo<Agent>,
     input: &RunInput,
     sender: &mpsc::Sender<AppResult<RunEvent>>,
-    final_text: &Arc<Mutex<String>>,
     accept_updates: &Arc<AtomicBool>,
+    continuation: &ContinuationSignal,
+    kimi_continuation: Option<ContinuationTimings>,
     model_override: Option<&str>,
     model_via_env: bool,
     model_from_bridge: bool,
@@ -829,14 +1035,21 @@ async fn run_session(
         .await?;
 
     let stop_reason = stop_reason_text(prompt_response.stop_reason);
-    let streamed = lock_final(final_text).clone();
-    let produced_text = !streamed.is_empty();
-    if stop_reason != "end_turn" && !produced_text {
+    let (snapshot, streamed) = continuation.final_state();
+    if stop_reason != "end_turn" && streamed.is_empty() {
         return Err(SdkError::new(
             ErrorCode::INTERNAL_ERROR,
             format!("ACP agent 提前停止（{stop_reason}），未产生回复"),
         ));
     }
+    if stop_reason == "end_turn" && snapshot.should_await_continuation() {
+        if let Some(timings) = kimi_continuation {
+            wait_for_kimi_continuation(continuation, snapshot.activity, timings).await;
+        }
+    }
+    // 收尾等待期间通知可能仍在到达；发送 Final 前统一读取最新累计文本。
+    let streamed = continuation.final_text();
+    let produced_text = !streamed.is_empty();
     if produced_text {
         let text = if stop_reason == "end_turn" {
             streamed
@@ -1587,25 +1800,41 @@ fn map_update(update: SessionUpdate) -> Option<RunEvent> {
             let text = content_block_text(&chunk.content)?;
             (!text.is_empty()).then(|| RunEvent::Reasoning(text.to_string()))
         }
-        SessionUpdate::ToolCall(call) => Some(RunEvent::ToolStart {
-            tool_call_id: call.tool_call_id.to_string(),
-            name: call.title,
-            input: json!({
-                "kind": serde_json::to_value(call.kind).ok(),
-                "status": serde_json::to_value(call.status).ok(),
-            }),
-        }),
+        SessionUpdate::ToolCall(call) => {
+            // Kimi 等 agent 只发 title（description ?? 工具名），可选的 name 更接近工具身份。
+            let name = call
+                .name
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| call.title.clone());
+            let kind = serde_json::to_value(&call.kind).unwrap_or(Value::Null);
+            let status = serde_json::to_value(&call.status).unwrap_or(Value::Null);
+            let mut input = match call.raw_input.clone() {
+                Some(Value::Object(map)) => Value::Object(map),
+                Some(other) => json!({ "kind": kind, "status": status, "args": other }),
+                None => json!({ "kind": kind, "status": status }),
+            };
+            if let Value::Object(map) = &mut input {
+                map.entry("kind").or_insert(kind);
+                map.entry("status").or_insert(status);
+            }
+            Some(RunEvent::ToolStart {
+                tool_call_id: call.tool_call_id.to_string(),
+                name,
+                input,
+            })
+        }
         SessionUpdate::ToolCallUpdate(update) => {
             let status = update.fields.status?;
             let finished = matches!(status, ToolCallStatus::Completed | ToolCallStatus::Failed);
             finished.then(|| {
-                let detail = update
-                    .fields
-                    .content
-                    .as_ref()
-                    .map(|content| serde_json::to_string(content).unwrap_or_default())
-                    .filter(|detail| !detail.is_empty())
-                    .unwrap_or_else(|| tool_call_status_text(status).to_string());
+                let detail = tool_update_detail(
+                    update.fields.content.as_deref(),
+                    update.fields.raw_output.as_ref(),
+                )
+                .unwrap_or_else(|| tool_call_status_text(status).to_string());
                 RunEvent::ToolEnd {
                     tool_call_id: Some(update.tool_call_id.to_string()),
                     name: update.fields.title,
@@ -1622,6 +1851,47 @@ fn map_update(update: SessionUpdate) -> Option<RunEvent> {
         }),
         _ => None,
     }
+}
+
+/// 工具终态可读明细：优先 content 的文本块与 diff 路径，其次 raw_output，
+/// 都没有时返回 None 交由调用方回退状态词。
+fn tool_update_detail(
+    content: Option<&[ToolCallContent]>,
+    raw_output: Option<&Value>,
+) -> Option<String> {
+    if let Some(content) = content {
+        let mut parts: Vec<String> = Vec::new();
+        for item in content {
+            match item {
+                ToolCallContent::Content(block) => {
+                    if let ContentBlock::Text(text) = &block.content {
+                        let text = text.text.trim();
+                        if !text.is_empty() {
+                            parts.push(text.to_string());
+                        }
+                    }
+                }
+                ToolCallContent::Diff(diff) => {
+                    let path = diff.path.to_string_lossy();
+                    let path = path.trim();
+                    if !path.is_empty() {
+                        parts.push(format!("修改 {path}"));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !parts.is_empty() {
+            return Some(parts.join("\n"));
+        }
+    }
+    let raw = raw_output?;
+    let text = match raw {
+        Value::String(text) => text.trim().to_string(),
+        Value::Null => String::new(),
+        other => serde_json::to_string(other).unwrap_or_default(),
+    };
+    (!text.is_empty()).then_some(text)
 }
 
 /// 提取文本内容块；只认 `{ type: "text", text }`。
@@ -1794,13 +2064,6 @@ fn permission_kind_str(kind: &PermissionOptionKind) -> &'static str {
 /// 事件通道关闭等本地失败 → SDK 错误（保留 Moon 文案）。
 fn sdk_internal(error: AppError) -> SdkError {
     SdkError::new(ErrorCode::INTERNAL_ERROR, error.message)
-}
-
-/// 读取最终文本；锁中毒时取回内部值，不让单次 panic 拖垮整个运行。
-fn lock_final(final_text: &Arc<Mutex<String>>) -> std::sync::MutexGuard<'_, String> {
-    final_text
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 async fn read_workspace_file(scope: &WorkspaceScope, raw: &str) -> AppResult<String> {
@@ -2241,5 +2504,395 @@ mod tests {
             auth_methods_hint("AUTH required".to_string(), &[]),
             "AUTH required"
         );
+    }
+
+    #[test]
+    fn tool_call_mapping_merges_raw_input_and_prefers_name() {
+        use agent_client_protocol::v1::schema::{ToolCall, ToolCallId, ToolKind};
+
+        let update = SessionUpdate::ToolCall(
+            ToolCall::new(ToolCallId::new("call-1"), "列出文件")
+                .name("Bash")
+                .kind(ToolKind::Execute)
+                .status(ToolCallStatus::InProgress)
+                .raw_input(json!({ "command": "du -sh /tmp" })),
+        );
+        let Some(RunEvent::ToolStart {
+            tool_call_id,
+            name,
+            input,
+        }) = map_update(update)
+        else {
+            panic!("应映射为 ToolStart");
+        };
+        assert_eq!(tool_call_id, "call-1");
+        assert_eq!(name, "Bash");
+        assert_eq!(input["command"], "du -sh /tmp");
+        assert_eq!(input["kind"], "execute");
+        assert_eq!(input["status"], "in_progress");
+
+        // Kimi 只发 title 与 rawInput：名称回退 title，参数保留。
+        let kimi = SessionUpdate::ToolCall(
+            ToolCall::new(ToolCallId::new("call-2"), "检查磁盘占用")
+                .kind(ToolKind::Execute)
+                .status(ToolCallStatus::InProgress)
+                .raw_input(json!({ "command": "df -h" })),
+        );
+        let Some(RunEvent::ToolStart { name, input, .. }) = map_update(kimi) else {
+            panic!("应映射为 ToolStart");
+        };
+        assert_eq!(name, "检查磁盘占用");
+        assert_eq!(input["command"], "df -h");
+
+        // 无 rawInput：保持既有 {kind,status} 形状。
+        let plain = SessionUpdate::ToolCall(
+            ToolCall::new(ToolCallId::new("call-3"), "列出文件")
+                .kind(ToolKind::Read)
+                .status(ToolCallStatus::InProgress),
+        );
+        let Some(RunEvent::ToolStart { name, input, .. }) = map_update(plain) else {
+            panic!("应映射为 ToolStart");
+        };
+        assert_eq!(name, "列出文件");
+        assert_eq!(
+            input,
+            json!({ "kind": "read", "status": "in_progress" })
+        );
+
+        // 非对象 rawInput：包装为 {kind,status,args}。
+        let scalar = SessionUpdate::ToolCall(
+            ToolCall::new(ToolCallId::new("call-4"), "执行命令")
+                .kind(ToolKind::Execute)
+                .status(ToolCallStatus::InProgress)
+                .raw_input(json!("ls -la")),
+        );
+        let Some(RunEvent::ToolStart { input, .. }) = map_update(scalar) else {
+            panic!("应映射为 ToolStart");
+        };
+        assert_eq!(
+            input,
+            json!({ "kind": "execute", "status": "in_progress", "args": "ls -la" })
+        );
+    }
+
+    #[test]
+    fn tool_update_detail_prefers_text_then_raw_output_then_status() {
+        use agent_client_protocol::v1::schema::{
+            Content, Diff, ToolCallId, ToolCallUpdate, ToolCallUpdateFields,
+        };
+
+        let text_update = SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+            ToolCallId::new("call-1"),
+            ToolCallUpdateFields::new()
+                .status(ToolCallStatus::Completed)
+                .content(vec![ToolCallContent::Content(Content::new(
+                    ContentBlock::Text(TextContent::new("扫描完成：42MB")),
+                ))]),
+        ));
+        let Some(RunEvent::ToolEnd { ok, detail, .. }) = map_update(text_update) else {
+            panic!("终态应映射为 ToolEnd");
+        };
+        assert!(ok);
+        assert_eq!(detail, "扫描完成：42MB");
+
+        let raw_update = SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+            ToolCallId::new("call-2"),
+            ToolCallUpdateFields::new()
+                .status(ToolCallStatus::Failed)
+                .raw_output(Some(json!({ "stderr": "boom" }))),
+        ));
+        let Some(RunEvent::ToolEnd { ok, detail, .. }) = map_update(raw_update) else {
+            panic!("终态应映射为 ToolEnd");
+        };
+        assert!(!ok);
+        assert_eq!(detail, "{\"stderr\":\"boom\"}");
+
+        let status_only = SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+            ToolCallId::new("call-3"),
+            ToolCallUpdateFields::new().status(ToolCallStatus::Completed),
+        ));
+        let Some(RunEvent::ToolEnd { detail, .. }) = map_update(status_only) else {
+            panic!("终态应映射为 ToolEnd");
+        };
+        assert_eq!(detail, "completed");
+
+        let diff_update = SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+            ToolCallId::new("call-4"),
+            ToolCallUpdateFields::new()
+                .status(ToolCallStatus::Completed)
+                .content(vec![ToolCallContent::Diff(Diff::new(
+                    PathBuf::from("/tmp/a.txt"),
+                    "new",
+                ))]),
+        ));
+        let Some(RunEvent::ToolEnd { detail, .. }) = map_update(diff_update) else {
+            panic!("终态应映射为 ToolEnd");
+        };
+        assert_eq!(detail, "修改 /tmp/a.txt");
+
+        let mixed_update = SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+            ToolCallId::new("call-5"),
+            ToolCallUpdateFields::new()
+                .status(ToolCallStatus::Completed)
+                .content(vec![
+                    ToolCallContent::Content(Content::new(ContentBlock::Text(
+                        TextContent::new("第一行"),
+                    ))),
+                    ToolCallContent::Diff(Diff::new(PathBuf::from("/tmp/b.txt"), "new")),
+                ]),
+        ));
+        let Some(RunEvent::ToolEnd { detail, .. }) = map_update(mixed_update) else {
+            panic!("终态应映射为 ToolEnd");
+        };
+        assert_eq!(detail, "第一行\n修改 /tmp/b.txt");
+    }
+
+    #[test]
+    fn continuation_signal_tracks_activity_and_decides_wait() {
+        let signal = ContinuationSignal::default();
+        let t0 = Instant::now();
+        assert!(!signal.snapshot().should_await_continuation());
+        assert_eq!(signal.final_state().1, "");
+
+        signal.record(Some(&RunEvent::TextDelta("先扫描".into())), t0);
+        assert!(!signal.snapshot().should_await_continuation(), "以文本收尾不等待");
+        assert_eq!(signal.final_state().1, "先扫描");
+
+        signal.record(
+            Some(&RunEvent::ToolStart {
+                tool_call_id: "call-1".into(),
+                name: "Bash".into(),
+                input: json!({ "command": "du" }),
+            }),
+            t0,
+        );
+        assert!(signal.snapshot().should_await_continuation());
+        assert_eq!(signal.snapshot().open_tools, 1);
+
+        signal.record(
+            Some(&RunEvent::ToolEnd {
+                tool_call_id: Some("call-1".into()),
+                name: None,
+                ok: true,
+                detail: "ok".into(),
+            }),
+            t0,
+        );
+        let finished = signal.snapshot();
+        assert_eq!(finished.open_tools, 0);
+        assert!(finished.should_await_continuation());
+        let (final_snapshot, final_text) = signal.final_state();
+        assert_eq!(final_snapshot.activity, finished.activity);
+        assert_eq!(final_text, "先扫描");
+
+        signal.record(Some(&RunEvent::TextDelta("整理完成".into())), t0);
+        let (continued, continued_text) = signal.final_state();
+        assert_eq!(continued.activity, finished.activity + 1);
+        assert!(continued.trailing_text);
+        assert_eq!(continued_text, "先扫描整理完成");
+        assert_eq!(signal.final_text(), "先扫描整理完成");
+
+        let timings = ContinuationTimings {
+            grace: Duration::from_millis(100),
+            quiet: Duration::from_millis(200),
+        };
+        let wait_started = t0;
+        let base = finished.activity;
+        // 尚未出现续跑活动：grace 前等待、超时后回退。
+        assert_eq!(
+            continuation_step(
+                &finished,
+                base,
+                None,
+                wait_started,
+                t0 + Duration::from_millis(50),
+                &timings
+            ),
+            ContinuationStep::Waiting
+        );
+        assert_eq!(
+            continuation_step(
+                &finished,
+                base,
+                None,
+                wait_started,
+                t0 + Duration::from_millis(150),
+                &timings
+            ),
+            ContinuationStep::NoContinuation
+        );
+        // 续跑活动出现：工具未关完时不结束，工具全部结束且静默超过 quiet 后结束。
+        let started = t0 + Duration::from_millis(200);
+        let mut snapshot = ContinuationSnapshot {
+            activity: base + 1,
+            trailing_text: false,
+            open_tools: 1,
+            last_notification: Some(started),
+        };
+        assert_eq!(
+            continuation_step(
+                &snapshot,
+                base,
+                Some(started),
+                wait_started,
+                started + Duration::from_millis(500),
+                &timings
+            ),
+            ContinuationStep::Waiting
+        );
+        snapshot.open_tools = 0;
+        assert_eq!(
+            continuation_step(
+                &snapshot,
+                base,
+                Some(started),
+                wait_started,
+                started + Duration::from_millis(100),
+                &timings
+            ),
+            ContinuationStep::Waiting
+        );
+        // 新通知刷新静默窗口。
+        snapshot.last_notification = Some(started + Duration::from_millis(150));
+        assert_eq!(
+            continuation_step(
+                &snapshot,
+                base,
+                Some(started),
+                wait_started,
+                started + Duration::from_millis(300),
+                &timings
+            ),
+            ContinuationStep::Waiting
+        );
+        assert_eq!(
+            continuation_step(
+                &snapshot,
+                base,
+                Some(started),
+                wait_started,
+                started + Duration::from_millis(400),
+                &timings
+            ),
+            ContinuationStep::Finalize
+        );
+    }
+
+    #[tokio::test]
+    async fn wait_for_continuation_treats_activity_after_snapshot_as_continuation() {
+        let signal = ContinuationSignal::default();
+        let t0 = Instant::now();
+        signal.record(
+            Some(&RunEvent::ToolStart {
+                tool_call_id: "c1".into(),
+                name: "Bash".into(),
+                input: json!({ "command": "du" }),
+            }),
+            t0,
+        );
+        signal.record(
+            Some(&RunEvent::ToolEnd {
+                tool_call_id: Some("c1".into()),
+                name: None,
+                ok: true,
+                detail: "done".into(),
+            }),
+            t0,
+        );
+        let base = signal.snapshot().activity;
+        // 收尾快照之后、等待开始之前到达的续跑文本仍应按续跑活动处理。
+        signal.record(Some(&RunEvent::TextDelta("续跑文本".into())), Instant::now());
+        let timings = ContinuationTimings {
+            grace: Duration::from_millis(50),
+            quiet: Duration::from_millis(300),
+        };
+        let started = Instant::now();
+        wait_for_kimi_continuation(&signal, base, timings).await;
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed >= Duration::from_millis(250),
+            "续跑活动出现后应按 quiet 静默窗口等待，实际 {elapsed:?}"
+        );
+        assert_eq!(signal.final_text(), "续跑文本");
+    }
+
+    struct EnvRestore {
+        key: &'static str,
+        previous: Option<std::ffi::OsString>,
+    }
+
+    impl EnvRestore {
+        fn capture(key: &'static str) -> Self {
+            let previous = std::env::var_os(key);
+            std::env::remove_var(key);
+            Self { key, previous }
+        }
+    }
+
+    impl Drop for EnvRestore {
+        fn drop(&mut self) {
+            match &self.previous {
+                Some(value) => std::env::set_var(self.key, value),
+                None => std::env::remove_var(self.key),
+            }
+        }
+    }
+
+    fn harness_with_env(env: &[(&str, &str)]) -> CustomHarness {
+        CustomHarness {
+            id: 1,
+            name: "fake".to_string(),
+            command: "node".to_string(),
+            args: Vec::new(),
+            env: env
+                .iter()
+                .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+                .collect(),
+            created_at: 0,
+            agent_count: 0,
+            capabilities: None,
+            probed_at: None,
+            probe_error: None,
+            probe_failed_at: None,
+            auth_methods: Vec::new(),
+            provider_bridge: None,
+        }
+    }
+
+    #[test]
+    fn continuation_timings_resolve_harness_then_process_env() {
+        let _grace = EnvRestore::capture(CONTINUATION_GRACE_ENV);
+        let _quiet = EnvRestore::capture(CONTINUATION_QUIET_ENV);
+
+        let defaults = ContinuationTimings::resolve(&harness_with_env(&[]));
+        assert_eq!(
+            defaults.grace,
+            Duration::from_millis(DEFAULT_CONTINUATION_GRACE_MS)
+        );
+        assert_eq!(
+            defaults.quiet,
+            Duration::from_millis(DEFAULT_CONTINUATION_QUIET_MS)
+        );
+
+        std::env::set_var(CONTINUATION_GRACE_ENV, "2500");
+        std::env::set_var(CONTINUATION_QUIET_ENV, "1100");
+        let from_process = ContinuationTimings::resolve(&harness_with_env(&[]));
+        assert_eq!(from_process.grace, Duration::from_millis(2500));
+        assert_eq!(from_process.quiet, Duration::from_millis(1100));
+
+        let from_harness = ContinuationTimings::resolve(&harness_with_env(&[
+            (CONTINUATION_GRACE_ENV, "1500"),
+            (CONTINUATION_QUIET_ENV, "300"),
+        ]));
+        assert_eq!(from_harness.grace, Duration::from_millis(1500));
+        assert_eq!(from_harness.quiet, Duration::from_millis(300));
+
+        // 非法值被忽略，回退到进程环境变量。
+        let invalid = ContinuationTimings::resolve(&harness_with_env(&[
+            (CONTINUATION_GRACE_ENV, "abc"),
+            (CONTINUATION_QUIET_ENV, ""),
+        ]));
+        assert_eq!(invalid.grace, Duration::from_millis(2500));
+        assert_eq!(invalid.quiet, Duration::from_millis(1100));
     }
 }

@@ -327,6 +327,13 @@ export function RunDetailPanel({
     selectedRun === null ? selectedActive : selectedRun.status === "running";
   const timeline = buildRunTimeline(messages, activities);
   const blocks = groupTimelineBlocks(timeline);
+  let lastActivityBlockIndex = -1;
+  for (let index = blocks.length - 1; index >= 0; index -= 1) {
+    if (blocks[index]!.kind !== "message") {
+      lastActivityBlockIndex = index;
+      break;
+    }
+  }
   const hasConversation = messages.length > 0;
   const failureHint =
     selectedRun?.failureKind != null
@@ -559,7 +566,7 @@ export function RunDetailPanel({
                 </details>
               </section>
 
-              {blocks.map((block) =>
+              {blocks.map((block, blockIndex) =>
                 block.kind === "message" ? (
                   <article
                     key={block.entry.key}
@@ -603,7 +610,7 @@ export function RunDetailPanel({
                   <ActivityGroup
                     key={block.entries[0]!.key}
                     activities={block.entries.map((entry) => entry.activity)}
-                    running={running}
+                    running={running && blockIndex === lastActivityBlockIndex}
                   />
                 ),
               )}

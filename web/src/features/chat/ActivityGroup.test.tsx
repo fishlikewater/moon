@@ -13,7 +13,7 @@ function activity(
     seq,
     kind: "tool",
     title: `动作 ${seq}`,
-    detail: seq % 2 === 0 ? `细节 ${seq}` : null,
+    detail: null,
     at: seq * 1000,
     ...overrides,
   };
@@ -23,35 +23,28 @@ function reasoning(seq: number, detail: string): RunActivity {
   return activity(seq, { kind: "reasoning", title: "思考", detail });
 }
 
-function toolStart(seq = 1): RunActivity {
+function toolStart(seq = 1, overrides: Partial<RunActivity> = {}): RunActivity {
   return activity(seq, {
     title: "调用 shell",
     detail: "cargo test",
     toolCallId: "t1",
     toolName: "shell",
     input: '{"command":"cargo test"}',
+    ...overrides,
   });
 }
 
-function toolEnd(ok: boolean): RunActivity {
-  return activity(2, {
+function toolEnd(
+  seq = 2,
+  ok = true,
+  detail = ok ? "全部通过" : "boom",
+): RunActivity {
+  return activity(seq, {
     title: ok ? "shell 完成" : "shell 失败",
-    detail: ok ? "全部通过" : "boom",
+    detail,
     toolCallId: "t1",
     ok,
   });
-}
-
-function foldOf(container: HTMLElement): HTMLDetailsElement {
-  const fold = container.querySelector("details.activity-fold");
-  expect(fold).not.toBeNull();
-  return fold as HTMLDetailsElement;
-}
-
-/** jsdom 不实现 details 点击切换：直接翻转 open 并派发原生 toggle 同步受控状态。 */
-function toggleDetails(details: HTMLDetailsElement, open: boolean) {
-  details.open = open;
-  fireEvent(details, new Event("toggle"));
 }
 
 afterEach(() => cleanup());
@@ -64,157 +57,365 @@ describe("ActivityGroup", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("运行中默认展开：组头显示执行工具次数与全部步骤", () => {
-    const { container } = render(
-      <ActivityGroup activities={[activity(1), activity(2)]} running />,
-    );
-
-    expect(foldOf(container).open).toBe(true);
-    expect(screen.getByText("执行工具 2 次")).toBeTruthy();
-    expect(screen.getByText("动作 1")).toBeTruthy();
-    expect(screen.getByText("细节 2")).toBeTruthy();
-  });
-
-  it("非运行中默认收起，组头开关可切换展开与收起", () => {
-    const { container } = render(
-      <ActivityGroup activities={[activity(1)]} running={false} />,
-    );
-    const fold = foldOf(container);
-    expect(fold.open).toBe(false);
-    expect(screen.getByText("执行工具 1 次")).toBeTruthy();
-
-    toggleDetails(fold, true);
-    expect(fold.open).toBe(true);
-    toggleDetails(fold, false);
-    expect(fold.open).toBe(false);
-  });
-
-  it("阶段执行完自动收起", () => {
-    const { container, rerender } = render(
-      <ActivityGroup activities={[toolStart()]} running />,
-    );
-    expect(foldOf(container).open).toBe(true);
-
-    rerender(
-      <ActivityGroup activities={[toolStart(), toolEnd(true)]} running={false} />,
-    );
-    expect(foldOf(container).open).toBe(false);
-  });
-
-  it("工具开始/结束配对为卡片并显示状态点", () => {
-    const { container } = render(
-      <ActivityGroup activities={[toolStart(), toolEnd(true)]} running />,
-    );
-
-    expect(screen.getByText("shell")).toBeTruthy();
-    expect(screen.getByText("成功")).toBeTruthy();
-    const card = container.querySelector("details.activity-tool");
-    expect(card).not.toBeNull();
-    expect((card as HTMLDetailsElement).open).toBe(false);
-    expect(card?.querySelector(".activity-tool-dot")).not.toBeNull();
-    expect(
-      container.querySelector(".activity-tool-input")?.textContent,
-    ).toContain('"command": "cargo test"');
-    expect(container.querySelector(".activity-tool-result")?.textContent).toBe(
-      "全部通过",
-    );
-  });
-
-  it("失败工具自动展开并标红", () => {
-    const { container } = render(
-      <ActivityGroup
-        activities={[toolStart(), toolEnd(false)]}
-        running={false}
-      />,
-    );
-
-    const card = container.querySelector("details.activity-tool");
-    expect(card?.className).toContain("is-failed");
-    expect((card as HTMLDetailsElement).open).toBe(true);
-    expect(screen.getByText("失败")).toBeTruthy();
-    expect(container.querySelector(".activity-tool-result")?.textContent).toBe(
-      "boom",
-    );
-  });
-
-  it("运行中到达失败结果时卡片自动展开", () => {
-    const { container, rerender } = render(
-      <ActivityGroup activities={[toolStart()]} running />,
-    );
-    const runningCard = container.querySelector("details.activity-tool");
-    expect((runningCard as HTMLDetailsElement).open).toBe(false);
-
-    rerender(
-      <ActivityGroup
-        activities={[toolStart(), toolEnd(false)]}
-        running={false}
-      />,
-    );
-
-    const card = container.querySelector("details.activity-tool");
-    expect(card?.className).toContain("is-failed");
-    expect((card as HTMLDetailsElement).open).toBe(true);
-  });
-
-  it("运行中未结束的工具标记为运行中并显示脉冲点", () => {
-    const { container } = render(
-      <ActivityGroup activities={[toolStart()]} running />,
-    );
-
-    expect(screen.getByText("运行中")).toBeTruthy();
-    const dot = container.querySelector(".activity-tool-dot");
-    expect(dot?.className).toContain("pulse-dot");
-  });
-
-  it("连续思考合并为单行摘要收缩块", () => {
-    const { container } = render(
-      <ActivityGroup
-        activities={[reasoning(1, "先看文件"), reasoning(2, "再跑测试")]}
-        running={false}
-      />,
-    );
-
-    expect(screen.getByText("思考 · 2 段")).toBeTruthy();
-    const card = container.querySelector(
-      "details.activity-reasoning",
-    ) as HTMLDetailsElement;
-    expect(card.open).toBe(false);
-    expect(card.querySelector(".activity-reasoning-preview")?.textContent).toBe(
-      "先看文件 再跑测试",
-    );
-    expect(card.querySelector(".activity-reasoning-text")?.textContent).toBe(
-      "先看文件\n再跑测试",
-    );
-  });
-
-  it("运行中最后思考块显示思考中", () => {
-    const { container } = render(
-      <ActivityGroup activities={[reasoning(1, "正在分析")]} running />,
-    );
-
-    expect(screen.getByText("思考中…")).toBeTruthy();
-    expect(
-      container.querySelector(".activity-reasoning-preview")?.textContent,
-    ).toBe("正在分析");
-  });
-
-  it("运行中只有最后一个思考块显示思考中", () => {
+  it("单条工具渲染无边框单行摘要，点击展开命令与输出", () => {
     const { container } = render(
       <ActivityGroup
         activities={[
-          reasoning(1, "先看文件"),
-          toolStart(2),
-          reasoning(3, "再跑测试"),
+          toolStart(1, {
+            toolName: "Bash",
+            input:
+              '{"command":"cargo test","description":"跑测试","kind":"execute","status":"in_progress"}',
+            detail: "cargo test",
+          }),
+          toolEnd(2, true, "全部通过"),
+        ]}
+        running={false}
+      />,
+    );
+
+    expect(screen.getByRole("region", { name: "运行活动" })).toBeTruthy();
+    expect(container.querySelector(".activity-group-head")).toBeNull();
+    expect(container.querySelector(".activity-group-statistics")).toBeNull();
+    const head = container.querySelector(
+      "button.activity-tool-head",
+    ) as HTMLButtonElement;
+    expect(head.getAttribute("aria-expanded")).toBe("false");
+    expect(head.textContent).toContain("已执行");
+    expect(head.textContent).toContain("cargo test");
+    expect(container.querySelector(".activity-tool-detail")).toBeNull();
+
+    fireEvent.click(head);
+    expect(head.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      container.querySelector(".activity-tool-command")?.textContent,
+    ).toBe("cargo test");
+    expect(
+      container.querySelector(".activity-tool-output")?.textContent,
+    ).toBe("全部通过");
+
+    fireEvent.click(head);
+    expect(head.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("运行中工具标签扫光，完成后切换为已执行", () => {
+    const { container, rerender } = render(
+      <ActivityGroup activities={[toolStart()]} running />,
+    );
+    const label = () =>
+      container.querySelector(".activity-tool-head .activity-label");
+    expect(label()?.textContent).toBe("正在执行");
+    expect(label()?.className).toContain("activity-shimmer");
+
+    rerender(
+      <ActivityGroup activities={[toolStart(), toolEnd()]} running={false} />,
+    );
+    expect(label()?.textContent).toBe("已执行");
+    expect(label()?.className).not.toContain("activity-shimmer");
+  });
+
+  it("失败工具显示危险标签与结果提示，展开可见失败输出", () => {
+    const { container } = render(
+      <ActivityGroup
+        activities={[toolStart(), toolEnd(2, false, "boom")]}
+        running={false}
+      />,
+    );
+    const head = container.querySelector(
+      "button.activity-tool-head",
+    ) as HTMLButtonElement;
+    const label = head.querySelector(".activity-label");
+    expect(label?.textContent).toBe("执行失败");
+    expect(label?.className).toContain("is-failed");
+    expect(head.getAttribute("title")).toBe("boom");
+
+    fireEvent.click(head);
+    expect(
+      container.querySelector(".activity-tool-output.is-failed")?.textContent,
+    ).toBe("boom");
+  });
+
+  it("成功但没有输出时展开显示没有输出提示", () => {
+    const { container } = render(
+      <ActivityGroup activities={[toolStart(), toolEnd(2, true, "")]} running={false} />,
+    );
+    const head = container.querySelector(
+      "button.activity-tool-head",
+    ) as HTMLButtonElement;
+    fireEvent.click(head);
+    expect(container.querySelector(".activity-tool-empty")?.textContent).toBe(
+      "没有输出。",
+    );
+    expect(container.querySelector(".activity-tool-output")).toBeNull();
+  });
+
+  it("思考行运行中显示正在思考与最后一行摘要，完成后只显示思考", () => {
+    const { container, rerender } = render(
+      <ActivityGroup
+        activities={[reasoning(1, "先看文件\n最后一行摘要")]}
+        running
+      />,
+    );
+    const label = () =>
+      container.querySelector(".activity-reasoning-head .activity-label");
+    expect(label()?.textContent).toBe("正在思考");
+    expect(label()?.className).toContain("activity-shimmer");
+    expect(
+      container.querySelector(".activity-reasoning-preview")?.textContent,
+    ).toBe("最后一行摘要");
+
+    rerender(
+      <ActivityGroup
+        activities={[reasoning(1, "先看文件\n最后一行摘要")]}
+        running={false}
+      />,
+    );
+    expect(label()?.textContent).toBe("思考");
+    expect(label()?.className).not.toContain("activity-shimmer");
+    expect(container.querySelector(".activity-reasoning-preview")).toBeNull();
+
+    fireEvent.click(
+      container.querySelector("button.activity-reasoning-head")!,
+    );
+    expect(
+      container.querySelector(".activity-reasoning-text")?.textContent,
+    ).toBe("先看文件\n最后一行摘要");
+  });
+
+  it("连续摘要条目成组显示统计，展开后左导线子行隐藏前导图标", () => {
+    const { container } = render(
+      <ActivityGroup
+        activities={[
+          reasoning(1, "先看目录"),
+          activity(2, {
+            title: "调用 Bash",
+            detail: "ls",
+            toolCallId: "r1",
+            toolName: "Bash",
+            input:
+              '{"command":"ls","kind":"execute","status":"in_progress"}',
+          }),
+          activity(3, {
+            title: "Bash 完成",
+            detail: "a.txt",
+            toolCallId: "r1",
+            ok: true,
+          }),
+          activity(4, {
+            title: "调用 Read",
+            detail: "a.txt",
+            toolCallId: "x1",
+            toolName: "Read",
+            input:
+              '{"file_path":"a.txt","kind":"read","status":"in_progress"}',
+          }),
+          activity(5, {
+            title: "Read 完成",
+            detail: "内容",
+            toolCallId: "x1",
+            ok: true,
+          }),
+        ]}
+        running={false}
+      />,
+    );
+
+    const head = container.querySelector(
+      "button.activity-group-head",
+    ) as HTMLButtonElement;
+    expect(head.getAttribute("aria-expanded")).toBe("false");
+    expect(
+      container.querySelector(".activity-group-statistics")?.textContent,
+    ).toBe("已查阅 1 项，已执行 1 命令");
+    expect(container.querySelector(".activity-group-rail")).toBeNull();
+
+    fireEvent.click(head);
+    expect(head.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      container.querySelectorAll(".activity-group-rail .activity-collapsible"),
+    ).toHaveLength(3);
+    expect(
+      container.querySelectorAll(".activity-group-rail .activity-icon"),
+    ).toHaveLength(0);
+
+    const railToolHead = container.querySelector(
+      ".activity-group-rail button.activity-tool-head",
+    ) as HTMLButtonElement;
+    expect(railToolHead.textContent).toContain("已执行");
+    expect(railToolHead.textContent).toContain("ls");
+    fireEvent.click(railToolHead);
+    expect(
+      container.querySelector(".activity-group-rail .activity-tool-command")
+        ?.textContent,
+    ).toBe("ls");
+  });
+
+  it("运行尾组收起时头部显示当前活动摘要，完成后切换统计", () => {
+    const { container, rerender } = render(
+      <ActivityGroup
+        activities={[
+          reasoning(1, "先分析"),
+          activity(2, {
+            title: "调用 Bash",
+            detail: "ls",
+            toolCallId: "r1",
+            toolName: "Bash",
+            input:
+              '{"command":"ls","kind":"execute","status":"in_progress"}',
+          }),
         ]}
         running
       />,
     );
 
-    const heads = container.querySelectorAll(".activity-reasoning-head");
-    expect(heads).toHaveLength(2);
-    expect(heads[0]?.textContent).not.toContain("思考中");
-    expect(heads[0]?.querySelector(".pulse-dot")).toBeNull();
-    expect(heads[1]?.textContent).toContain("思考中…");
-    expect(heads[1]?.querySelector(".pulse-dot")).not.toBeNull();
+    const head = () =>
+      container.querySelector("button.activity-group-head") as HTMLButtonElement;
+    expect(head().textContent).toContain("正在执行");
+    expect(head().textContent).toContain("ls");
+    expect(container.querySelector(".activity-group-statistics")).toBeNull();
+    expect(
+      container.querySelector(".activity-group-preview .activity-shimmer"),
+    ).not.toBeNull();
+
+    rerender(
+      <ActivityGroup
+        activities={[
+          reasoning(1, "先分析"),
+          activity(2, {
+            title: "调用 Bash",
+            detail: "ls",
+            toolCallId: "r1",
+            toolName: "Bash",
+            input:
+              '{"command":"ls","kind":"execute","status":"in_progress"}',
+          }),
+          activity(3, {
+            title: "Bash 完成",
+            detail: "a.txt",
+            toolCallId: "r1",
+            ok: true,
+          }),
+        ]}
+        running={false}
+      />,
+    );
+    expect(
+      container.querySelector(".activity-group-statistics")?.textContent,
+    ).toBe("已执行 1 命令");
+    expect(container.querySelector(".activity-group-preview")).toBeNull();
+  });
+
+  it("运行尾组展开且无活动项时统计文本带扫光", () => {
+    const { container } = render(
+      <ActivityGroup
+        activities={[reasoning(1, "先分析"), toolStart(2), toolEnd(3)]}
+        running
+      />,
+    );
+    const head = () =>
+      container.querySelector(
+        "button.activity-group-head",
+      ) as HTMLButtonElement;
+    expect(
+      container.querySelector(".activity-group-preview")?.textContent,
+    ).toContain("cargo test");
+    fireEvent.click(head());
+    expect(head().getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelector(".activity-group-preview")).toBeNull();
+    const statistics = container.querySelector(".activity-group-statistics");
+    expect(statistics?.textContent).toBe("执行 1 命令");
+    expect(statistics?.className).toContain("activity-shimmer");
+  });
+
+  it("非尾分组在运行中仍按完成态显示统计", () => {
+    const { container } = render(
+      <ActivityGroup
+        activities={[
+          reasoning(1, "先分析"),
+          toolStart(2),
+          toolEnd(3),
+          activity(4, { kind: "status", title: "阶段提示", detail: "继续" }),
+        ]}
+        running
+      />,
+    );
+    expect(
+      container.querySelector(".activity-group-statistics")?.textContent,
+    ).toBe("已执行 1 命令");
+    expect(container.querySelector(".activity-group-preview")).toBeNull();
+  });
+
+  it("other 工具作为分组边界单独成行并保留工具名", () => {
+    const { container } = render(
+      <ActivityGroup
+        activities={[
+          activity(1, {
+            title: "调用 TaskOutput",
+            detail: '{"task_id":"bash-1"}',
+            toolCallId: "o1",
+            toolName: "TaskOutput",
+            input:
+              '{"task_id":"bash-1","kind":"other","status":"in_progress"}',
+          }),
+          activity(2, {
+            title: "TaskOutput 完成",
+            detail: "输出",
+            toolCallId: "o1",
+            ok: true,
+          }),
+        ]}
+        running={false}
+      />,
+    );
+    expect(container.querySelector(".activity-group-head")).toBeNull();
+    const head = container.querySelector("button.activity-tool-head");
+    expect(head?.textContent).toContain("已调用");
+    expect(head?.textContent).toContain("TaskOutput bash-1");
+  });
+
+  it("兼容旧数据：content 数组 JSON 输出、元数据输入与 legacy/meta 行", () => {
+    const legacyContent = JSON.stringify([
+      { type: "content", content: { type: "text", text: "旧结果正文" } },
+    ]);
+    const { container } = render(
+      <ActivityGroup
+        activities={[
+          activity(1, {
+            title: "调用 shell",
+            detail: '{"kind":"execute","status":"pending"}',
+            toolCallId: "old1",
+            toolName: "Bash",
+            input: '{"kind":"execute","status":"pending"}',
+          }),
+          activity(2, {
+            title: "shell 完成",
+            detail: legacyContent,
+            toolCallId: "old1",
+            ok: true,
+          }),
+          activity(3, { title: "旧工具", detail: "旧明细" }),
+          activity(4, {
+            kind: "usage",
+            title: "本轮用量",
+            detail: "tokens 120",
+          }),
+        ]}
+        running={false}
+      />,
+    );
+    const head = container.querySelector(
+      "button.activity-tool-head",
+    ) as HTMLButtonElement;
+    fireEvent.click(head);
+    expect(container.querySelector(".activity-tool-args")).toBeNull();
+    expect(
+      container.querySelector(".activity-tool-output")?.textContent,
+    ).toBe("旧结果正文");
+    const legacy = container.querySelector(".activity-legacy");
+    expect(legacy?.textContent).toContain("旧工具");
+    expect(legacy?.textContent).toContain("旧明细");
+    const meta = container.querySelector(".activity-meta");
+    expect(meta?.textContent).toContain("用量");
+    expect(meta?.textContent).toContain("本轮用量");
+    expect(meta?.textContent).toContain("tokens 120");
   });
 });

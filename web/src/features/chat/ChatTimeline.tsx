@@ -50,6 +50,8 @@ interface RowViewProps {
   row: TimelineEntry;
   agent: Agent;
   activeRuns: Readonly<Record<number, unknown>>;
+  /** 每个运行最后一个活动行；只有它能展示运行中摘要。 */
+  tailActivityKeys: ReadonlySet<string>;
   onInspectRun: (runId: number) => void;
   onLayoutChange: () => void;
   copiedId: number | null;
@@ -65,6 +67,7 @@ function TimelineRowView({
   row,
   agent,
   activeRuns,
+  tailActivityKeys,
   onInspectRun,
   onLayoutChange,
   copiedId,
@@ -91,7 +94,9 @@ function TimelineRowView({
     return (
       <ActivityGroup
         activities={row.activities}
-        running={activeRuns[row.runId] !== undefined}
+        running={
+          activeRuns[row.runId] !== undefined && tailActivityKeys.has(row.key)
+        }
       />
     );
   }
@@ -199,9 +204,17 @@ export function ChatTimeline({
     copyText,
     copyLink,
   } = useMessageCopyFeedback();
+  const lastActivityKeyByRun = new Map<number, string>();
+  for (const row of rows) {
+    if (row.kind === "activities") {
+      lastActivityKeyByRun.set(row.runId, row.key);
+    }
+  }
+  const tailActivityKeys = new Set(lastActivityKeyByRun.values());
   const rowProps = {
     agent,
     activeRuns,
+    tailActivityKeys,
     onInspectRun,
     onLayoutChange,
     copiedId,

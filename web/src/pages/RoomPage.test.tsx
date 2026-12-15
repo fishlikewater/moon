@@ -1535,7 +1535,10 @@ describe("RoomPage 运行活动组", () => {
     expect(
       await screen.findByRole("region", { name: "运行活动" }),
     ).toBeTruthy();
-    expect(screen.getByText("shell")).toBeTruthy();
-    expect(screen.getByText("成功")).toBeTruthy();
+    const head = document.querySelector(
+      "button.activity-tool-head",
+    ) as HTMLButtonElement;
+    expect(head.textContent).toContain("已执行");
+    expect(head.textContent).toContain("ls");
   });
 });

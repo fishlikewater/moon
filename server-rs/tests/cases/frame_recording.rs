@@ -24,6 +24,10 @@ const FAKE_AGENT_SCRIPT: &str = concat!(
     "/tests/fixtures/acp_fake_agent.mjs"
 );
 
+/// 本次录制专用提示：并发用例可能在同一录制目录留下其他 `acp-*` 文件，
+/// 用它唯一定位本用例自身那次运行的录制文件。
+const ACP_RECORD_PROMPT: &str = "帧录制测试-唯一提示";
+
 struct EnvGuard {
     key: &'static str,
     previous: Option<std::ffi::OsString>,
@@ -70,7 +74,7 @@ fn model_config(value: Value) -> Option<moon_server::domain::agent::ModelConfig>
 }
 
 /// 从录制目录读出某个 tag 的全部帧；文件名形如 `<tag>-<毫秒>-<pid>-<序号>.jsonl`。
-fn read_tag(dir: &Path, tag: &str) -> Vec<RecordedFrame> {
+fn read_tag_files(dir: &Path, tag: &str) -> Vec<Vec<RecordedFrame>> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
         .expect("录制目录应存在")
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
@@ -87,23 +91,41 @@ fn read_tag(dir: &Path, tag: &str) -> Vec<RecordedFrame> {
             .unwrap_or_default()
     );
 
-    let mut frames = Vec::new();
-    for file in files {
-        let text = std::fs::read_to_string(&file).expect("录制文件应为 UTF-8");
-        for line in text.lines().filter(|line| !line.trim().is_empty()) {
-            let value: Value = serde_json::from_str(line)
-                .unwrap_or_else(|error| panic!("{} 中不是合法 JSON：{error}", file.display()));
-            frames.push(RecordedFrame {
-                seq: value["seq"].as_u64().expect("每行应有 seq"),
-                dir: value["dir"]
-                    .as_str()
-                    .unwrap_or_else(|| panic!("{} 中缺少 dir", file.display()))
-                    .to_string(),
-                frame: value["frame"].clone(),
-            });
-        }
-    }
-    frames
+    files
+        .into_iter()
+        .map(|file| {
+            let mut frames = Vec::new();
+            let text = std::fs::read_to_string(&file).expect("录制文件应为 UTF-8");
+            for line in text.lines().filter(|line| !line.trim().is_empty()) {
+                let value: Value = serde_json::from_str(line)
+                    .unwrap_or_else(|error| panic!("{} 中不是合法 JSON：{error}", file.display()));
+                frames.push(RecordedFrame {
+                    seq: value["seq"].as_u64().expect("每行应有 seq"),
+                    dir: value["dir"]
+                        .as_str()
+                        .unwrap_or_else(|| panic!("{} 中缺少 dir", file.display()))
+                        .to_string(),
+                    frame: value["frame"].clone(),
+                });
+            }
+            frames
+        })
+        .collect()
+}
+
+fn read_tag(dir: &Path, tag: &str) -> Vec<RecordedFrame> {
+    read_tag_files(dir, tag).into_iter().flatten().collect()
+}
+
+/// 文件中的 `session/prompt` 是否携带指定提示文本。
+fn prompt_recorded(frames: &[RecordedFrame], prompt: &str) -> bool {
+    frames.iter().any(|frame| {
+        frame.dir == "out"
+            && frame.frame["method"] == "session/prompt"
+            && frame.frame["params"]["prompt"]
+                .as_array()
+                .is_some_and(|blocks| blocks.iter().any(|block| block["text"] == prompt))
+    })
 }
 
 fn file_matches_tag(path: &Path, tag: &str) -> bool {
@@ -188,7 +210,7 @@ async fn run_acp(root: &Path) {
     let workspace = root.join("acp-workspace");
     std::fs::create_dir_all(&workspace).unwrap();
     let mut stream = adapter.run(RunInput {
-        prompt: "打个招呼".to_string(),
+        prompt: ACP_RECORD_PROMPT.to_string(),
         workspace_dir: workspace.to_string_lossy().into_owned(),
         additional_directories: Vec::new(),
         config: None,
@@ -357,7 +379,17 @@ async fn records_all_three_transports() {
     run_zcode_app_server(root.path()).await;
     run_codex(root.path()).await;
 
-    let acp = read_tag(&record_dir, "acp");
+    // 并发用例可能把其他 `acp-*` 录制文件写进同一目录；只校验本用例提示所在的文件。
+    let mut acp_files: Vec<Vec<RecordedFrame>> = read_tag_files(&record_dir, "acp")
+        .into_iter()
+        .filter(|frames| prompt_recorded(frames, ACP_RECORD_PROMPT))
+        .collect();
+    assert_eq!(
+        acp_files.len(),
+        1,
+        "应恰好有一个包含本次提示的 ACP 录制文件：{acp_files:?}"
+    );
+    let acp = acp_files.remove(0);
     assert_envelope("acp", &acp);
     assert!(has_method(&acp, "out", "initialize"), "缺少 ACP initialize：{acp:?}");
     assert!(has_method(&acp, "out", "session/new"), "缺少 ACP session/new：{acp:?}");

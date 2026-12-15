@@ -121,6 +121,8 @@
   --duration-fast: 150ms;
   --duration-base: 200ms;
   --duration-slow: 300ms;
+  --duration-roll: 180ms;
+  --duration-shimmer: 4s;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 

@@ -179,6 +179,48 @@ describe("ChatTimeline", () => {
     fireEvent.touchMove(list, { touches: [{ clientY: 140 }] });
     expect(onUserScroll).toHaveBeenCalledWith(true);
   });
+
+  it("运行中只有最后一个活动行显示流式活动状态", () => {
+    const reasoningRow = (seq: number): TimelineEntry => ({
+      kind: "activities",
+      key: `run:7:${seq}`,
+      runId: 7,
+      activities: [
+        {
+          runId: 7,
+          seq,
+          kind: "reasoning",
+          title: "思考",
+          detail: `推理 ${seq}`,
+          at: seq,
+        },
+      ],
+      at: seq,
+    });
+    render(
+      <ChatTimeline
+        rows={[reasoningRow(1), reasoningRow(2)]}
+        agent={AGENT}
+        activeRuns={{ 7: { runId: 7, agentId: 2 } }}
+        onInspectRun={() => {}}
+        onLayoutChange={() => {}}
+        listRef={createRef<HTMLDivElement>()}
+        onScroll={() => {}}
+        empty={<p>空对话</p>}
+      />,
+    );
+
+    const heads = document.querySelectorAll(".activity-reasoning-head");
+    expect(heads).toHaveLength(2);
+    expect(heads[0]!.querySelector(".activity-label")?.textContent).toBe("思考");
+    expect(heads[0]!.querySelector(".activity-reasoning-preview")).toBeNull();
+    expect(heads[1]!.querySelector(".activity-label")?.textContent).toBe(
+      "正在思考",
+    );
+    expect(
+      heads[1]!.querySelector(".activity-reasoning-preview")?.textContent,
+    ).toBe("推理 2");
+  });
 });
 
 describe("ChatTimeline 消息定位", () => {

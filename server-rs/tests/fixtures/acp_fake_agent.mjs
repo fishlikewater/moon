@@ -432,6 +432,76 @@ async function runPrompt(message) {
     return;
   }
 
+  if (mode === "kimi-background") {
+    // 模拟 Kimi 后台任务 steer：首轮以工具结果收尾后直接 end_turn（无最终文本），
+    // 随后在没有新 prompt 请求的情况下启动 agent 发起的通知轮继续输出。
+    // --silent-first-turn：首轮不发任何助手文本，仅保留工具活动（复现空回复风险）。
+    if (promptCount === 1) {
+      if (!process.argv.includes("--silent-first-turn")) {
+        chunks("先扫描目录");
+      }
+      update(sessionId, {
+        sessionUpdate: "tool_call",
+        toolCallId: "call-bg-1",
+        title: "扫描目录",
+        kind: "execute",
+        status: "in_progress",
+        rawInput: {
+          command: "du -sh /x",
+          description: "扫描目录",
+          run_in_background: true,
+        },
+      });
+      update(sessionId, {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call-bg-1",
+        status: "completed",
+        content: [
+          {
+            type: "content",
+            content: { type: "text", text: "扫描完成：42MB" },
+          },
+        ],
+        rawOutput: "扫描完成：42MB",
+      });
+      respond("end_turn");
+      const backgroundDelay = Number(argValue("--background-delay-ms") ?? 30);
+      setTimeout(() => {
+        update(sessionId, {
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: "整理扫描结果" },
+        });
+        chunks("整理完成：");
+        setTimeout(() => {
+          update(sessionId, {
+            sessionUpdate: "tool_call",
+            toolCallId: "call-bg-2",
+            title: "读取报告",
+            kind: "read",
+            status: "in_progress",
+            rawInput: { file_path: "/tmp/report.txt" },
+          });
+          update(sessionId, {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "call-bg-2",
+            status: "completed",
+            content: [
+              {
+                type: "content",
+                content: { type: "text", text: "报告正文" },
+              },
+            ],
+          });
+          chunks("最终结论：共 42MB");
+        }, 40);
+      }, backgroundDelay);
+      return;
+    }
+    chunks(`续跑后新提示：${promptText}`);
+    respond("end_turn");
+    return;
+  }
+
   const readMatch = /^READ:(.+)$/m.exec(promptText);
   if (readMatch) {
     const response = await requestReadFile(message, readMatch[1].trim());

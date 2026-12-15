@@ -372,7 +372,7 @@ describe("RunDetailPanel 活动组", () => {
     files: [],
   };
 
-  it("运行中默认展开结构化思考与工具卡片", () => {
+  it("运行中尾组显示当前活动摘要，展开可查看各项", () => {
     vi.spyOn(api.runs, "changes").mockResolvedValue(unavailableChanges);
     renderPanel(
       detail({ status: "running" }),
@@ -382,28 +382,83 @@ describe("RunDetailPanel 活动组", () => {
     );
 
     expect(screen.getByRole("region", { name: "运行活动" })).toBeTruthy();
-    expect(screen.getByText("执行工具 2 次")).toBeTruthy();
-    const fold = document.querySelector(
-      "details.activity-fold",
-    ) as HTMLDetailsElement;
-    expect(fold.open).toBe(true);
-    expect(screen.getByText("思考")).toBeTruthy();
+    const head = document.querySelector(
+      "button.activity-group-head",
+    ) as HTMLButtonElement;
+    expect(head.getAttribute("aria-expanded")).toBe("false");
+    const preview = document.querySelector(".activity-group-preview");
+    expect(preview?.textContent).toContain("已执行");
+    expect(preview?.textContent).toContain("cargo test");
+    expect(preview?.querySelector(".activity-shimmer")).not.toBeNull();
+    expect(document.querySelector(".activity-group-rail")).toBeNull();
+
+    fireEvent.click(head);
+    expect(head.getAttribute("aria-expanded")).toBe("true");
     expect(
-      document.querySelector(".activity-reasoning-preview")?.textContent,
-    ).toBe("先读文件");
-    expect(screen.getByText("shell")).toBeTruthy();
-    expect(screen.getByText("成功")).toBeTruthy();
+      document.querySelectorAll(".activity-group-rail .activity-collapsible"),
+    ).toHaveLength(2);
+    expect(
+      document.querySelector(".activity-group-rail .activity-reasoning-head")
+        ?.textContent,
+    ).toContain("思考");
+    expect(
+      document.querySelector(".activity-group-rail .activity-tool-head")
+        ?.textContent,
+    ).toContain("cargo test");
   });
 
-  it("历史运行默认收起组头", () => {
+  it("运行中仅最后一个活动块展示运行态，较早活动块按完成态渲染", () => {
+    vi.spyOn(api.runs, "changes").mockResolvedValue(unavailableChanges);
+    const progress: Message = {
+      id: 33,
+      roomId: 3,
+      seq: 2,
+      senderType: "agent",
+      senderAgentId: 11,
+      status: "final",
+      kind: "progress",
+      runId: 7,
+      content: "阶段总结",
+      taskId: null,
+      createdAt: 1_250,
+    };
+    // 消息把活动切成两块：较早块是思考+未配对工具，最后一块是工具结果。
+    renderPanel(
+      detail({ status: "running" }),
+      true,
+      new Map(),
+      sampleActivities(),
+      [progress],
+    );
+
+    const groups = [
+      ...document.querySelectorAll(".activity-group"),
+    ] as HTMLElement[];
+    expect(groups).toHaveLength(2);
+    // 较早活动块不在运行态：显示完成统计而不是当前活动摘要。
+    expect(groups[0]!.querySelector(".activity-group-preview")).toBeNull();
+    expect(
+      groups[0]!.querySelector(".activity-group-statistics")?.textContent,
+    ).toBe("已执行 1 命令");
+    // 最后活动块是运行中尾段（单条工具结果行）。
+    expect(
+      groups[1]!.querySelector(".activity-tool-head .activity-label")
+        ?.textContent,
+    ).toBe("已执行");
+  });
+
+  it("历史运行默认收起并显示统计行", () => {
     vi.spyOn(api.runs, "changes").mockResolvedValue(unavailableChanges);
     renderPanel(detail(), false, new Map(), sampleActivities());
 
-    const fold = document.querySelector(
-      "details.activity-fold",
-    ) as HTMLDetailsElement;
-    expect(fold.open).toBe(false);
-    expect(screen.getByText("执行工具 2 次")).toBeTruthy();
+    const head = document.querySelector(
+      "button.activity-group-head",
+    ) as HTMLButtonElement;
+    expect(head.getAttribute("aria-expanded")).toBe("false");
+    expect(
+      document.querySelector(".activity-group-statistics")?.textContent,
+    ).toBe("已执行 1 命令");
+    expect(document.querySelector(".activity-group-rail")).toBeNull();
   });
 
   it("阶段总结按普通文本直接输出，不显示角色标签", () => {

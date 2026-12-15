@@ -204,6 +204,26 @@ async fn acp_adapter_emits_expected_event_sequence() {
     assert!(
         events.iter().any(|event| matches!(
             event,
+            RunEvent::ToolStart { input, .. }
+                if input == &json!({ "kind": "read", "status": "in_progress" })
+        )),
+        "无 rawInput 时保持既有工具输入形状：{events:?}"
+    );
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            RunEvent::ToolEnd {
+                tool_call_id: Some(id),
+                ok: true,
+                detail,
+                ..
+            } if id == "call-1" && detail == "completed"
+        )),
+        "无 content 时工具结果回退状态词：{events:?}"
+    );
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
             RunEvent::Usage {
                 token_count: Some(42),
                 context_size: Some(1000),
@@ -2428,5 +2448,268 @@ async fn acp_empty_reply_surfaces_kimi_upstream_error() {
             .iter()
             .any(|event| matches!(event, RunEvent::Final(_))),
         "空回复不应产生 Final 事件"
+    );
+}
+
+#[tokio::test]
+async fn acp_kimi_background_notification_turn_continues_after_end_turn() {
+    require_node();
+    let kimi_home = tempfile::tempdir().unwrap();
+    let mut env = BTreeMap::new();
+    env.insert(
+        "KIMI_CODE_HOME".to_string(),
+        kimi_home.path().to_string_lossy().to_string(),
+    );
+    env.insert(
+        "MOON_ACP_CONTINUATION_GRACE_MS".to_string(),
+        "1000".to_string(),
+    );
+    env.insert(
+        "MOON_ACP_CONTINUATION_QUIET_MS".to_string(),
+        "300".to_string(),
+    );
+    // `--profile kimi-code` 仅用于按命令参数识别 Kimi bridge kind。
+    let harness = setup_fake_harness_env(
+        vec![
+            "--mode".to_string(),
+            "kimi-background".to_string(),
+            "--profile".to_string(),
+            "kimi-code".to_string(),
+            "--background-delay-ms".to_string(),
+            "30".to_string(),
+        ],
+        env,
+    )
+    .await;
+    let adapter: Arc<dyn HarnessAdapter> = Arc::new(AcpAdapter::new(
+        harness.state.custom_harness_store.clone(),
+        harness.state.api_provider_store.clone(),
+        Some(harness.custom_harness_id),
+    ));
+
+    let started = Instant::now();
+    let mut stream = adapter.run(run_input(&harness, "帮我扫描磁盘", None));
+    let mut events = Vec::new();
+    let mut error = None;
+    while let Some(item) = stream.next().await {
+        match item {
+            Ok(event) => events.push(event),
+            Err(failure) => {
+                error = Some(failure);
+                break;
+            }
+        }
+    }
+    assert!(error.is_none(), "续跑通知轮不应提前失败：{error:?}");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "应使用 harness env 覆盖的静默阈值，实际耗时 {:?}",
+        started.elapsed()
+    );
+
+    let final_text = final_text(&events).expect("应有 Final 事件");
+    for expected in ["先扫描目录", "整理完成：", "最终结论：共 42MB"] {
+        assert!(
+            final_text.contains(expected),
+            "Final 应合并首轮进度与续跑文本（缺少 {expected}）：{final_text}"
+        );
+    }
+    let streamed: String = events
+        .iter()
+        .filter_map(|event| match event {
+            RunEvent::TextDelta(text) => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(streamed, final_text, "文本增量拼接应与 Final 一致");
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, RunEvent::Reasoning(text) if text == "整理扫描结果")),
+        "缺少续跑思考事件：{events:?}"
+    );
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            RunEvent::ToolStart {
+                tool_call_id,
+                name,
+                input,
+            } if tool_call_id == "call-bg-2"
+                && name == "读取报告"
+                && input["file_path"] == "/tmp/report.txt"
+                && input["kind"] == "read"
+                && input["status"] == "in_progress"
+        )),
+        "缺少带 rawInput 的续跑工具开始事件：{events:?}"
+    );
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            RunEvent::ToolEnd {
+                tool_call_id: Some(id),
+                ok: true,
+                detail,
+                ..
+            } if id == "call-bg-2" && detail == "报告正文"
+        )),
+        "续跑工具结果应提取可读文本：{events:?}"
+    );
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            RunEvent::ToolEnd {
+                tool_call_id: Some(id),
+                detail,
+                ..
+            } if id == "call-bg-1" && detail == "扫描完成：42MB"
+        )),
+        "首轮工具结果应提取可读文本：{events:?}"
+    );
+}
+
+async fn run_fake_harness(
+    extra_args: Vec<String>,
+    env: BTreeMap<String, String>,
+) -> (Vec<RunEvent>, Option<String>, Duration) {
+    let harness = setup_fake_harness_env(extra_args, env).await;
+    let adapter: Arc<dyn HarnessAdapter> = Arc::new(AcpAdapter::new(
+        harness.state.custom_harness_store.clone(),
+        harness.state.api_provider_store.clone(),
+        Some(harness.custom_harness_id),
+    ));
+    let started = Instant::now();
+    let mut stream = adapter.run(run_input(&harness, "帮我扫描磁盘", None));
+    let mut events = Vec::new();
+    let mut error = None;
+    while let Some(item) = stream.next().await {
+        match item {
+            Ok(event) => events.push(event),
+            Err(failure) => {
+                error = Some(failure.message);
+                break;
+            }
+        }
+    }
+    (events, error, started.elapsed())
+}
+
+fn kimi_continuation_env(kimi_home: &std::path::Path, grace_ms: &str, quiet_ms: &str) -> BTreeMap<String, String> {
+    let mut env = BTreeMap::new();
+    env.insert(
+        "KIMI_CODE_HOME".to_string(),
+        kimi_home.to_string_lossy().to_string(),
+    );
+    env.insert(
+        "MOON_ACP_CONTINUATION_GRACE_MS".to_string(),
+        grace_ms.to_string(),
+    );
+    env.insert(
+        "MOON_ACP_CONTINUATION_QUIET_MS".to_string(),
+        quiet_ms.to_string(),
+    );
+    env
+}
+
+fn streamed_text(events: &[RunEvent]) -> String {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            RunEvent::TextDelta(text) => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn acp_kimi_silent_first_turn_continuation_produces_reply() {
+    require_node();
+    let kimi_home = tempfile::tempdir().unwrap();
+    let env = kimi_continuation_env(kimi_home.path(), "1000", "300");
+    let (events, error, elapsed) = run_fake_harness(
+        vec![
+            "--mode".to_string(),
+            "kimi-background".to_string(),
+            "--profile".to_string(),
+            "kimi-code".to_string(),
+            "--silent-first-turn".to_string(),
+            "--background-delay-ms".to_string(),
+            "30".to_string(),
+        ],
+        env,
+    )
+    .await;
+    assert!(
+        error.is_none(),
+        "首轮只有工具活动时，续跑文本应避免空回复失败：{error:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "续跑应在阈值内完成，实际耗时 {elapsed:?}"
+    );
+    let final_text = final_text(&events).expect("续跑后应有 Final 事件");
+    assert_eq!(
+        final_text, "整理完成：最终结论：共 42MB",
+        "Final 应只包含续跑文本"
+    );
+    assert_eq!(
+        streamed_text(&events),
+        final_text,
+        "文本增量拼接应与 Final 一致"
+    );
+    assert!(
+        !streamed_text(&events).contains("先扫描目录"),
+        "静默首轮不应出现首轮文本：{events:?}"
+    );
+}
+
+#[tokio::test]
+async fn acp_kimi_grace_override_skips_late_continuation() {
+    require_node();
+    let kimi_home = tempfile::tempdir().unwrap();
+    let env = kimi_continuation_env(kimi_home.path(), "100", "300");
+    let (events, error, elapsed) = run_fake_harness(
+        vec![
+            "--mode".to_string(),
+            "kimi-background".to_string(),
+            "--profile".to_string(),
+            "kimi-code".to_string(),
+            "--background-delay-ms".to_string(),
+            "600".to_string(),
+        ],
+        env,
+    )
+    .await;
+    assert!(error.is_none(), "grace 超时应正常结束：{error:?}");
+    let final_text = final_text(&events).expect("首轮文本应产生 Final");
+    assert_eq!(
+        final_text, "先扫描目录",
+        "grace 超时后不应合并迟到的通知轮文本"
+    );
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "应使用 harness env 覆盖的 grace 阈值快速结束，实际耗时 {elapsed:?}"
+    );
+}
+
+#[tokio::test]
+async fn acp_non_kimi_does_not_wait_for_background_notification() {
+    require_node();
+    let (events, error, elapsed) = run_fake_harness(
+        vec![
+            "--mode".to_string(),
+            "kimi-background".to_string(),
+            "--background-delay-ms".to_string(),
+            "500".to_string(),
+        ],
+        BTreeMap::new(),
+    )
+    .await;
+    assert!(error.is_none(), "非 Kimi 运行应正常结束：{error:?}");
+    let final_text = final_text(&events).expect("首轮文本应产生 Final");
+    assert_eq!(final_text, "先扫描目录", "非 Kimi 不等待后台通知轮");
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "非 Kimi 不应等待默认续跑阈值，实际耗时 {elapsed:?}"
     );
 }
