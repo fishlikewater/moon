@@ -3,6 +3,10 @@ import type { Message, Room, RunActivity } from "@moon/shared";
 import { shouldShowRoundDivider } from "../../components/collaborationView";
 import type { GroupedMessage, MessageFilter } from "../../components/messageView";
 import { ActivityGroup, MessageRow } from "../chat";
+import {
+  planActivitySegments,
+  type ActivityTimelineMessage,
+} from "../chat/activityTimeline";
 import { MessageRail } from "./MessageRail";
 import { ChevronDownIcon } from "./roomIcons";
 
@@ -108,38 +112,35 @@ export function RoomTimeline({
   onOpenSearch,
   searchOpen,
 }: RoomTimelineProps) {
-  // 步骤流锚定到该运行首个可见最终回复之前；没有回复时放在最后一条可见消息之后。
-  // 锚点被筛选隐藏时不显示该运行的步骤。
-  const stepsBeforeRow = new Map<number, number>();
-  const stepsAfterRow = new Map<number, number>();
-  {
-    const firstReplyRowByRun = new Map<number, number>();
-    const lastRowByRun = new Map<number, number>();
-    groupedMessages.forEach(({ message }, index) => {
-      const runId = message.runId ?? runIdByMessageId[message.id] ?? null;
-      if (runId === null) {
-        return;
-      }
-      lastRowByRun.set(runId, index);
-      if (message.kind === "reply" && !firstReplyRowByRun.has(runId)) {
-        firstReplyRowByRun.set(runId, index);
-      }
-    });
-    for (const [rawRunId, activities] of Object.entries(activitiesByRun)) {
-      if (activities.length === 0) {
-        continue;
-      }
-      const runId = Number(rawRunId);
-      const replyRow = firstReplyRowByRun.get(runId);
-      if (replyRow !== undefined) {
-        stepsBeforeRow.set(replyRow, runId);
-        continue;
-      }
-      const lastRow = lastRowByRun.get(runId);
-      if (lastRow !== undefined) {
-        stepsAfterRow.set(lastRow, runId);
-      }
+  // 活动按发生时间与可见消息交错：以该运行可见消息为时间边界分段，
+  // 每段插到最后一条 at <= 段首活动时间的可见消息行之后（-1 为列表最前）。
+  const messagePoints: ActivityTimelineMessage[] = groupedMessages.map(
+    ({ message }, index) => ({
+      index,
+      at: message.createdAt,
+      runId: message.runId ?? runIdByMessageId[message.id] ?? null,
+    }),
+  );
+  const plans = planActivitySegments(messagePoints, activitiesByRun);
+  const headPlans = plans
+    .filter((plan) => plan.afterIndex < 0)
+    .sort((left, right) => left.at - right.at);
+  const plansAfterRow = new Map<number, typeof plans>();
+  for (const plan of plans) {
+    if (plan.afterIndex < 0) {
+      continue;
     }
+    const bucket = plansAfterRow.get(plan.afterIndex);
+    if (bucket === undefined) {
+      plansAfterRow.set(plan.afterIndex, [plan]);
+    } else {
+      bucket.push(plan);
+    }
+  }
+  for (const bucket of plansAfterRow.values()) {
+    bucket.sort((left, right) =>
+      left.at === right.at ? left.runId - right.runId : left.at - right.at,
+    );
   }
 
   return (
@@ -223,7 +224,15 @@ export function RoomTimeline({
         </button>
       </div>
     ) : (
-      groupedMessages.map(({ message, isContinuation }, index) => {
+      <>
+        {headPlans.map((plan) => (
+          <ActivityGroup
+            key={`${plan.runId}:${plan.activities[0]!.seq}`}
+            activities={plan.activities}
+            running={activeRuns[plan.runId] !== undefined}
+          />
+        ))}
+        {groupedMessages.map(({ message, isContinuation }, index) => {
         const name = senderName(message);
         const replyToId =
           message.replyToMessageId ??
@@ -244,12 +253,7 @@ export function RoomTimeline({
           0;
         const runId =
           message.runId ?? runIdByMessageId[message.id] ?? null;
-        const beforeRunId = stepsBeforeRow.get(index);
-        const beforeActivities =
-          beforeRunId === undefined ? undefined : activitiesByRun[beforeRunId];
-        const afterRunId = stepsAfterRow.get(index);
-        const afterActivities =
-          afterRunId === undefined ? undefined : activitiesByRun[afterRunId];
+        const afterPlans = plansAfterRow.get(index);
         return (
           <Fragment key={message.id}>
             {showRoundDivider && round !== null && (
@@ -257,14 +261,6 @@ export function RoomTimeline({
                 <span>第 {round} 轮</span>
               </div>
             )}
-            {beforeRunId !== undefined &&
-              beforeActivities !== undefined &&
-              beforeActivities.length > 0 && (
-                <ActivityGroup
-                  activities={beforeActivities}
-                  running={activeRuns[beforeRunId] !== undefined}
-                />
-              )}
             <MessageRow
               message={message}
               name={name}
@@ -304,17 +300,17 @@ export function RoomTimeline({
               flash={flashMessageId === message.id}
               onLayoutChange={onLayoutChange}
             />
-            {afterRunId !== undefined &&
-              afterActivities !== undefined &&
-              afterActivities.length > 0 && (
-                <ActivityGroup
-                  activities={afterActivities}
-                  running={activeRuns[afterRunId] !== undefined}
-                />
-              )}
+            {afterPlans?.map((plan) => (
+              <ActivityGroup
+                key={`${plan.runId}:${plan.activities[0]!.seq}`}
+                activities={plan.activities}
+                running={activeRuns[plan.runId] !== undefined}
+              />
+            ))}
           </Fragment>
         );
-      })
+        })}
+      </>
     )}
   </div>
 

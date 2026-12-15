@@ -6,6 +6,10 @@ import type {
   TimelineEntry,
 } from "@moon/shared";
 import { groupMessages } from "../../components/messageView";
+import {
+  planActivitySegments,
+  type ActivityTimelineMessage,
+} from "./activityTimeline";
 
 /** 投影输入：消息已按 seq 合并，活动按 runId 分组。 */
 export interface ProjectionInput {
@@ -42,39 +46,14 @@ export function formatDayLabel(at: number, now: number): string {
   return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`;
 }
 
-function normalizeActivities(
-  activities: readonly RunActivity[],
-): RunActivity[] {
-  const bySeq = new Map<number, RunActivity>();
-  for (const activity of activities) {
-    bySeq.set(activity.seq, activity);
-  }
-  return [...bySeq.values()].sort((left, right) => left.seq - right.seq);
-}
-
-function activityRow(
-  runId: number,
-  activities: readonly RunActivity[],
-): TimelineEntry | null {
-  const normalized = normalizeActivities(activities);
-  if (normalized.length === 0) {
-    return null;
-  }
-  const view: ActivityView = {
-    runId,
-    activities: normalized,
-    at: normalized[0]!.at,
-  };
-  return { kind: "activities", key: `run:${runId}`, ...view };
-}
-
 /**
  * 把消息与活动投影为时间线行。
  *
  * - 日期行按 `message.createdAt` 的本地日插入；日期行后的首条消息强制不续接。
  * - `runId` 优先取消息持久化字段，历史流式占位才回退到 `runIdByMessageId`。
- * - 活动组按运行锚定到该运行首个最终回复之前，步骤先于回答展示；没有回复时
- *   追加到该运行最后一条可见消息之后；没有消息的运行追加到末尾。
+ * - 活动按发生时间与消息交错：同一运行的活动以该运行消息为时间边界分段
+ *   （同毫秒消息在前），每段插到最后一条 `at <= 段首活动 at` 的消息行之后；
+ *   活动早于所有消息时位于行首之前。
  * - 纯函数：不修改输入，不读取当前时间。
  */
 export function projectChatTimeline(input: ProjectionInput): TimelineEntry[] {
@@ -85,8 +64,7 @@ export function projectChatTimeline(input: ProjectionInput): TimelineEntry[] {
 
   const grouped = groupMessages(messages);
   const rows: TimelineEntry[] = [];
-  const lastMessageRowIndexByRun = new Map<number, number>();
-  const firstReplyRowIndexByRun = new Map<number, number>();
+  const messagePoints: ActivityTimelineMessage[] = [];
   let previousDay: string | null = null;
 
   for (const { message, isContinuation } of grouped) {
@@ -114,51 +92,40 @@ export function projectChatTimeline(input: ProjectionInput): TimelineEntry[] {
       durationMs,
     };
     rows.push({ kind: "message", key: `msg:${message.id}`, ...view });
-    if (runId !== null) {
-      lastMessageRowIndexByRun.set(runId, rowIndex);
-      if (message.kind === "reply" && !firstReplyRowIndexByRun.has(runId)) {
-        firstReplyRowIndexByRun.set(runId, rowIndex);
-      }
-    }
+    messagePoints.push({ index: rowIndex, at: message.createdAt, runId });
   }
 
   if (input.activitiesByRun === undefined) {
     return rows;
   }
 
-  const insertBefore = new Map<number, TimelineEntry[]>();
+  const plans = planActivitySegments(messagePoints, input.activitiesByRun);
+  if (plans.length === 0) {
+    return rows;
+  }
+
+  const head: TimelineEntry[] = [];
   const insertAfter = new Map<number, TimelineEntry[]>();
-  const tail: TimelineEntry[] = [];
-  const push = (
-    map: Map<number, TimelineEntry[]>,
-    index: number,
-    row: TimelineEntry,
-  ) => {
-    const bucket = map.get(index);
+  for (const plan of plans) {
+    const view: ActivityView = {
+      runId: plan.runId,
+      activities: plan.activities,
+      at: plan.at,
+    };
+    const row: TimelineEntry = {
+      kind: "activities",
+      key: `run:${plan.runId}:${plan.activities[0]!.seq}`,
+      ...view,
+    };
+    if (plan.afterIndex < 0) {
+      head.push(row);
+      continue;
+    }
+    const bucket = insertAfter.get(plan.afterIndex);
     if (bucket === undefined) {
-      map.set(index, [row]);
+      insertAfter.set(plan.afterIndex, [row]);
     } else {
       bucket.push(row);
-    }
-  };
-  for (const [rawRunId, activities] of Object.entries(
-    input.activitiesByRun,
-  )) {
-    const runId = Number(rawRunId);
-    const row = activityRow(runId, activities);
-    if (row === null) {
-      continue;
-    }
-    const replyIndex = firstReplyRowIndexByRun.get(runId);
-    if (replyIndex !== undefined) {
-      push(insertBefore, replyIndex, row);
-      continue;
-    }
-    const lastIndex = lastMessageRowIndexByRun.get(runId);
-    if (lastIndex === undefined) {
-      tail.push(row);
-    } else {
-      push(insertAfter, lastIndex, row);
     }
   }
 
@@ -169,18 +136,13 @@ export function projectChatTimeline(input: ProjectionInput): TimelineEntry[] {
         : left.at - right.at
       : 0;
 
-  const result: TimelineEntry[] = [];
+  const result: TimelineEntry[] = [...head.sort(byActivityTime)];
   for (let index = 0; index < rows.length; index += 1) {
-    const before = insertBefore.get(index);
-    if (before !== undefined) {
-      result.push(...before.sort(byActivityTime));
-    }
     result.push(rows[index]!);
     const after = insertAfter.get(index);
     if (after !== undefined) {
       result.push(...after.sort(byActivityTime));
     }
   }
-  result.push(...tail.sort(byActivityTime));
   return result;
 }

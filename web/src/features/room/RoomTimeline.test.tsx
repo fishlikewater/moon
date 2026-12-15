@@ -218,9 +218,10 @@ describe("RoomTimeline", () => {
 });
 
 describe("RoomTimeline 运行活动组", () => {
+  // 活动时间与消息 createdAt 使用同一毫秒尺度，验证时序交错。
   function runActivities(): RunActivity[] {
     return [
-      { runId: 41, seq: 1, kind: "reasoning", title: "思考", detail: "先看日志", at: 10 },
+      { runId: 41, seq: 1, kind: "reasoning", title: "思考", detail: "先看日志", at: 1500 },
       {
         runId: 41,
         seq: 2,
@@ -230,7 +231,7 @@ describe("RoomTimeline 运行活动组", () => {
         toolCallId: "t1",
         toolName: "shell",
         input: '{"command":"ls"}',
-        at: 20,
+        at: 2000,
       },
       {
         runId: 41,
@@ -240,19 +241,35 @@ describe("RoomTimeline 运行活动组", () => {
         detail: "ok",
         toolCallId: "t1",
         ok: true,
-        at: 30,
+        at: 2500,
+      },
+      { runId: 41, seq: 4, kind: "reasoning", title: "思考", detail: "再确认", at: 4000 },
+      {
+        runId: 41,
+        seq: 5,
+        kind: "tool",
+        title: "调用 grep",
+        detail: "阶段二",
+        toolCallId: "t2",
+        toolName: "grep",
+        input: '{"pattern":"x"}',
+        at: 4500,
       },
     ];
   }
 
   const runMessages: Message[] = [
-    message({ id: 10, seq: 1, senderType: "user", content: "开始", createdAt: 1 }),
-    message({ id: 13, seq: 3, runId: 41, kind: "progress", content: "阶段总结", createdAt: 3 }),
-    message({ id: 15, seq: 5, runId: 41, content: "最终回复", createdAt: 5 }),
-    message({ id: 16, seq: 6, senderType: "user", content: "追问", createdAt: 6 }),
+    message({ id: 10, seq: 1, senderType: "user", content: "开始", createdAt: 1000 }),
+    message({ id: 13, seq: 3, runId: 41, kind: "progress", content: "阶段总结", createdAt: 3000 }),
+    message({ id: 15, seq: 5, runId: 41, content: "最终回复", createdAt: 5000 }),
+    message({ id: 16, seq: 6, senderType: "user", content: "追问", createdAt: 7000 }),
   ];
 
-  it("步骤流位于首个可见最终回复之前", () => {
+  function activityGroups(): HTMLElement[] {
+    return [...document.querySelectorAll(".message-list > .activity-group")] as HTMLElement[];
+  }
+
+  it("步骤组按发生时间与消息交错分段，不集中锚定到首个回复之前", () => {
     renderTimeline(
       {
         activitiesByRun: { 41: runActivities() },
@@ -261,60 +278,57 @@ describe("RoomTimeline 运行活动组", () => {
       runMessages,
     );
 
-    expect(screen.getByText("思考")).toBeTruthy();
+    expect(screen.getAllByText("思考")).toHaveLength(2);
     expect(screen.getByText("shell")).toBeTruthy();
     expect(screen.getByText("成功")).toBeTruthy();
-    expect(screen.getByText("执行工具 2 次")).toBeTruthy();
+    expect(screen.getByText("grep")).toBeTruthy();
     expect(screen.queryByText(/已工作/)).toBeNull();
-    const anchor = document.querySelector(
-      ".message-list > .activity-group",
-    ) as HTMLElement;
-    expect(anchor).toBeTruthy();
-    expect(anchor.previousElementSibling?.id).toBe("message-13");
-    expect(anchor.nextElementSibling?.id).toBe("message-15");
-    const fold = anchor.querySelector(
-      "details.activity-fold",
-    ) as HTMLDetailsElement;
-    expect(fold.open).toBe(false);
-  });
+    expect(screen.getAllByText("执行工具 2 次")).toHaveLength(2);
 
-  it("runIdByMessageId 回填运行时同样渲染活动组", () => {
-    renderTimeline(
-      {
-        activitiesByRun: { 41: runActivities() },
-        runIdByMessageId: { 13: 41 },
-      },
-      [
-        message({ id: 10, seq: 1, senderType: "user", content: "开始", createdAt: 1 }),
-        message({ id: 13, seq: 3, content: "回复", createdAt: 3 }),
-      ],
+    const groups = activityGroups();
+    expect(groups).toHaveLength(2);
+    // 段 1（1500-2500）位于触发消息之后、阶段总结之前。
+    expect(groups[0]!.previousElementSibling?.id).toBe("message-10");
+    expect(groups[0]!.nextElementSibling?.id).toBe("message-13");
+    // 段 2（4000-4500）位于阶段总结之后、最终回复之前。
+    expect(groups[1]!.previousElementSibling?.id).toBe("message-13");
+    expect(groups[1]!.nextElementSibling?.id).toBe("message-15");
+    const folds = groups.map(
+      (group) =>
+        group.querySelector("details.activity-fold") as HTMLDetailsElement,
     );
-
-    const anchor = document.querySelector(
-      ".message-list > .activity-group",
-    ) as HTMLElement;
-    expect(anchor?.previousElementSibling?.id).toBe("message-10");
-    expect(anchor?.nextElementSibling?.id).toBe("message-13");
+    expect(folds[0]?.open).toBe(false);
+    expect(folds[1]?.open).toBe(false);
   });
 
-  it("运行中活动组露出最近动作", () => {
+  it("runIdByMessageId 回填运行时按可见消息时间分段", () => {
     renderTimeline(
       {
         activitiesByRun: {
           41: [
-            {
-              runId: 41,
-              seq: 1,
-              kind: "tool",
-              title: "调用 shell",
-              detail: "ls",
-              toolCallId: "t1",
-              toolName: "shell",
-              input: '{"command":"ls"}',
-              at: 10,
-            },
+            { runId: 41, seq: 1, kind: "reasoning", title: "思考", detail: "前半", at: 1500 },
+            { runId: 41, seq: 2, kind: "reasoning", title: "思考", detail: "后半", at: 4000 },
           ],
         },
+        runIdByMessageId: { 13: 41 },
+      },
+      [
+        message({ id: 10, seq: 1, senderType: "user", content: "开始", createdAt: 1000 }),
+        message({ id: 13, seq: 3, content: "回复", createdAt: 3000 }),
+      ],
+    );
+
+    const groups = activityGroups();
+    expect(groups).toHaveLength(2);
+    expect(groups[0]!.previousElementSibling?.id).toBe("message-10");
+    expect(groups[0]!.nextElementSibling?.id).toBe("message-13");
+    expect(groups[1]!.previousElementSibling?.id).toBe("message-13");
+  });
+
+  it("运行中分段活动组默认展开并露出运行中状态", () => {
+    renderTimeline(
+      {
+        activitiesByRun: { 41: runActivities() },
         activeRuns: { 41: { runId: 41, agentId: 2 } },
       },
       runMessages,
@@ -322,21 +336,44 @@ describe("RoomTimeline 运行活动组", () => {
 
     expect(screen.getByText("运行中")).toBeTruthy();
     expect(screen.getByText("shell")).toBeTruthy();
-    expect(screen.getByText("执行工具 1 次")).toBeTruthy();
-    const fold = document.querySelector(
-      "details.activity-fold",
-    ) as HTMLDetailsElement;
-    expect(fold.open).toBe(true);
+    expect(screen.getByText("grep")).toBeTruthy();
+    const folds = activityGroups().map(
+      (group) =>
+        group.querySelector("details.activity-fold") as HTMLDetailsElement,
+    );
+    expect(folds.length).toBeGreaterThan(0);
+    expect(folds.every((fold) => fold.open)).toBe(true);
   });
 
-  it("没有可见回复时步骤流回退到该运行最后一条消息之后", () => {
+  it("活动早于首条可见消息时渲染在列表最前", () => {
+    renderTimeline(
+      {
+        activitiesByRun: {
+          41: [
+            { runId: 41, seq: 1, kind: "reasoning", title: "思考", detail: "最早", at: 500 },
+          ],
+        },
+      },
+      [
+        message({ id: 13, seq: 3, runId: 41, kind: "progress", content: "阶段总结", createdAt: 3000 }),
+        message({ id: 16, seq: 6, senderType: "user", content: "追问", createdAt: 7000 }),
+      ],
+    );
+
+    const groups = activityGroups();
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.previousElementSibling).toBeNull();
+    expect(groups[0]!.nextElementSibling?.id).toBe("message-13");
+  });
+
+  it("没有可见回复时活动仍按时间锚定在阶段消息之后", () => {
     const progress = message({
       id: 13,
       seq: 3,
       runId: 41,
       kind: "progress",
       content: "阶段总结",
-      createdAt: 3,
+      createdAt: 3000,
     });
     const nextUser = message({
       id: 16,
@@ -344,23 +381,27 @@ describe("RoomTimeline 运行活动组", () => {
       senderType: "user",
       senderAgentId: null,
       content: "追问",
-      createdAt: 5,
+      createdAt: 7000,
     });
 
-    renderTimeline({ activitiesByRun: { 41: runActivities() } }, [
-      progress,
-      nextUser,
-    ]);
+    renderTimeline(
+      {
+        activitiesByRun: {
+          41: [
+            { runId: 41, seq: 1, kind: "reasoning", title: "思考", detail: "追加", at: 4000 },
+          ],
+        },
+      },
+      [progress, nextUser],
+    );
 
-    const anchor = document.querySelector(
-      ".message-list > .activity-group",
-    ) as HTMLElement;
-    expect(anchor).toBeTruthy();
-    expect(anchor.previousElementSibling?.id).toBe("message-13");
-    expect(anchor.nextElementSibling?.id).toBe("message-16");
+    const groups = activityGroups();
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.previousElementSibling?.id).toBe("message-13");
+    expect(groups[0]!.nextElementSibling?.id).toBe("message-16");
   });
 
-  it("锚点消息被筛选隐藏时不渲染活动组", () => {
+  it("筛选为空时不渲染活动组", () => {
     renderTimeline(
       {
         activitiesByRun: { 41: runActivities() },
@@ -373,20 +414,27 @@ describe("RoomTimeline 运行活动组", () => {
     expect(screen.getByText("当前筛选没有消息。")).toBeTruthy();
   });
 
-  it("部分筛选隐藏运行消息时活动组不会错挂到可见消息", () => {
-    const userA = message({ id: 10, seq: 1, senderType: "user", content: "开始", createdAt: 1 });
-    const runReply = message({ id: 13, seq: 3, runId: 41, content: "回复", createdAt: 3 });
-    const userB = message({ id: 16, seq: 5, senderType: "user", content: "追问", createdAt: 5 });
+  it("部分筛选隐藏运行消息时活动按可见消息时间定位", () => {
+    const userA = message({ id: 10, seq: 1, senderType: "user", content: "开始", createdAt: 1000 });
+    const runReply = message({ id: 13, seq: 3, runId: 41, content: "回复", createdAt: 3000 });
+    const userB = message({ id: 16, seq: 5, senderType: "user", content: "追问", createdAt: 5000 });
     renderTimeline(
       {
-        activitiesByRun: { 41: runActivities() },
-        // 运行消息被筛掉，但其他可见消息仍在；锚点必须基于筛选后的可见行。
+        activitiesByRun: {
+          41: [
+            { runId: 41, seq: 1, kind: "reasoning", title: "思考", detail: "筛选", at: 2000 },
+          ],
+        },
+        // 运行消息被筛掉，但其他可见消息仍在；活动按可见消息时间轴定位。
         groupedMessages: groupMessages([userA, userB]),
       },
       [userA, runReply, userB],
     );
 
-    expect(screen.queryByRole("region", { name: "运行活动" })).toBeNull();
+    const groups = activityGroups();
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.previousElementSibling?.id).toBe("message-10");
+    expect(groups[0]!.nextElementSibling?.id).toBe("message-16");
     expect(screen.getByText("开始")).toBeTruthy();
     expect(screen.getByText("追问")).toBeTruthy();
   });
