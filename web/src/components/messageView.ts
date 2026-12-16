@@ -67,6 +67,20 @@ export function shouldHideEmptyFailedMessage(message: Message): boolean {
   );
 }
 
+/** 运行已有活动时空 streaming 智能体占位不再展示：由活动组本身承担运行态。 */
+export function shouldHideEmptyStreamingPlaceholder(
+  message: Message,
+  hasActivities: boolean,
+): boolean {
+  return (
+    hasActivities &&
+    message.senderType === "agent" &&
+    message.status === "streaming" &&
+    message.content === "" &&
+    (message.attachments?.length ?? 0) === 0
+  );
+}
+
 /** 先过滤空失败智能体消息，再把连续同发送者、同类型消息标记为续接。 */
 export function groupMessages(messages: readonly Message[]): GroupedMessage[] {
   const visible = messages.filter(

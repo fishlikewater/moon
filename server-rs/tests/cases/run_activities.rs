@@ -193,6 +193,210 @@ async fn run_detail_survives_restart() {
 }
 
 #[tokio::test]
+async fn room_activities_survive_restart_and_respect_scope() {
+    let (factory, _inputs) = flow_factory(vec![
+        RunEvent::Status("准备执行".to_string()),
+        RunEvent::ToolStart {
+            tool_call_id: "t1".to_string(),
+            name: "shell".to_string(),
+            input: json!({
+                "command": "cargo test",
+                "token": "ROOM_HISTORY_INPUT",
+            }),
+        },
+        RunEvent::ToolEnd {
+            tool_call_id: Some("t1".to_string()),
+            name: Some("shell".to_string()),
+            ok: true,
+            detail: "完整工具输出 ROOM_HISTORY_TAIL".to_string(),
+        },
+        RunEvent::Final("完成".to_string()),
+    ]);
+    let app = setup_with_adapter(Some(factory)).await;
+    let agent = create_agent(&app, "历史活动成员").await;
+    let agent_id = agent["id"].as_i64().unwrap();
+    let room = create_room(&app, "历史活动房", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+    let empty_room = create_room(&app, "空活动房", &[agent_id]).await;
+    let empty_room_id = empty_room["id"].as_i64().unwrap();
+
+    let response = post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@历史活动成员 开始" }),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::ACCEPTED, "{:?}", response.body);
+    let runs = wait_for_runs(&app, room_id, 1).await;
+    let run_id = runs[0]["id"].as_i64().unwrap();
+
+    let detail = get(&app, &format!("/api/rooms/{room_id}/runs/{run_id}")).await;
+    assert_eq!(detail.status, StatusCode::OK);
+    let expected = detail.body["activities"].clone();
+
+    let history = get(&app, &format!("/api/rooms/{room_id}/run-activities")).await;
+    assert_eq!(history.status, StatusCode::OK);
+    assert_eq!(
+        history.body, expected,
+        "房间历史活动应与运行详情的持久化活动一致"
+    );
+    let activities = history.body.as_array().unwrap();
+    assert!(!activities.is_empty(), "应返回历史活动");
+    let keys: Vec<(i64, i64)> = activities
+        .iter()
+        .map(|item| {
+            (
+                item["runId"].as_i64().unwrap(),
+                item["seq"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert!(
+        keys.windows(2).all(|pair| pair[0] < pair[1]),
+        "应按 runId、seq 严格升序：{keys:?}"
+    );
+    let start = activities
+        .iter()
+        .find(|item| item["title"] == "调用 shell")
+        .expect("缺少工具开始活动");
+    assert_eq!(start["toolCallId"], "t1");
+    assert_eq!(start["toolName"], "shell");
+    assert!(
+        start["input"]
+            .as_str()
+            .unwrap()
+            .contains("ROOM_HISTORY_INPUT"),
+        "应返回完整工具输入：{start:?}"
+    );
+    let end = activities
+        .iter()
+        .find(|item| item["title"] == "shell 完成")
+        .expect("缺少工具完成活动");
+    assert_eq!(
+        end["detail"].as_str(),
+        Some("完整工具输出 ROOM_HISTORY_TAIL")
+    );
+    assert_eq!(end["ok"], true);
+
+    let other = get(
+        &app,
+        &format!("/api/rooms/{empty_room_id}/run-activities"),
+    )
+    .await;
+    assert_eq!(other.status, StatusCode::OK);
+    assert_eq!(other.body, json!([]), "其他房间不应看到本房间活动");
+    let missing = get(&app, "/api/rooms/999999/run-activities").await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+
+    // 模拟进程重启：释放旧装配，保留同一数据库文件与临时目录。
+    let TestApp { router, state, dir } = app;
+    drop(router);
+    drop(state);
+    let db = Db::open(dir.path().join("moon.db")).await.unwrap();
+    let state = AppState::new_with_options(
+        db,
+        dir.path().join("sessions"),
+        AppStateOptions::default(),
+    )
+    .await
+    .unwrap();
+    let restarted = TestApp {
+        router: build_app(state.clone()),
+        state,
+        dir,
+    };
+
+    let after_restart = get(
+        &restarted,
+        &format!("/api/rooms/{room_id}/run-activities"),
+    )
+    .await;
+    assert_eq!(after_restart.status, StatusCode::OK);
+    assert_eq!(
+        after_restart.body, expected,
+        "重启后仍应返回数据库中的活动"
+    );
+
+    let cleanup = post(
+        &restarted,
+        &format!("/api/rooms/{room_id}/messages/cleanup"),
+        json!({ "keepRecent": 0 }),
+    )
+    .await;
+    assert_eq!(cleanup.status, StatusCode::OK, "{:?}", cleanup.body);
+    let hidden = get(
+        &restarted,
+        &format!("/api/rooms/{room_id}/run-activities"),
+    )
+    .await;
+    assert_eq!(hidden.status, StatusCode::OK);
+    assert_eq!(
+        hidden.body,
+        json!([]),
+        "历史清理水位之前的运行活动不再返回"
+    );
+    let detail_after = get(
+        &restarted,
+        &format!("/api/rooms/{room_id}/runs/{run_id}"),
+    )
+    .await;
+    assert_eq!(detail_after.status, StatusCode::OK);
+    assert_eq!(
+        detail_after.body["activities"], expected,
+        "历史清理不应删除运行活动本身"
+    );
+}
+
+#[tokio::test]
+async fn room_activities_merge_memory_when_persisted_rows_missing() {
+    let (factory, _inputs) = flow_factory(vec![
+        RunEvent::ToolStart {
+            tool_call_id: "t-mem".to_string(),
+            name: "shell".to_string(),
+            input: json!({ "command": "echo memory" }),
+        },
+        RunEvent::ToolEnd {
+            tool_call_id: Some("t-mem".to_string()),
+            name: Some("shell".to_string()),
+            ok: true,
+            detail: "内存回退".to_string(),
+        },
+        RunEvent::Final("完成".to_string()),
+    ]);
+    let app = setup_with_adapter(Some(factory)).await;
+    let agent = create_agent(&app, "内存回退成员").await;
+    let agent_id = agent["id"].as_i64().unwrap();
+    let room = create_room(&app, "内存回退房", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+
+    post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@内存回退成员 开始" }),
+    )
+    .await;
+    let runs = wait_for_runs(&app, room_id, 1).await;
+    let run_id = runs[0]["id"].as_i64().unwrap();
+    sqlx::query("DELETE FROM run_activities WHERE run_id = ?")
+        .bind(run_id)
+        .execute(app.state.db.pool())
+        .await
+        .expect("delete persisted rows");
+
+    let history = get(&app, &format!("/api/rooms/{room_id}/run-activities")).await;
+    assert_eq!(history.status, StatusCode::OK);
+    let activities = history.body.as_array().unwrap();
+    assert!(
+        activities.iter().any(|item| item["title"] == "调用 shell"),
+        "持久化行缺失时仍应由内存快照补齐：{activities:?}"
+    );
+    assert!(
+        activities.iter().any(|item| item["detail"] == "内存回退"),
+        "内存快照完整活动应返回：{activities:?}"
+    );
+}
+
+#[tokio::test]
 async fn activities_are_capped_at_limit() {
     let events: Vec<RunEvent> = (1..=301)
         .map(|index| RunEvent::Status(format!("步骤 {index}")))

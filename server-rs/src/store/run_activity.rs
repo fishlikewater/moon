@@ -84,6 +84,51 @@ impl RunActivityStore {
         rows.into_iter().map(map_activity_row).collect()
     }
 
+    /// 当前房间主线可见消息关联的运行 id，按 id 升序。
+    ///
+    /// 作用域与 `MessageStore::list_by_room` 一致：只含主线消息且位于历史水位之后。
+    pub async fn list_room_run_ids(&self, room_id: i64) -> AppResult<Vec<i64>> {
+        let rows = sqlx::query(
+            "SELECT DISTINCT run_id FROM messages
+              WHERE room_id = ?
+                AND thread_root_id IS NULL
+                AND run_id IS NOT NULL
+                AND id > COALESCE(
+                      (SELECT history_start_message_id FROM rooms WHERE id = ?), 0)
+              ORDER BY run_id",
+        )
+        .bind(room_id)
+        .bind(room_id)
+        .fetch_all(self.pool())
+        .await?;
+        rows.into_iter()
+            .map(|row| row.try_get("run_id").map_err(AppError::from))
+            .collect()
+    }
+
+    /// 当前房间主线可见消息关联运行的活动，按 `run_id, seq` 升序。
+    ///
+    /// 作用域与 `MessageStore::list_by_room` 一致：只含主线消息且位于历史水位之后。
+    pub async fn list_by_room(&self, room_id: i64) -> AppResult<Vec<RunActivity>> {
+        let rows = sqlx::query(&format!(
+            "SELECT {ACTIVITY_COLUMNS} FROM run_activities
+              WHERE run_id IN (
+                SELECT DISTINCT run_id FROM messages
+                 WHERE room_id = ?
+                   AND thread_root_id IS NULL
+                   AND run_id IS NOT NULL
+                   AND id > COALESCE(
+                         (SELECT history_start_message_id FROM rooms WHERE id = ?), 0)
+              )
+              ORDER BY run_id, seq"
+        ))
+        .bind(room_id)
+        .bind(room_id)
+        .fetch_all(self.pool())
+        .await?;
+        rows.into_iter().map(map_activity_row).collect()
+    }
+
     /// 删除早于 `cutoff` 的活动，返回删除行数。
     pub async fn prune_before(&self, cutoff: i64) -> AppResult<u64> {
         let result = sqlx::query("DELETE FROM run_activities WHERE at < ?")
@@ -188,6 +233,66 @@ mod tests {
         assert_eq!(listed[1].tool_call_id.as_deref(), Some("t1"));
         assert_eq!(listed[1].ok, Some(false));
         assert_eq!(listed[1].input, None);
+    }
+
+    #[tokio::test]
+    async fn list_by_room_uses_mainline_history_scope() {
+        let db = Db::open_in_memory().await.expect("in-memory db");
+        sqlx::raw_sql(
+            "INSERT INTO agents (id, name, persona, harness, created_at)
+             VALUES (1, '成员', '人设', 'fake', 1);
+             INSERT INTO rooms (id, name, workspace_dir, created_at, history_start_message_id)
+             VALUES (1, '活动房', 'E:/tmp/room-1', 1, 10),
+                    (2, '别处', 'E:/tmp/room-2', 1, 0);
+             INSERT INTO agent_runs (id, room_id, agent_id, status, prompt, created_at)
+             VALUES (1, 1, 1, 'succeeded', '主线当前', 1),
+                    (2, 1, 1, 'succeeded', '历史水位前', 1),
+                    (3, 1, 1, 'succeeded', '线程回复', 1),
+                    (4, 2, 1, 'succeeded', '其它房间', 1);
+             INSERT INTO messages
+               (id, room_id, seq, sender_type, sender_agent_id, status, content, run_id, thread_root_id, created_at)
+             VALUES (11, 1, 1, 'agent', 1, 'final', '当前主线', 1, NULL, 1),
+                    (9, 1, 2, 'agent', 1, 'final', '水位前', 2, NULL, 1),
+                    (13, 1, 3, 'agent', 1, 'final', '线程回复', 3, 11, 1),
+                    (14, 2, 1, 'agent', 1, 'final', '其他房间', 4, NULL, 1);
+             INSERT INTO run_activities (run_id, seq, kind, title, detail, at)
+             VALUES (1, 2, 'tool', '主二', NULL, 2),
+                    (1, 1, 'tool', '主一', NULL, 1),
+                    (2, 1, 'tool', '旧一', NULL, 1),
+                    (3, 1, 'tool', '线程一', NULL, 1),
+                    (4, 1, 'tool', '别处一', NULL, 1);",
+        )
+        .execute(db.pool())
+        .await
+        .expect("fixture");
+        let store = RunActivityStore::new(db);
+
+        let room_one = store.list_by_room(1).await.expect("room one");
+        assert_eq!(
+            store.list_room_run_ids(1).await.expect("room one ids"),
+            vec![1]
+        );
+        assert_eq!(
+            room_one
+                .iter()
+                .map(|item| (item.run_id, item.seq))
+                .collect::<Vec<_>>(),
+            vec![(1, 1), (1, 2)],
+            "只返回当前水位后的主线运行，且按 run_id、seq 升序"
+        );
+        let room_two = store.list_by_room(2).await.expect("room two");
+        assert_eq!(
+            store.list_room_run_ids(2).await.expect("room two ids"),
+            vec![4]
+        );
+        assert_eq!(
+            room_two
+                .iter()
+                .map(|item| (item.run_id, item.seq))
+                .collect::<Vec<_>>(),
+            vec![(4, 1)],
+            "房间之间互不串数据"
+        );
     }
 
     #[tokio::test]

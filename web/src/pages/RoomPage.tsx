@@ -298,6 +298,8 @@ export default function RoomPage() {
     agentNameById,
     activeRuns,
     runningCount,
+    activitiesByRun,
+    runIdByMessageId,
     resetStick,
   });
 

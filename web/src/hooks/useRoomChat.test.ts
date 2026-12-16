@@ -1,11 +1,17 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { InteractionRequest, Message, RoomEvent } from "@moon/shared";
+import type {
+  InteractionRequest,
+  Message,
+  RoomEvent,
+  RunActivity,
+} from "@moon/shared";
 
 vi.mock("../api/client", () => ({
   api: {
     messages: { list: vi.fn() },
+    runs: { activities: vi.fn() },
     rooms: {
       interactions: vi.fn(),
       retryInteraction: vi.fn(),
@@ -18,6 +24,7 @@ vi.mock("../api/client", () => ({
 
 const roomEvents = vi.hoisted(() => ({
   handler: null as ((event: RoomEvent) => void) | null,
+  resyncToken: 0,
 }));
 
 vi.mock("../ws/useRoomEvents", () => ({
@@ -26,7 +33,7 @@ vi.mock("../ws/useRoomEvents", () => ({
     handler: (event: RoomEvent) => void,
   ) => {
     roomEvents.handler = handler;
-    return { connected: true, resyncToken: 0 };
+    return { connected: true, resyncToken: roomEvents.resyncToken };
   },
 }));
 
@@ -37,6 +44,39 @@ const listRoomInteractions = vi.mocked(api.rooms.interactions);
 const retryRoomInteraction = vi.mocked(api.rooms.retryInteraction);
 const abandonRoomInteraction = vi.mocked(api.rooms.abandonInteraction);
 const listMessages = vi.mocked(api.messages.list);
+const listActivities = vi.mocked(api.runs.activities);
+
+function historyMessage(overrides: Partial<Message> = {}): Message {
+  return {
+    id: 9,
+    roomId: 3,
+    seq: 1,
+    senderType: "agent",
+    senderAgentId: 2,
+    status: "final",
+    kind: "reply",
+    runId: 7,
+    content: "历史回复",
+    taskId: null,
+    createdAt: 1,
+    ...overrides,
+  };
+}
+
+function runActivity(
+  runId: number,
+  seq: number,
+  title = `动作 ${seq}`,
+): RunActivity {
+  return {
+    runId,
+    seq,
+    kind: "tool",
+    title,
+    detail: null,
+    at: seq,
+  };
+}
 
 function record(
   id: number,
@@ -74,11 +114,15 @@ function request(id: string): InteractionRequest {
 
 beforeEach(() => {
   roomEvents.handler = null;
+  roomEvents.resyncToken = 0;
   listRoomInteractions.mockReset();
+  listRoomInteractions.mockResolvedValue([]);
   retryRoomInteraction.mockReset();
   abandonRoomInteraction.mockReset();
   listMessages.mockReset();
   listMessages.mockResolvedValue([] as Message[]);
+  listActivities.mockReset();
+  listActivities.mockResolvedValue([] as RunActivity[]);
 });
 
 afterEach(() => {
@@ -165,6 +209,120 @@ describe("useRoomChat 待审批恢复", () => {
 });
 
 describe("useRoomChat 运行活动", () => {
+  it("进入房间加载历史活动，并与快照返回前的实时事件合并", async () => {
+    let resolveHistory!: (messages: Message[]) => void;
+    let resolveActivities!: (activities: RunActivity[]) => void;
+    listMessages.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveHistory = resolve;
+        }),
+    );
+    listActivities.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveActivities = resolve;
+        }),
+    );
+
+    const { result } = renderHook(() =>
+      useRoomChat(3, { collectActivities: true }),
+    );
+    await waitFor(() => {
+      expect(listActivities).toHaveBeenCalledWith(3);
+    });
+
+    act(() => {
+      roomEvents.handler?.({
+        type: "run_activity",
+        roomId: 3,
+        activity: runActivity(7, 2, "实时活动"),
+      });
+    });
+    await waitFor(() => {
+      expect(result.current.activitiesByRun[7]).toHaveLength(1);
+    });
+
+    await act(async () => {
+      resolveActivities([runActivity(7, 1, "历史活动")]);
+      resolveHistory([historyMessage()]);
+    });
+
+    await waitFor(() => {
+      expect(result.current.historyLoading).toBe(false);
+    });
+    expect(result.current.activitiesByRun[7]?.map((item) => item.seq)).toEqual(
+      [1, 2],
+    );
+    expect(result.current.activitiesByRun[7]?.map((item) => item.title)).toEqual(
+      ["历史活动", "实时活动"],
+    );
+  });
+
+  it("历史活动拉取失败降级：消息照常加载且不报历史错误", async () => {
+    const onError = vi.fn();
+    listMessages.mockResolvedValueOnce([historyMessage()]);
+    listActivities.mockRejectedValueOnce(new Error("activities down"));
+
+    const { result } = renderHook(() =>
+      useRoomChat(3, { collectActivities: true, onError }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.historyLoading).toBe(false);
+    });
+    expect(result.current.messages).toHaveLength(1);
+    expect(result.current.messages[0]?.content).toBe("历史回复");
+    expect(result.current.activitiesByRun).toEqual({});
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("reloadMessages 用新活动快照整体替换旧活动", async () => {
+    listMessages.mockResolvedValueOnce([historyMessage()]);
+    listActivities.mockResolvedValueOnce([runActivity(7, 1, "旧活动")]);
+    const { result } = renderHook(() =>
+      useRoomChat(3, { collectActivities: true }),
+    );
+    await waitFor(() => {
+      expect(result.current.activitiesByRun[7]).toHaveLength(1);
+    });
+
+    listMessages.mockResolvedValueOnce([
+      historyMessage({ id: 10, seq: 2, runId: 8 }),
+    ]);
+    listActivities.mockResolvedValueOnce([runActivity(8, 1, "新活动")]);
+    await act(async () => {
+      await result.current.reloadMessages();
+    });
+
+    expect(result.current.activitiesByRun[8]).toEqual([
+      runActivity(8, 1, "新活动"),
+    ]);
+    expect(result.current.activitiesByRun[7]).toBeUndefined();
+  });
+
+  it("重同步拉取消息与历史活动并写入状态", async () => {
+    const { result, rerender } = renderHook(
+      ({ roomId }: { roomId: number }) =>
+        useRoomChat(roomId, { collectActivities: true }),
+      { initialProps: { roomId: 3 } },
+    );
+    await waitFor(() => {
+      expect(result.current.historyLoading).toBe(false);
+    });
+
+    listMessages.mockResolvedValueOnce([historyMessage()]);
+    listActivities.mockResolvedValueOnce([runActivity(7, 1, "重同步活动")]);
+    roomEvents.resyncToken = 1;
+    rerender({ roomId: 3 });
+
+    await waitFor(() => {
+      expect(result.current.activitiesByRun[7]?.[0]?.title).toBe("重同步活动");
+    });
+    expect(result.current.messages[0]?.content).toBe("历史回复");
+    expect(listActivities).toHaveBeenLastCalledWith(3);
+  });
+
   it("当前房间的 run_activity 写入 activitiesByRun", async () => {
     const { result } = renderHook(() =>
       useRoomChat(3, { collectActivities: true }),
@@ -314,11 +472,12 @@ describe("useRoomChat 运行活动", () => {
     expect(result.current.stickToBottom).toBe(false);
   });
 
-  it("未启用收集时不保留活动（房间默认）", async () => {
+  it("未启用收集时不拉取也不保留活动（房间默认）", async () => {
     const { result } = renderHook(() => useRoomChat(3));
     await waitFor(() => {
       expect(listMessages).toHaveBeenCalledWith(3);
     });
+    expect(listActivities).not.toHaveBeenCalled();
 
     act(() => {
       roomEvents.handler?.({

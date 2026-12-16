@@ -1422,8 +1422,47 @@ describe("roomChatReducer / 运行活动", () => {
     expect(state.activitiesByRun[42]).toEqual([]);
   });
 
-  it("resync 清空活动，避免展示无法补齐的旧活动", () => {
-    const state = apply(
+  it("history 合并历史活动与先到实时事件，同 seq 以快照为准且按 seq 升序", () => {
+    let state = apply(
+      initialRoomChatState,
+      activityAction({
+        type: "run_activity",
+        roomId: ROOM,
+        activity: activity(41, 2, "实时覆盖前"),
+      }),
+    );
+    state = apply(
+      state,
+      activityAction({
+        type: "run_activity",
+        roomId: ROOM,
+        activity: activity(41, 4),
+      }),
+    );
+
+    const history = apply(state, {
+      kind: "history",
+      messages: [],
+      activities: [activity(41, 1), activity(41, 2, "快照值"), activity(41, 3)],
+    });
+
+    expect(history.activitiesByRun[41]?.map((item) => item.seq)).toEqual([
+      1, 2, 3, 4,
+    ]);
+    expect(history.activitiesByRun[41]?.[1]?.title).toBe("快照值");
+    expect(history.activitiesByRun[41]?.[3]?.title).toBe("动作 4");
+
+    const withoutSnapshot = apply(history, {
+      kind: "history",
+      messages: [],
+    });
+    expect(
+      withoutSnapshot.activitiesByRun[41]?.map((item) => item.seq),
+    ).toEqual([1, 2, 3, 4]);
+  });
+
+  it("replace_history 用新活动快照整体替换，缺省清空旧活动", () => {
+    let state = apply(
       initialRoomChatState,
       activityAction({
         type: "run_activity",
@@ -1431,13 +1470,99 @@ describe("roomChatReducer / 运行活动", () => {
         activity: activity(41, 1),
       }),
     );
-    const resynced = apply(state, {
-      kind: "resync",
+    state = apply(
+      state,
+      activityAction({
+        type: "run_activity",
+        roomId: ROOM,
+        activity: activity(42, 1),
+      }),
+    );
+
+    const replaced = apply(state, {
+      kind: "replace_history",
       messages: [],
-      now: 1,
+      activities: [activity(41, 5), activity(41, 6)],
+    });
+    expect(replaced.activitiesByRun).toEqual({
+      41: [activity(41, 5), activity(41, 6)],
     });
 
-    expect(resynced.activitiesByRun).toEqual({});
+    const cleared = apply(replaced, {
+      kind: "replace_history",
+      messages: [],
+    });
+    expect(cleared.activitiesByRun).toEqual({});
+  });
+
+  it("history 的活动快照超过 300 条时保留最新条目", () => {
+    const incoming = Array.from({ length: 301 }, (_, index) =>
+      activity(41, index + 1),
+    );
+    const state = apply(initialRoomChatState, {
+      kind: "history",
+      messages: [],
+      activities: incoming,
+    });
+
+    expect(state.activitiesByRun[41]).toHaveLength(300);
+    expect(state.activitiesByRun[41]?.[0]?.seq).toBe(2);
+    expect(state.activitiesByRun[41]?.at(-1)?.seq).toBe(301);
+  });
+
+  it("resync 合并历史活动并保留先到实时事件，缺省快照或消息失败不丢现有活动", () => {
+    let state = apply(
+      initialRoomChatState,
+      activityAction({
+        type: "run_activity",
+        roomId: ROOM,
+        activity: activity(41, 2, "实时"),
+      }),
+    );
+    state = apply(
+      state,
+      activityAction({
+        type: "run_activity",
+        roomId: ROOM,
+        activity: activity(42, 1),
+      }),
+    );
+
+    const resynced = apply(state, {
+      kind: "resync",
+      messages: [message({ id: 1, seq: 1, runId: 41, status: "final" })],
+      now: 1,
+      activities: [activity(41, 1), activity(41, 2, "服务端快照")],
+    });
+    expect(resynced.activitiesByRun[41]?.map((item) => item.seq)).toEqual([
+      1, 2,
+    ]);
+    expect(resynced.activitiesByRun[41]?.[1]?.title).toBe("服务端快照");
+    expect(resynced.activitiesByRun[42]?.map((item) => item.seq)).toEqual([1]);
+
+    const degraded = apply(resynced, {
+      kind: "resync",
+      messages: [message({ id: 2, seq: 2, runId: 41, status: "final" })],
+      now: 2,
+    });
+    expect(
+      degraded.activitiesByRun[41]?.map((item) => item.seq),
+    ).toEqual([1, 2]);
+    expect(degraded.activitiesByRun[42]?.[0]?.seq).toBe(1);
+
+    const failed = roomChatReducer(resynced, {
+      kind: "resync",
+      messages: null,
+      now: 3,
+      activities: [activity(41, 9)],
+    });
+    expect(failed.state).toBe(resynced);
+    expect(failed.effects.map((effect) => effect.kind)).toEqual([
+      "refresh",
+      "refresh",
+      "refresh",
+      "resync",
+    ]);
   });
 
   it("未启用活动收集时丢弃 run_activity（房间页默认）", () => {

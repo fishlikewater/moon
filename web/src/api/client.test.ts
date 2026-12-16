@@ -99,6 +99,28 @@ describe("api.access.wsTicket", () => {
   });
 });
 
+describe("api.runs.activities", () => {
+  it("读取房间主线可见消息关联运行的历史活动", async () => {
+    const activities = [
+      {
+        runId: 7,
+        seq: 1,
+        kind: "tool",
+        title: "调用 shell",
+        detail: null,
+        at: 1,
+      },
+    ];
+    fetchMock.mockResolvedValue(jsonResponse(activities));
+
+    const result = await api.runs.activities(3);
+
+    expect(result).toEqual(activities);
+    const [url] = fetchMock.mock.calls[0];
+    expect(url).toBe("/api/rooms/3/run-activities");
+  });
+});
+
 describe("api.remote.server", () => {
   it("读取远程监听状态", async () => {
     fetchMock.mockResolvedValue(

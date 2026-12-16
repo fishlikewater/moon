@@ -18,7 +18,9 @@ use crate::domain::interaction::{
     InteractionRequest, InteractionStatus,
 };
 use crate::domain::now_ms;
-use crate::domain::run::{AgentRun, RunChanges, RunDetailResponse, RunStatus};
+use crate::domain::run::{
+    AgentRun, RunActivity, RunChanges, RunDetailResponse, RunStatus,
+};
 use crate::error::{AppError, AppResult};
 use crate::routes::parse_json_body;
 use crate::services::chat::RunAgentOptions;
@@ -40,6 +42,10 @@ const QUESTION_MAX_OPTIONS: usize = 20;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/rooms/{id}/runs", get(list_runs))
+        .route(
+            "/api/rooms/{id}/run-activities",
+            get(list_room_activities),
+        )
         .route("/api/runs/active", get(list_active_runs))
         .route("/api/runs/{run_id}/report", post(submit_run_report))
         .route("/api/runs/{run_id}/questions", post(create_question))
@@ -93,6 +99,14 @@ async fn list_runs(
             .list_runs(&id, query.get("limit").map(String::as_str))
             .await?,
     ))
+}
+
+/// 房间主线可见消息关联运行的历史活动；只读，按 runId、seq 升序。
+async fn list_room_activities(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<Vec<RunActivity>>> {
+    Ok(Json(state.chat.list_room_activities(&id).await?))
 }
 
 /// 所有运行中的运行；只读，按 id 升序。

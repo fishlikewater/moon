@@ -404,6 +404,32 @@ impl ChatService {
         self.messages.list_by_room(room_id).await
     }
 
+    /// 房间主线可见消息关联运行的历史活动，按 `run_id, seq` 升序；房间不存在时 404。
+    pub async fn list_room_activities(
+        &self,
+        raw_room_id: &str,
+    ) -> AppResult<Vec<RunActivity>> {
+        let room_id = parse_id_label(raw_room_id, "房间")?;
+        self.require_room(room_id).await?;
+        let run_ids = self.run_activity_store.list_room_run_ids(room_id).await?;
+        let mut persisted_by_run: BTreeMap<i64, Vec<RunActivity>> = BTreeMap::new();
+        for activity in self.run_activity_store.list_by_room(room_id).await? {
+            persisted_by_run
+                .entry(activity.run_id)
+                .or_default()
+                .push(activity);
+        }
+        let mut merged = Vec::new();
+        for run_id in run_ids {
+            let persisted = persisted_by_run.remove(&run_id).unwrap_or_default();
+            let activities = merge_activities(persisted, self.activity.list(run_id));
+            if !activities.is_empty() {
+                merged.extend(activities);
+            }
+        }
+        Ok(merged)
+    }
+
     /// 话题面板：返回根与线程回复；请求本身是回复时解析到其根。
     pub async fn get_thread(
         &self,

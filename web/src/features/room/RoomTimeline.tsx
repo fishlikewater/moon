@@ -32,7 +32,7 @@ export interface RoomTimelineProps {
   mentionNames: readonly string[];
   runDurations: Readonly<Record<number, number>>;
   runIdByMessageId: Readonly<Record<number, number>>;
-  /** 运行 id → 本次连接收到的活动；历史运行没有活动。 */
+  /** 运行 id → 历史持久化与实时合并后的活动。 */
   activitiesByRun: Readonly<Record<number, readonly RunActivity[]>>;
   /** 正在运行的运行集合；活动组据此显示运行中尾随。 */
   activeRuns: Readonly<Record<number, unknown>>;

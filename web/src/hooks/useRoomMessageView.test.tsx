@@ -33,6 +33,8 @@ function renderView(overrides: Record<string, unknown> = {}) {
         agentNameById: new Map([[2, "成员2"]]),
         activeRuns: {},
         runningCount: 0,
+        activitiesByRun: {},
+        runIdByMessageId: {},
         resetStick,
         ...overrides,
       },
@@ -145,6 +147,62 @@ describe("useRoomMessageView", () => {
     expect(result.current.groupedMessages).toHaveLength(1);
     expect(
       result.current.groupedMessages.map((group) => group.message.id),
+    ).toEqual([1]);
+  });
+
+  it("已有活动时隐藏房间空 streaming 占位，无活动或通过映射归属时按同样口径处理", () => {
+    const placeholder = message({
+      id: 3,
+      seq: 3,
+      status: "streaming",
+      content: "",
+      runId: 7,
+    });
+    const toolActivity = {
+      runId: 7,
+      seq: 1,
+      kind: "tool" as const,
+      title: "调用 shell",
+      detail: null,
+      at: 1,
+    };
+
+    const withActivities = renderView({
+      messages: [message({ id: 1 }), placeholder],
+      activitiesByRun: { 7: [toolActivity] },
+    });
+    expect(
+      withActivities.result.current.groupedMessages.map(
+        (group) => group.message.id,
+      ),
+    ).toEqual([1]);
+
+    const withoutActivities = renderView({
+      messages: [message({ id: 1 }), placeholder],
+      activitiesByRun: {},
+    });
+    expect(
+      withoutActivities.result.current.groupedMessages.map(
+        (group) => group.message.id,
+      ),
+    ).toEqual([1, 3]);
+
+    const mappedPlaceholder = message({
+      id: 4,
+      seq: 4,
+      status: "streaming",
+      content: "",
+      runId: null,
+    });
+    const byMessageId = renderView({
+      messages: [message({ id: 1 }), mappedPlaceholder],
+      runIdByMessageId: { 4: 7 },
+      activitiesByRun: { 7: [toolActivity] },
+    });
+    expect(
+      byMessageId.result.current.groupedMessages.map(
+        (group) => group.message.id,
+      ),
     ).toEqual([1]);
   });
 

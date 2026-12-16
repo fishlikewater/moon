@@ -605,6 +605,42 @@ describe("DirectChatPage 时间线", () => {
       directEnv.messages[1] = original;
     }
   });
+
+  it("该运行已有活动时不渲染空 streaming 占位，活动组直接展示步骤", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    directEnv.messages.push({
+      id: 99,
+      roomId: 20,
+      seq: 3,
+      senderType: "agent",
+      senderAgentId: 1,
+      status: "streaming",
+      kind: "reply",
+      runId: 41,
+      content: "",
+      taskId: null,
+      createdAt: 5,
+    });
+    directEnv.chat.activitiesByRun = { 41: activities };
+
+    const { unmount } = render(<DirectChatPage />);
+    try {
+      await screen.findByRole("textbox");
+
+      expect(screen.getByRole("region", { name: "运行活动" })).toBeTruthy();
+      expect(document.getElementById("message-99")).toBeNull();
+      expect(screen.queryByText("正在思考…")).toBeNull();
+    } finally {
+      unmount();
+    }
+  });
   it("运行中点击停止调用取消接口，失败保留运行态并提示", async () => {
     vi.stubGlobal(
       "ResizeObserver",

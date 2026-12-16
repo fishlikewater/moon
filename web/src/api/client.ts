@@ -61,6 +61,7 @@ import type {
   RoomSuggestion,
   RoomSessionsResponse,
   RoomType,
+  RunActivity,
   RunDetailResponse,
   RunChanges,
   SearchKind,
@@ -978,10 +979,13 @@ export const api = {
       requestJson<AgentRun>(`/api/rooms/${roomId}/runs/${runId}/cancel`, {
         method: "POST",
       }),
-    /** 房间最近运行，按创建时间倒序；活动只在进程内保留。 */
+    /** 房间最近运行，按创建时间倒序；活动通过房间历史活动端点读取。 */
     list: (roomId: number, limit = 20): Promise<AgentRun[]> =>
       requestJson<AgentRun[]>(`/api/rooms/${roomId}/runs?limit=${limit}`),
-    /** 单次运行详情：指令、结果、错误与本次进程内产生的活动。 */
+    /** 当前房间主线可见消息关联运行的历史活动，按 runId、seq 升序。 */
+    activities: (roomId: number): Promise<RunActivity[]> =>
+      requestJson<RunActivity[]>(`/api/rooms/${roomId}/run-activities`),
+    /** 单次运行详情：指令、结果、错误、消息与持久化活动（与内存快照合并）。 */
     detail: (roomId: number, runId: number): Promise<RunDetailResponse> =>
       requestJson<RunDetailResponse>(`/api/rooms/${roomId}/runs/${runId}`),
     /** 该运行仍在等待的审批；运行结束返回空数组。 */

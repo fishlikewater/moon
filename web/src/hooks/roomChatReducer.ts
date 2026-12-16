@@ -31,7 +31,7 @@ export interface RoomChatState {
   runDurations: Record<number, number>;
   /** 消息 id → 运行 id；阶段消息没有 runId 时用它回溯所属运行。 */
   runIdByMessageId: Record<number, number>;
-  /** 运行 id → 本次连接收到的活动；进程内数据，历史为空。 */
+  /** 运行 id → 活动列表；历史持久化快照与实时事件按 runId、seq 合并后的有序快照。 */
   activitiesByRun: Record<number, RunActivity[]>;
   /** 屏幕阅读器播报文案。 */
   announcement: string;
@@ -66,12 +66,25 @@ export type RoomChatAction =
   | { kind: "mark_seen" }
   /** 服务端未读数初始化/校正；覆盖页面会话内的本地猜测值。 */
   | { kind: "unseen_sync"; count: number }
-  /** 与已有消息合并（历史加载、重拉）。 */
-  | { kind: "history"; messages: Message[] }
-  /** 整体替换（历史被清理后重拉）。 */
-  | { kind: "replace_history"; messages: Message[] }
-  /** 重同步：`messages` 为服务端快照，拉取失败时传 null。 */
-  | { kind: "resync"; messages: Message[] | null; now: number }
+  /** 与已有消息合并（历史加载、重拉）；可选 activities 快照与现有实时活动合并。 */
+  | {
+      kind: "history";
+      messages: Message[];
+      activities?: readonly RunActivity[];
+    }
+  /** 整体替换（历史被清理后重拉）；activities 为新完整快照，缺省清空旧活动。 */
+  | {
+      kind: "replace_history";
+      messages: Message[];
+      activities?: readonly RunActivity[];
+    }
+  /** 重同步：messages 与 activities 为服务端快照，拉取失败时消息为 null、活动缺省。 */
+  | {
+      kind: "resync";
+      messages: Message[] | null;
+      now: number;
+      activities?: readonly RunActivity[];
+    }
   /** 进入房间时补拉的服务端建议；与当前消息不一致时丢弃。 */
   | { kind: "restore_suggestion"; suggestion: RoomSuggestion | null }
   /** 服务端待审批快照：`replace` 为 true 时整体替换（重同步），否则合并。 */
@@ -176,6 +189,18 @@ export const initialRoomChatState: RoomChatState = {
 export const MAX_ACTIVITIES_PER_RUN = 300;
 
 /** 同一运行内按 seq 去重升序，并保留最新 300 条。 */
+function sortAndCapActivities(
+  bySeq: Map<number, RunActivity>,
+): RunActivity[] {
+  const sorted = [...bySeq.values()].sort(
+    (left, right) => left.seq - right.seq,
+  );
+  return sorted.length > MAX_ACTIVITIES_PER_RUN
+    ? sorted.slice(sorted.length - MAX_ACTIVITIES_PER_RUN)
+    : sorted;
+}
+
+/** 同一运行内按 seq 去重升序，并保留最新 300 条。 */
 function mergeRunActivities(
   current: readonly RunActivity[],
   incoming: RunActivity,
@@ -185,12 +210,47 @@ function mergeRunActivities(
     bySeq.set(activity.seq, activity);
   }
   bySeq.set(incoming.seq, incoming);
-  const sorted = [...bySeq.values()].sort(
-    (left, right) => left.seq - right.seq,
-  );
-  return sorted.length > MAX_ACTIVITIES_PER_RUN
-    ? sorted.slice(sorted.length - MAX_ACTIVITIES_PER_RUN)
-    : sorted;
+  return sortAndCapActivities(bySeq);
+}
+
+/**
+ * 把可选历史活动快照并入或替换 `activitiesByRun`。
+ *
+ * `merge=true`：保留现有实时活动再按 `runId`、`seq` 覆盖合并（`history`/`resync`），
+ * 先到实时事件不会因快照后到而丢失；`merge=false`：以快照整体替换
+ * （`replace_history`），缺省视为空快照以清掉已清理历史的旧活动。
+ */
+function applyActivitySnapshot(
+  current: Readonly<Record<number, RunActivity[]>>,
+  incoming: readonly RunActivity[] | undefined,
+  merge: boolean,
+): Record<number, RunActivity[]> {
+  const byRun = new Map<number, Map<number, RunActivity>>();
+  if (merge) {
+    for (const [rawRunId, activities] of Object.entries(current)) {
+      const bySeq = new Map<number, RunActivity>();
+      for (const activity of activities) {
+        bySeq.set(activity.seq, activity);
+      }
+      byRun.set(Number(rawRunId), bySeq);
+    }
+  }
+  for (const activity of incoming ?? []) {
+    let bySeq = byRun.get(activity.runId);
+    if (bySeq === undefined) {
+      bySeq = new Map<number, RunActivity>();
+      byRun.set(activity.runId, bySeq);
+    }
+    bySeq.set(activity.seq, activity);
+  }
+  const result: Record<number, RunActivity[]> = {};
+  for (const [runId, bySeq] of byRun) {
+    const activities = sortAndCapActivities(bySeq);
+    if (activities.length > 0 || merge) {
+      result[runId] = activities;
+    }
+  }
+  return result;
 }
 
 /** 消息状态优先级：终态（final/failed）高于流式中的占位消息。 */
@@ -325,6 +385,11 @@ export function roomChatReducer(
           ...state,
           messages: merged,
           activeRuns: runs,
+          activitiesByRun: applyActivitySnapshot(
+            state.activitiesByRun,
+            action.activities,
+            true,
+          ),
           ...applyHistorySuggestion(state, merged),
         },
         effects: [],
@@ -337,6 +402,11 @@ export function roomChatReducer(
           ...state,
           messages: action.messages,
           activeRuns: runs,
+          activitiesByRun: applyActivitySnapshot(
+            state.activitiesByRun,
+            action.activities,
+            false,
+          ),
           ...applyHistorySuggestion(state, action.messages),
         },
         effects: [],
@@ -353,7 +423,7 @@ export function roomChatReducer(
         : { state: { ...state, unseenCount: count }, effects: [] };
     }
     case "resync":
-      return applyResync(state, action.messages);
+      return applyResync(state, action.messages, action.activities);
     case "restore_suggestion":
       // 补拉通常先于历史返回：消息还没到时先暂存，等 history 到达再判断过期。
       return {
@@ -407,6 +477,7 @@ export function roomChatReducer(
 function applyResync(
   state: RoomChatState,
   messages: Message[] | null,
+  activities: readonly RunActivity[] | undefined,
 ): RoomChatResult {
   // 页面级重拉即使消息拉取失败也必须执行：讨论/委派可能同样断线过。
   const effects: RoomChatEffect[] = [...REFRESH_ALL, { kind: "resync" }];
@@ -421,8 +492,12 @@ function applyResync(
       messages: merged,
       activeRuns: runs,
       runIdByMessageId: byMessage,
-      // 活动不落库：重同步无法补齐旧活动，清空后只展示后续事件。
-      activitiesByRun: {},
+      // 历史快照与先到的实时事件按 runId/seq 合并；拉取失败时保留现有活动。
+      activitiesByRun: applyActivitySnapshot(
+        state.activitiesByRun,
+        activities,
+        true,
+      ),
       ...applyHistorySuggestion(state, merged),
     },
     effects,
@@ -445,8 +520,8 @@ function applyEvent(
     return { state, effects: [{ kind: "state", state: event.state }] };
   }
 
-  // 运行活动只保留本次连接收到的部分；按 runId + seq 有序合并，供直聊活动组消费。
-  // 房间页未启用活动组，默认丢弃以保持既有行为与渲染量。
+  // 运行活动优先按实时事件累积，历史快照通过 history/resync/replace_history 补齐；
+  // 按 runId + seq 有序合并，供时间线活动组消费。房间未启用活动组时丢弃以保持渲染量。
   if (event.type === "run_activity") {
     if (action.collectActivities !== true) {
       return { state, effects: [] };

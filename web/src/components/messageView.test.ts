@@ -8,6 +8,7 @@ import {
   moderatorMessageClass,
   shouldCollapse,
   shouldHideEmptyFailedMessage,
+  shouldHideEmptyStreamingPlaceholder,
 } from "./messageView";
 
 function message(overrides: Partial<Message> = {}): Message {
@@ -178,6 +179,63 @@ describe("shouldHideEmptyFailedMessage", () => {
     expect(
       shouldHideEmptyFailedMessage(
         message({ status: "streaming", content: "" }),
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("shouldHideEmptyStreamingPlaceholder", () => {
+  const placeholder = (overrides: Partial<Message> = {}) =>
+    message({ status: "streaming", content: "", ...overrides });
+
+  it("仅隐藏已有活动运行中的空 streaming 智能体占位", () => {
+    expect(shouldHideEmptyStreamingPlaceholder(placeholder(), true)).toBe(
+      true,
+    );
+    expect(shouldHideEmptyStreamingPlaceholder(placeholder(), false)).toBe(
+      false,
+    );
+    expect(
+      shouldHideEmptyStreamingPlaceholder(placeholder({ content: "已有" }), true),
+    ).toBe(false);
+    expect(
+      shouldHideEmptyStreamingPlaceholder(
+        placeholder({ status: "final" }),
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      shouldHideEmptyStreamingPlaceholder(
+        placeholder({ status: "failed" }),
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      shouldHideEmptyStreamingPlaceholder(
+        placeholder({
+          attachments: [
+            {
+              id: 1,
+              name: "a.txt",
+              mimeType: "text/plain",
+              size: 1,
+              createdAt: 1,
+            },
+          ],
+        }),
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      shouldHideEmptyStreamingPlaceholder(
+        placeholder({ senderType: "user", senderAgentId: null }),
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      shouldHideEmptyStreamingPlaceholder(
+        placeholder({ senderType: "system", senderAgentId: null }),
+        true,
       ),
     ).toBe(false);
   });

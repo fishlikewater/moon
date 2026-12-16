@@ -5,7 +5,10 @@ import type {
   RunActivity,
   TimelineEntry,
 } from "@moon/shared";
-import { groupMessages } from "../../components/messageView";
+import {
+  groupMessages,
+  shouldHideEmptyStreamingPlaceholder,
+} from "../../components/messageView";
 import {
   planActivitySegments,
   type ActivityTimelineMessage,
@@ -51,6 +54,9 @@ export function formatDayLabel(at: number, now: number): string {
  *
  * - 日期行按 `message.createdAt` 的本地日插入；日期行后的首条消息强制不续接。
  * - `runId` 优先取消息持久化字段，历史流式占位才回退到 `runIdByMessageId`。
+ * - 所属运行已有非空活动时，空的 streaming 智能体占位在分组前过滤：不生成消息行
+ *   与日期行，也不进入活动分段锚点（由活动组承担运行态；无活动时才保留初始
+ *   「正在思考…」占位）。
  * - 活动按发生时间与消息交错：同一运行的活动以该运行消息为时间边界分段
  *   （同毫秒消息在前），每段插到最后一条 `at <= 段首活动 at` 的消息行之后；
  *   活动早于所有消息时位于行首之前。
@@ -62,7 +68,14 @@ export function projectChatTimeline(input: ProjectionInput): TimelineEntry[] {
     return [];
   }
 
-  const grouped = groupMessages(messages);
+  const visibleMessages = messages.filter((message) => {
+    const runId =
+      message.runId ?? input.runIdByMessageId?.[message.id] ?? null;
+    const hasActivities =
+      runId !== null && (input.activitiesByRun?.[runId]?.length ?? 0) > 0;
+    return !shouldHideEmptyStreamingPlaceholder(message, hasActivities);
+  });
+  const grouped = groupMessages(visibleMessages);
   const rows: TimelineEntry[] = [];
   const messagePoints: ActivityTimelineMessage[] = [];
   let previousDay: string | null = null;

@@ -266,6 +266,95 @@ describe("projectChatTimeline", () => {
     expect(rows).toEqual([]);
   });
 
+  it("已有活动时隐藏空 streaming 占位，活动不排在占位消息之后", () => {
+    const rows = projectChatTimeline({
+      messages: [
+        message(1, 1, DAY_ONE, {
+          senderType: "user",
+          senderAgentId: null,
+          runId: null,
+        }),
+        message(2, 2, DAY_ONE + MINUTE, {
+          status: "streaming",
+          content: "",
+          runId: 7,
+        }),
+      ],
+      activitiesByRun: { 7: [activity(7, 1, DAY_ONE + 2 * MINUTE)] },
+    });
+
+    expect(rows.map((row) => row.key)).toEqual([
+      "day:2026-12-01",
+      "msg:1",
+      "run:7:1",
+    ]);
+    expect(
+      rows.some((row) => row.kind === "message" && row.message.id === 2),
+    ).toBe(false);
+  });
+
+  it("仅剩空 streaming 占位且已有活动时只投影活动行，不生成孤立日期行", () => {
+    const rows = projectChatTimeline({
+      messages: [
+        message(1, 1, DAY_ONE, {
+          status: "streaming",
+          content: "",
+          runId: 7,
+        }),
+      ],
+      activitiesByRun: { 7: [activity(7, 1, DAY_ONE)] },
+    });
+
+    expect(rows.map((row) => row.key)).toEqual(["run:7:1"]);
+  });
+
+  it("无活动、已有正文或非 streaming 时不隐藏 streaming 消息", () => {
+    const placeholder = message(2, 2, DAY_ONE + MINUTE, {
+      status: "streaming",
+      content: "",
+      runId: 7,
+    });
+    const withContent = message(3, 3, DAY_ONE + 2 * MINUTE, {
+      status: "streaming",
+      content: "正在输出",
+      runId: 7,
+    });
+    const withoutActivities = projectChatTimeline({
+      messages: [placeholder],
+      activitiesByRun: { 7: [] },
+    });
+    expect(withoutActivities.map((row) => row.key)).toEqual([
+      "day:2026-12-01",
+      "msg:2",
+    ]);
+
+    const withActivities = projectChatTimeline({
+      messages: [placeholder, withContent],
+      activitiesByRun: { 7: [activity(7, 1, DAY_ONE + 3 * MINUTE)] },
+    });
+    expect(withActivities.map((row) => row.key)).toEqual([
+      "day:2026-12-01",
+      "msg:3",
+      "run:7:1",
+    ]);
+  });
+
+  it("空 streaming 占位通过 runIdByMessageId 归属到有活动的运行时同样隐藏", () => {
+    const rows = projectChatTimeline({
+      messages: [
+        message(2, 2, DAY_ONE, {
+          status: "streaming",
+          content: "",
+          runId: null,
+        }),
+      ],
+      runIdByMessageId: { 2: 7 },
+      activitiesByRun: { 7: [activity(7, 1, DAY_ONE)] },
+    });
+
+    expect(rows.map((row) => row.key)).toEqual(["run:7:1"]);
+  });
+
   it("空输入返回空数组；日期文案覆盖今天/昨天/更早", () => {
     expect(projectChatTimeline({ messages: [] })).toEqual([]);
 

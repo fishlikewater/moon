@@ -40,7 +40,7 @@ export interface RoomChatOptions {
   onResync?: () => void;
   /** 历史消息加载或重拉失败时上报，由页面决定错误条展示。 */
   onError?: (message: string) => void;
-  /** 是否收集 `run_activity`；默认关闭，房间页不因活动重渲染。 */
+  /** 是否收集 `run_activity` 并加载房间历史活动；默认关闭，房间页不因活动重渲染。 */
   collectActivities?: boolean;
   /**
    * 虚拟化列表：滚动停止后再判定贴底。
@@ -75,6 +75,17 @@ async function fetchRoomInteractions(roomId: number): Promise<{
   return { pending, orphaned };
 }
 
+/** 活动不是审计账本：历史活动拉取失败时降级为缺省快照，不阻断消息加载。 */
+async function fetchRoomActivities(
+  roomId: number,
+): Promise<RunActivity[] | undefined> {
+  try {
+    return await api.runs.activities(roomId);
+  } catch {
+    return undefined;
+  }
+}
+
 type QueuedEventAction = Extract<RoomChatAction, { kind: "event" }>;
 
 /** 帧调度：浏览器用 rAF，无 rAF 环境回退到 16ms 定时器。 */
@@ -107,7 +118,7 @@ export interface RoomChat {
   activeRuns: Record<number, ActiveRun>;
   runDurations: Record<number, number>;
   runIdByMessageId: Record<number, number>;
-  /** 运行 id → 本次连接收到的活动；历史运行没有活动。 */
+  /** 运行 id → 历史持久化与实时事件合并后的活动快照。 */
   activitiesByRun: Record<number, RunActivity[]>;
   announcement: string;
   unseenCount: number;
@@ -277,9 +288,16 @@ export function useRoomChat(
     if (roomId === null) {
       return;
     }
+    const wantsActivities = optionsRef.current.collectActivities === true;
     try {
-      const messages = await api.messages.list(roomId);
-      dispatchAction({ kind: "replace_history", messages });
+      const [messages, activities] = await Promise.all([
+        api.messages.list(roomId),
+        wantsActivities
+          ? fetchRoomActivities(roomId)
+          : Promise.resolve(undefined),
+      ]);
+      // 清理后的快照整体替换消息与活动，旧运行的活动随之清除。
+      dispatchAction({ kind: "replace_history", messages, activities });
     } catch (cause) {
       optionsRef.current.onError?.(errorMessage(cause));
     }
@@ -365,19 +383,30 @@ export function useRoomChat(
 
     let cancelled = false;
     void (async () => {
-      let messages: Message[] | null = null;
-      try {
-        messages = await api.messages.list(roomId);
-      } catch (cause) {
-        if (!cancelled) {
-          optionsRef.current.onError?.(errorMessage(cause));
-        }
-      }
+      const wantsActivities = optionsRef.current.collectActivities === true;
+      const [messagesResult, activities] = await Promise.all([
+        api.messages.list(roomId).then(
+          (value) => ({ ok: true as const, value }),
+          (cause: unknown) => ({ ok: false as const, cause }),
+        ),
+        wantsActivities
+          ? fetchRoomActivities(roomId)
+          : Promise.resolve(undefined),
+      ]);
       if (cancelled) {
         return;
       }
+      if (!messagesResult.ok) {
+        optionsRef.current.onError?.(errorMessage(messagesResult.cause));
+      }
+      const messages = messagesResult.ok ? messagesResult.value : null;
       // 拉取失败也要派发：页面级重拉不依赖消息请求是否成功。
-      dispatchAction({ kind: "resync", messages, now: Date.now() });
+      dispatchAction({
+        kind: "resync",
+        messages,
+        now: Date.now(),
+        activities,
+      });
 
       // 重同步以服务端交互表为准：WS 断线期间的结果事件已无法补发。
       try {
@@ -422,12 +451,18 @@ export function useRoomChat(
     setHistoryLoading(true);
     void (async () => {
       try {
-        const history = await api.messages.list(roomId);
+        const wantsActivities = optionsRef.current.collectActivities === true;
+        const [history, activities] = await Promise.all([
+          api.messages.list(roomId),
+          wantsActivities
+            ? fetchRoomActivities(roomId)
+            : Promise.resolve(undefined),
+        ]);
         if (cancelled) {
           return;
         }
-        // 历史快照与已到达的实时消息合并，避免覆盖流式增量/终态。
-        dispatchAction({ kind: "history", messages: history });
+        // 历史快照与已到达的实时消息/活动合并，避免覆盖流式增量与实时事件。
+        dispatchAction({ kind: "history", messages: history, activities });
       } catch (cause) {
         if (!cancelled) {
           optionsRef.current.onError?.(errorMessage(cause));

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { Message } from "@moon/shared";
+import type { Message, RunActivity } from "@moon/shared";
 import {
   filterMessages,
   groupMessages,
+  shouldHideEmptyStreamingPlaceholder,
   type MessageFilter,
 } from "../components/messageView";
 import { mainlineMessages as toMainline } from "../features/room/threadView";
@@ -14,6 +15,10 @@ export interface UseRoomMessageViewOptions {
   agentNameById: Map<number, string>;
   activeRuns: Record<number, ActiveRun>;
   runningCount: number;
+  /** 运行 id → 历史持久化与实时合并后的活动，用于隐藏已有活动的空流式占位。 */
+  activitiesByRun: Readonly<Record<number, readonly RunActivity[]>>;
+  /** 消息 id → 运行 id；历史流式占位运行字段为空时回退。 */
+  runIdByMessageId: Readonly<Record<number, number>>;
   /** 来自 useRoomChat：筛选变化后回到最新。 */
   resetStick: () => void;
 }
@@ -25,6 +30,8 @@ export function useRoomMessageView({
   agentNameById,
   activeRuns,
   runningCount,
+  activitiesByRun,
+  runIdByMessageId,
   resetStick,
 }: UseRoomMessageViewOptions) {
   const [messageFilter, setMessageFilter] = useState<MessageFilter>("all");
@@ -95,8 +102,20 @@ export function useRoomMessageView({
       filterMessages(mainlineMessages, messageFilter, {
         moderatorId,
         agentId: agentFilter,
+      }).filter((message) => {
+        const runId = message.runId ?? runIdByMessageId[message.id] ?? null;
+        const hasActivities =
+          runId !== null && (activitiesByRun[runId]?.length ?? 0) > 0;
+        return !shouldHideEmptyStreamingPlaceholder(message, hasActivities);
       }),
-    [mainlineMessages, messageFilter, agentFilter, moderatorId],
+    [
+      mainlineMessages,
+      messageFilter,
+      agentFilter,
+      moderatorId,
+      activitiesByRun,
+      runIdByMessageId,
+    ],
   );
   const groupedMessages = useMemo(
     () => groupMessages(visibleMessages),

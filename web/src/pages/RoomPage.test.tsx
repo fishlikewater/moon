@@ -1541,4 +1541,51 @@ describe("RoomPage 运行活动组", () => {
     expect(head.textContent).toContain("已执行");
     expect(head.textContent).toContain("ls");
   });
+
+  it("该运行已有活动时不渲染空 streaming 占位，活动组直接展示步骤", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    pageEnv.chat.messages.push({
+      id: 100,
+      roomId: 1,
+      seq: 100,
+      senderType: "agent",
+      senderAgentId: 2,
+      status: "streaming",
+      kind: "reply",
+      runId: 41,
+      content: "",
+      taskId: null,
+      createdAt: 5,
+    });
+    pageEnv.chat.activitiesByRun = {
+      41: [
+        {
+          runId: 41,
+          seq: 1,
+          kind: "tool",
+          title: "调用 shell",
+          detail: "ls",
+          toolCallId: "t1",
+          toolName: "shell",
+          input: '{"command":"ls"}',
+          at: 10,
+        },
+      ],
+    };
+
+    render(<RoomPage />);
+
+    expect(
+      await screen.findByRole("region", { name: "运行活动" }),
+    ).toBeTruthy();
+    expect(document.getElementById("message-100")).toBeNull();
+    expect(screen.queryByText("正在思考…")).toBeNull();
+  });
 });
