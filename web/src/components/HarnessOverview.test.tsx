@@ -52,7 +52,6 @@ const readyCapabilities: HarnessCapabilityList = {
       }),
     },
     { kind: "codex", capabilities: capabilities({ nativeSystemPrompt: true }) },
-    { kind: "kimi-code", capabilities: capabilities() },
     {
       kind: "acp",
       capabilities: capabilities({ interactiveApproval: true }),
@@ -65,19 +64,10 @@ const readyCapabilities: HarnessCapabilityList = {
 const states: Record<string, HarnessCatalogState> = {
   zcode: { status: "ready", catalog: readyCatalog },
   codex: { status: "error", message: "offline" },
-  "kimi-code": {
-    status: "ready",
-    catalog: {
-      harness: "kimi-code",
-      available: false,
-      models: [],
-      message: "未找到 Kimi Code 配置",
-    },
-  },
 };
 
 describe("HarnessOverview", () => {
-  it("渲染五种内置 harness、状态徽标、能力声明与目录说明", () => {
+  it("渲染已实现的内置 harness、状态徽标、能力声明与目录说明", () => {
     const html = renderToStaticMarkup(
       <HarnessOverview
         acpCount={2}
@@ -89,11 +79,11 @@ describe("HarnessOverview", () => {
     expect(html).toContain("内置 harness");
     expect(html).toContain("ZCode");
     expect(html).toContain("Codex");
-    expect(html).toContain("Kimi Code");
+    expect(html).not.toContain("Kimi Code");
     expect(html).toContain("ACP");
     expect(html).toContain("Fake");
     expect(html).toContain("可运行");
-    expect(html).toContain("占位");
+    expect(html).not.toContain("占位");
     expect(html).toContain("仅测试");
     // 能力标签来自声明，而不是 harnessCatalog 的静态数组。
     expect(html).toContain("恢复会话");
@@ -104,7 +94,6 @@ describe("HarnessOverview", () => {
     expect(html).not.toContain("流式回复");
     expect(html).toContain("模型目录可用：2 个模型");
     expect(html).toContain("模型目录读取失败：offline");
-    expect(html).toContain("模型目录不可用：未找到 Kimi Code 配置");
     expect(html).toContain("注册表 2 个 agent");
     expect(html).toContain("不使用模型");
   });

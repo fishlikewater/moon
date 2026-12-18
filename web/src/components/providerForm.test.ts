@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { ApiProvider } from "@moon/shared";
 import {
+  contextWindowHint,
+  contextWindowPresetValue,
   isModelRowEmpty,
   parseCommaList,
   providerFormFromItem,
@@ -111,11 +113,61 @@ describe("validateProviderForm", () => {
     });
     expect(validateProviderForm(form)).toEqual([]);
   });
+
+  it("上下文大小支持 K/M 单位、保留精确值并按整数序列化", () => {
+    const form = providerFormFromItem(null);
+    form.name = "Provider";
+    form.baseUrl = "https://api.example.com";
+    form.models = [
+      { id: "m1", name: "", contextWindowText: "128K", reasoningText: "", inputTypes: [] },
+      { id: "m2", name: "", contextWindowText: "1.5M", reasoningText: "", inputTypes: [] },
+      { id: "m3", name: "", contextWindowText: "65536", reasoningText: "", inputTypes: [] },
+    ];
+    expect(validateProviderForm(form)).toEqual([]);
+    expect(serializeProviderForm(form).models.map((model) => model.contextWindow)).toEqual([
+      128_000,
+      1_500_000,
+      65_536,
+    ]);
+
+    for (const raw of ["1.5", "1G", "128 K K", "-1K", "1.2345K"]) {
+      form.models = [
+        { id: "m1", name: "", contextWindowText: raw, reasoningText: "", inputTypes: [] },
+      ];
+      expect(validateProviderForm(form).some((error) => error.includes("上下文大小"))).toBe(true);
+    }
+  });
+
+  it("编辑回显可用 K/M 无损表示容量", () => {
+    const form = providerFormFromItem({
+      ...ITEM,
+      models: [{ ...ITEM.models[0], contextWindow: 128_000 }],
+    });
+    expect(form.models[0].contextWindowText).toBe("128K");
+    expect(serializeProviderForm(form).models[0].contextWindow).toBe(128_000);
+  });
 });
 
 describe("parseCommaList", () => {
   it("支持中英文逗号并剔除空项", () => {
     expect(parseCommaList("a, b，c ,, d")).toEqual(["a", "b", "c", "d"]);
     expect(parseCommaList("")).toEqual([]);
+  });
+});
+
+describe("上下文预设回显与换算提示", () => {
+  it("识别预设、换算写法与自定义值", () => {
+    expect(contextWindowPresetValue("128K")).toBe("128000");
+    expect(contextWindowPresetValue("1m")).toBe("1000000");
+    expect(contextWindowPresetValue("65536")).toBe("");
+    expect(contextWindowPresetValue("")).toBe("");
+  });
+
+  it("合法正数显示精确 tokens，非法值不显示提示", () => {
+    expect(contextWindowHint("128K")).toBe("等于 128,000 tokens");
+    expect(contextWindowHint("1.5M")).toBe("等于 1,500,000 tokens");
+    expect(contextWindowHint("0")).toBeNull();
+    expect(contextWindowHint("abc")).toBeNull();
+    expect(contextWindowHint("")).toBeNull();
   });
 });

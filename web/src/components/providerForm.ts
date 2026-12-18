@@ -8,6 +8,12 @@ import type {
   ProviderModel,
   ProviderProtocol,
 } from "@moon/shared";
+import {
+  CONTEXT_WINDOW_PRESETS,
+  formatExactCapacity,
+  matchingPreset,
+  parseCapacity,
+} from "../capacityUnits";
 
 /** 协议下拉候选（web 本地常量；shared 只出类型）。 */
 export const PROVIDER_PROTOCOL_OPTIONS: { value: ProviderProtocol; label: string }[] = [
@@ -70,7 +76,10 @@ export function providerFormFromItem(item: ApiProvider | null): ProviderFormStat
   const models = item.models.map((model) => ({
     id: model.id,
     name: model.name,
-    contextWindowText: model.contextWindow === null ? "" : String(model.contextWindow),
+    contextWindowText:
+      model.contextWindow === null
+        ? ""
+        : formatExactCapacity(model.contextWindow, "tokens"),
     reasoningText: model.reasoningLevels.join(", "),
     inputTypes: [...model.inputTypes],
   }));
@@ -91,6 +100,18 @@ export function parseCommaList(text: string): string[] {
     .split(/[,，]/)
     .map((part) => part.trim())
     .filter((part) => part !== "");
+}
+
+export function contextWindowPresetValue(raw: string): string {
+  const preset = matchingPreset(raw, CONTEXT_WINDOW_PRESETS, "tokens");
+  return preset === null ? "" : String(preset);
+}
+
+export function contextWindowHint(raw: string): string | null {
+  const parsed = parseCapacity(raw, "tokens");
+  return parsed !== null && parsed > 0
+    ? `等于 ${parsed.toLocaleString("en-US")} tokens`
+    : null;
 }
 
 /** 行是否有任何输入：全空行在序列化时剔除。 */
@@ -132,8 +153,8 @@ export function validateProviderForm(form: ProviderFormState): string[] {
       seenIds.add(id);
     }
     if (row.contextWindowText.trim() !== "") {
-      const parsed = Number(row.contextWindowText.trim());
-      if (!Number.isInteger(parsed) || parsed <= 0) {
+      const parsed = parseCapacity(row.contextWindowText, "tokens");
+      if (parsed === null || parsed <= 0) {
         errors.push(`${label}的上下文大小必须是正整数`);
       }
     }
@@ -160,7 +181,8 @@ export function serializeProviderForm(form: ProviderFormState): {
     models.push({
       id,
       name: row.name.trim() === "" ? id : row.name.trim(),
-      contextWindow: windowText === "" ? null : Number(windowText),
+      contextWindow:
+        windowText === "" ? null : parseCapacity(windowText, "tokens"),
       reasoningLevels: parseCommaList(row.reasoningText),
       inputTypes: [...row.inputTypes],
     });

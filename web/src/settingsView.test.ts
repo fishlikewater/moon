@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   binarySourceLabel,
   binaryStatus,
-  formatBytes,
   parseSettingsDraft,
   settingsToDraft,
   SETTINGS_LIMITS,
@@ -99,6 +98,77 @@ describe("parseSettingsDraft", () => {
       contextBudgetChars: "1000001",
     });
     expect(over.ok).toBe(false);
+  });
+
+  it("上下文预算与单个附件接受 K/M 单位并换算为整数", () => {
+    const result = parseSettingsDraft({
+      ...VALID,
+      contextBudgetChars: "64K",
+      attachmentMaxFileBytes: "25M",
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.settings.contextBudgetChars).toBe(64_000);
+      expect(result.settings.attachmentMaxFileBytes).toBe(26_214_400);
+    }
+    const boundaries = parseSettingsDraft({
+      ...VALID,
+      contextBudgetChars: "1m",
+      attachmentMaxFileBytes: "100M",
+    });
+    expect(boundaries.ok).toBe(true);
+    if (boundaries.ok) {
+      expect(boundaries.settings.contextBudgetChars).toBe(1_000_000);
+      expect(boundaries.settings.attachmentMaxFileBytes).toBe(104_857_600);
+    }
+  });
+
+  it("K/M 换算后越界、非整数或格式错误时拒绝", () => {
+    for (const [key, value] of [
+      ["contextBudgetChars", "1.9K"],
+      ["contextBudgetChars", "1.5M"],
+      ["contextBudgetChars", "64KB"],
+      ["contextBudgetChars", "-1K"],
+      ["attachmentMaxFileBytes", "1K"],
+      ["attachmentMaxFileBytes", "101M"],
+      ["attachmentMaxFileBytes", "1.2M"],
+      ["attachmentMaxFileBytes", "25MB"],
+    ] as const) {
+      const result = parseSettingsDraft({ ...VALID, [key]: value });
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.errors[key]).toBeTypeOf("string");
+      }
+    }
+  });
+
+  it("草稿回显用无损 K/M 写法且往返不丢值", () => {
+    const draft = settingsToDraft({
+      defaultRoomPermissionMode: "auto",
+      defaultRoomDiscussionRounds: 5,
+      contextCompressionEnabled: true,
+      contextBudgetChars: 24_000,
+      attachmentMaxFileBytes: 26_214_400,
+      attachmentMaxFilesPerMessage: 10,
+      runTimeoutSecs: 1_800,
+      zcodeBinPath: "",
+      codexBinPath: "",
+      remoteAccessEnabled: false,
+      remoteAccessPort: 8_443,
+      suggestNextPromptEnabled: false,
+      suggestNextPromptProviderId: 0,
+      suggestNextPromptModelId: "",
+      notifyRunFinished: true,
+      notifyRunFailed: true,
+      notifyNeedsYou: true,
+      notifyDesktopEnabled: true,
+      autoResumeTasks: true,
+    });
+    expect(draft.contextBudgetChars).toBe("24K");
+    expect(draft.attachmentMaxFileBytes).toBe("25M");
+    const parsed = parseSettingsDraft(draft);
+    expect(parsed.ok && parsed.settings.contextBudgetChars).toBe(24_000);
+    expect(parsed.ok && parsed.settings.attachmentMaxFileBytes).toBe(26_214_400);
   });
 
   it("运行时长接受 0 与合法区间，拒绝越界", () => {
@@ -304,14 +374,5 @@ describe("binaryStatus", () => {
         searched: [],
       }),
     ).toEqual({ label: "路径不存在", tone: "warn" });
-  });
-});
-
-describe("formatBytes", () => {
-  it("格式化常见字节数", () => {
-    expect(formatBytes(0)).toBe("0 B");
-    expect(formatBytes(1023)).toBe("1023 B");
-    expect(formatBytes(1024)).toBe("1.0 KiB");
-    expect(formatBytes(26_214_400)).toBe("25 MiB");
   });
 });

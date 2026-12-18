@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ApiProvider, ProviderProtocol } from "@moon/shared";
 import { api, errorMessage } from "../api/client";
 import { ApiProviderFormModal } from "./ApiProviderFormModal";
+import { formatCompactNumber } from "../capacityUnits";
 
 interface ApiProviderRegistryProps {
   /** 列表变化时回传最新条目（供 agent 表单联动消费）。 */
@@ -153,7 +154,7 @@ export function ApiProviderRegistry({ onChanged }: ApiProviderRegistryProps) {
                           const window =
                             model.contextWindow === null
                               ? ""
-                              : ` · ${model.contextWindow} tokens`;
+                              : ` · ${formatCompactNumber(model.contextWindow)} tokens`;
                           return `${model.name}${window}`;
                         })
                         .join("；")}

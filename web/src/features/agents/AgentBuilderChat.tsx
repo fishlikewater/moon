@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { formatCompactNumber } from "../../capacityUnits";
 import {
   builderRunStatusLabel,
   builderRunSummary,
@@ -101,12 +102,11 @@ export function AgentBuilderChat({
                             "—"}
                         </dd>
                       </div>
-                      {formatBuilderCount(message.run.tokenCount) !==
-                        null && (
+                      {message.run.tokenCount !== null && Number.isFinite(message.run.tokenCount) && (
                         <div>
                           <dt>Token</dt>
-                          <dd>
-                            {formatBuilderCount(message.run.tokenCount)}
+                          <dd title={message.run.tokenCount.toLocaleString("en-US")}>
+                            {formatCompactNumber(message.run.tokenCount)}
                           </dd>
                         </div>
                       )}

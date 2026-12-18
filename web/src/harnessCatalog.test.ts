@@ -1,13 +1,14 @@
-import type { HarnessKind, HarnessModelCatalog } from "@moon/shared";
+import type { HarnessModelCatalog } from "@moon/shared";
 import { describe, expect, it } from "vitest";
 import {
   BUILTIN_HARNESSES,
   HARNESS_STATUS_LABELS,
   catalogStatusText,
+  type BuiltinHarnessKind,
   type BuiltinHarnessInfo,
 } from "./harnessCatalog";
 
-function harness(kind: HarnessKind): BuiltinHarnessInfo {
+function harness(kind: BuiltinHarnessKind): BuiltinHarnessInfo {
   const found = BUILTIN_HARNESSES.find((item) => item.kind === kind);
   if (found === undefined) {
     throw new Error(`缺少 harness 元数据：${kind}`);
@@ -16,7 +17,7 @@ function harness(kind: HarnessKind): BuiltinHarnessInfo {
 }
 
 function catalog(
-  harnessKind: HarnessKind,
+  harnessKind: BuiltinHarnessKind,
   overrides: Partial<HarnessModelCatalog> = {},
 ): HarnessModelCatalog {
   return {
@@ -29,11 +30,10 @@ function catalog(
 }
 
 describe("内置 harness 元数据", () => {
-  it("覆盖全部 HarnessKind 且标签唯一", () => {
+  it("只展示已实现的内置 harness，标签唯一且不含 Kimi 占位", () => {
     expect(BUILTIN_HARNESSES.map((item) => item.kind)).toEqual([
       "zcode",
       "codex",
-      "kimi-code",
       "acp",
       "fake",
     ]);
@@ -43,7 +43,6 @@ describe("内置 harness 元数据", () => {
     expect(BUILTIN_HARNESSES.map((item) => item.status)).toEqual([
       "runnable",
       "runnable",
-      "placeholder",
       "runnable",
       "test-only",
     ]);
@@ -51,8 +50,8 @@ describe("内置 harness 元数据", () => {
 
   it("状态都有可读标签", () => {
     expect(HARNESS_STATUS_LABELS.runnable).toBe("可运行");
-    expect(HARNESS_STATUS_LABELS.placeholder).toBe("占位");
     expect(HARNESS_STATUS_LABELS["test-only"]).toBe("仅测试");
+    expect(Object.keys(HARNESS_STATUS_LABELS)).not.toContain("placeholder");
   });
 });
 

@@ -1,4 +1,5 @@
 import type { AgentBuilderRunInfo } from "@moon/shared";
+import { formatCompactNumber } from "../capacityUnits";
 
 /** 运行状态标签；当前后端只返回 completed，其余按失败兜底。 */
 export function builderRunStatusLabel(status: string): string {
@@ -24,7 +25,6 @@ export function formatBuilderCount(value: number | null): string | null {
   return value.toLocaleString("en-US");
 }
 
-/** 摘要行：已完成 · 模型 · 12.3 秒 · 1,234 tokens；缺失字段直接省略。 */
 export function builderRunSummary(run: AgentBuilderRunInfo): string {
   const parts = [builderRunStatusLabel(run.status)];
   if (run.model !== null && run.model !== "") {
@@ -34,9 +34,8 @@ export function builderRunSummary(run: AgentBuilderRunInfo): string {
   if (duration !== null) {
     parts.push(duration);
   }
-  const tokens = formatBuilderCount(run.tokenCount);
-  if (tokens !== null) {
-    parts.push(`${tokens} tokens`);
+  if (run.tokenCount !== null && Number.isFinite(run.tokenCount)) {
+    parts.push(`${formatCompactNumber(run.tokenCount)} tokens`);
   }
   return parts.join(" · ");
 }

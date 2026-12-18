@@ -193,11 +193,12 @@ describe("AgentBuilderPage 聊天区", () => {
     fireEvent.click(screen.getByRole("button", { name: SUGGESTIONS[0] }));
 
     const summary = await screen.findByText(
-      "已完成 · zcode-model · 1.5 秒 · 1,234 tokens",
+      "已完成 · zcode-model · 1.5 秒 · 1.23K tokens",
     );
     const run = summary.closest("details");
     expect(run).not.toBeNull();
     const scope = within(run as HTMLElement);
+    expect(scope.getByText("1.23K").title).toBe("1,234");
     expect(scope.getByText("状态").nextElementSibling?.textContent).toBe(
       "已完成",
     );

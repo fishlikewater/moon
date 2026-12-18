@@ -109,7 +109,7 @@ describe("UsagePage 纯函数", () => {
     expect(formatCost(150)).toBe("$0.00015");
     expect(formatCost(150_000)).toBe("$0.15");
     expect(formatCost(1_000_000)).toBe("$1");
-    expect(formatTokens(1234567)).toBe("1,234,567");
+    expect(formatTokens(1234567)).toBe("1.23M");
   });
 
   it("解析美元输入为 micros", () => {
@@ -133,7 +133,9 @@ describe("UsagePage 聚合展示", () => {
     renderPage();
 
     await screen.findByText("总 token");
-    expect(screen.getAllByText("1,000").length).toBeGreaterThan(0);
+    const tokenCounts = screen.getAllByText("1K");
+    expect(tokenCounts).toHaveLength(5);
+    expect(tokenCounts.every((element) => element.title === "1,000")).toBe(true);
     expect(screen.getAllByText("$0.15").length).toBeGreaterThan(0);
     screen.getByText(/没有单价快照/);
     screen.getByText("用量成员");

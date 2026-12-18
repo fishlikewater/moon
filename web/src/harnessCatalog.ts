@@ -7,12 +7,14 @@
  */
 import type { HarnessKind, HarnessModelCatalog } from "@moon/shared";
 
-export type BuiltinHarnessStatus = "runnable" | "placeholder" | "test-only";
+export type BuiltinHarnessKind = Exclude<HarnessKind, "kimi-code">;
+
+export type BuiltinHarnessStatus = "runnable" | "test-only";
 
 export type HarnessModelSource = "local-config" | "acp-registry" | "none";
 
 export interface BuiltinHarnessInfo {
-  kind: HarnessKind;
+  kind: BuiltinHarnessKind;
   label: string;
   status: BuiltinHarnessStatus;
   /** 运行方式的一句话说明。 */
@@ -22,15 +24,14 @@ export interface BuiltinHarnessInfo {
 }
 
 /** 保持页面展示顺序；新增 harness 时由下面的 Record 强制补齐元数据。 */
-const HARNESS_ORDER: readonly HarnessKind[] = [
+const HARNESS_ORDER: readonly BuiltinHarnessKind[] = [
   "zcode",
   "codex",
-  "kimi-code",
   "acp",
   "fake",
 ];
 
-const HARNESS_INFO: Record<HarnessKind, Omit<BuiltinHarnessInfo, "kind">> = {
+const HARNESS_INFO: Record<BuiltinHarnessKind, Omit<BuiltinHarnessInfo, "kind">> = {
   zcode: {
     label: "ZCode",
     status: "runnable",
@@ -41,12 +42,6 @@ const HARNESS_INFO: Record<HarnessKind, Omit<BuiltinHarnessInfo, "kind">> = {
     label: "Codex",
     status: "runnable",
     transport: "codex exec / resume",
-    modelSource: "local-config",
-  },
-  "kimi-code": {
-    label: "Kimi Code",
-    status: "placeholder",
-    transport: "运行适配器未实现",
     modelSource: "local-config",
   },
   acp: {
@@ -74,12 +69,10 @@ export const BUILTIN_HARNESSES: readonly BuiltinHarnessInfo[] = HARNESS_ORDER.ma
 export const CATALOG_READABLE_KINDS = [
   "zcode",
   "codex",
-  "kimi-code",
 ] as const satisfies readonly HarnessKind[];
 
 export const HARNESS_STATUS_LABELS: Record<BuiltinHarnessStatus, string> = {
   runnable: "可运行",
-  placeholder: "占位",
   "test-only": "仅测试",
 };
 

@@ -3,6 +3,12 @@ import { createPortal } from "react-dom";
 import type { ApiProvider } from "@moon/shared";
 import { api, errorMessage } from "../api/client";
 import {
+  CONTEXT_WINDOW_PRESETS,
+  formatExactCapacity,
+} from "../capacityUnits";
+import {
+  contextWindowHint,
+  contextWindowPresetValue,
   emptyModelRow,
   PROVIDER_MODEL_INPUT_TYPES,
   PROVIDER_PROTOCOL_OPTIONS,
@@ -282,8 +288,9 @@ export function ApiProviderFormModal({
           <fieldset className="provider-models">
             <legend className="field-label">模型与高级属性</legend>
             <p className="field-hint">
-              上下文大小单位为 tokens；思考等级用逗号分隔（如 standard,
-              deep）；输入类型决定该模型可接收的内容形态。
+              上下文大小支持整数或 K/M 单位（1K = 1,000 tokens，1M = 1,000,000 tokens），
+              也可选择常用预设；思考等级用逗号分隔（如 standard, deep）；
+              输入类型决定该模型可接收的内容形态。
             </p>
             {form.models.map((row, index) => (
               <div className="provider-model-row" key={index}>
@@ -310,20 +317,47 @@ export function ApiProviderFormModal({
                       aria-label={`模型 ${index + 1} 显示名`}
                     />
                   </label>
-                  <label className="field">
+                  <div className="field">
                     <span className="field-label">上下文大小</span>
-                    <input
-                      inputMode="numeric"
-                      value={row.contextWindowText}
-                      onChange={(event) =>
-                        patchModelRow(index, {
-                          contextWindowText: event.target.value,
-                        })
-                      }
-                      placeholder="65536"
-                      aria-label={`模型 ${index + 1} 上下文大小`}
-                    />
-                  </label>
+                    <div className="capacity-controls">
+                      <input
+                        value={row.contextWindowText}
+                        onChange={(event) =>
+                          patchModelRow(index, {
+                            contextWindowText: event.target.value,
+                          })
+                        }
+                        placeholder="128K 或 1M"
+                        spellCheck={false}
+                        autoComplete="off"
+                        aria-label={`模型 ${index + 1} 上下文大小`}
+                      />
+                      <select
+                        value={contextWindowPresetValue(row.contextWindowText)}
+                        onChange={(event) => {
+                          const next = Number(event.target.value);
+                          if (Number.isSafeInteger(next) && next > 0) {
+                            patchModelRow(index, {
+                              contextWindowText: formatExactCapacity(next, "tokens"),
+                            });
+                          }
+                        }}
+                        aria-label={`模型 ${index + 1} 上下文大小预设`}
+                      >
+                        <option value="">自定义</option>
+                        {CONTEXT_WINDOW_PRESETS.map((preset) => (
+                          <option key={preset} value={preset}>
+                            {formatExactCapacity(preset, "tokens")}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    {contextWindowHint(row.contextWindowText) !== null && (
+                      <span className="field-hint">
+                        {contextWindowHint(row.contextWindowText)}
+                      </span>
+                    )}
+                  </div>
                   <label className="field">
                     <span className="field-label">思考等级（逗号分隔）</span>
                     <input

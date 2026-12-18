@@ -6,6 +6,7 @@ import type {
   UsageSummary,
 } from "@moon/shared";
 import { api, errorMessage } from "../api/client";
+import { formatCompactNumber } from "../capacityUnits";
 import { EmptyState } from "../components/layout/EmptyState";
 import { ListSkeleton } from "../components/layout/ListSkeleton";
 import { PageHeader } from "../components/layout/PageHeader";
@@ -52,9 +53,7 @@ export function formatCost(micros: number): string {
   return `$${text}`;
 }
 
-export function formatTokens(tokens: number): string {
-  return new Intl.NumberFormat("en-US").format(tokens);
-}
+export const formatTokens = formatCompactNumber;
 
 function GroupTable({ title, groups }: { title: string; groups: UsageGroup[] }) {
   return (
@@ -78,7 +77,7 @@ function GroupTable({ title, groups }: { title: string; groups: UsageGroup[] }) 
               <tr key={group.key || "unknown"}>
                 <td>{group.label}</td>
                 <td>{group.runs}</td>
-                <td>{formatTokens(group.tokens)}</td>
+                <td title={group.tokens.toLocaleString("en-US")}>{formatTokens(group.tokens)}</td>
                 <td>{formatCost(group.costMicros)}</td>
                 <td>{group.unpricedRuns}</td>
               </tr>
@@ -111,7 +110,7 @@ function DayTable({ days }: { days: UsageDay[] }) {
               <tr key={day.day}>
                 <td>{day.day}</td>
                 <td>{day.runs}</td>
-                <td>{formatTokens(day.tokens)}</td>
+                <td title={day.tokens.toLocaleString("en-US")}>{formatTokens(day.tokens)}</td>
                 <td>{formatCost(day.costMicros)}</td>
               </tr>
             ))}
@@ -264,7 +263,7 @@ export default function UsagePage() {
             </div>
             <div className="usage-stat">
               <span>总 token</span>
-              <strong>{formatTokens(totals?.tokens ?? 0)}</strong>
+              <strong title={totals?.tokens.toLocaleString("en-US")}>{formatTokens(totals?.tokens ?? 0)}</strong>
             </div>
             <div className="usage-stat">
               <span>估算成本</span>

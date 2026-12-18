@@ -1,7 +1,7 @@
 //! codex 无头适配器。
 //!
 //! CLI 事实（本机 codex-cli 0.130.0-alpha.5 实测）：
-//! - 可执行文件在 `%LOCALAPPDATA%\OpenAI\Codex\bin\codex.exe`；
+//! - Windows 桌面版在 `%LOCALAPPDATA%\OpenAI\Codex\bin` 或其哈希子目录内提供 `codex.exe`；
 //! - `codex exec <prompt> --json`，续接用 `codex exec resume <SESSION_ID> <prompt> --json`；
 //! - prompt 传 `-` 时从 stdin 读取，长度不受 Windows 命令行上限约束；
 //! - stdout 为 NDJSON：`thread.started` 给出会话 ID，`item.*` 携带工具/推理/最终消息，
@@ -53,7 +53,11 @@ const CODEX_PATH_NAMES: &[&str] = &["codex"];
 pub fn locate_codex_program(configured_bin: Option<&str>) -> super::locate::LocatedProgram {
     let explicit = normalize_bin(configured_bin)
         .or_else(|| normalize_bin(std::env::var("MOON_CODEX_BIN").ok().as_deref()));
-    let vendor_defaults = codex_vendor_defaults();
+    let vendor_defaults = if explicit.is_none() {
+        codex_vendor_defaults()
+    } else {
+        Vec::new()
+    };
     super::locate::locate_program(&super::locate::LocateRequest {
         explicit: explicit.as_deref(),
         protocol: None,
@@ -82,12 +86,12 @@ fn codex_vendor_candidates(
     {
         let _ = home;
         if let Some(base) = local_app_data {
-            candidates.push(
-                base.join("OpenAI")
-                    .join("Codex")
-                    .join("bin")
-                    .join("codex.exe"),
-            );
+            let bin = base.join("OpenAI").join("Codex").join("bin");
+            let flat = bin.join("codex.exe");
+            candidates.push(flat.clone());
+            if !flat.is_file() {
+                candidates.extend(windows_desktop_codex(&bin));
+            }
         }
     }
     #[cfg(not(windows))]
@@ -111,6 +115,31 @@ fn codex_vendor_candidates(
         candidates.push(PathBuf::from("/Applications/Codex.app/Contents/MacOS/codex"));
     }
     candidates
+}
+
+#[cfg(windows)]
+fn windows_desktop_codex(bin: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(bin)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let hash = name.to_str()?;
+            if hash.len() != 16 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return None;
+            }
+            if !entry.file_type().ok()?.is_dir() {
+                return None;
+            }
+            let executable = entry.path().join("codex.exe");
+            let metadata = executable.symlink_metadata().ok()?;
+            if !metadata.is_file() || metadata.len() == 0 {
+                return None;
+            }
+            Some((metadata.modified().ok()?, executable))
+        })
+        .max()
+        .map(|(_, executable)| executable)
 }
 
 /// 解析 codex 可执行文件（脚本时自动选择 node 作为 runner）。
@@ -919,6 +948,54 @@ mod tests {
 
     fn normalized(path: &Path) -> String {
         path.to_string_lossy().replace('\\', "/")
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_codex_detects_desktop_updates_without_path() {
+        use crate::adapters::locate::{locate_program, LocateRequest, LocateSource};
+        use std::fs;
+
+        let local = tempfile::tempdir().unwrap();
+        let bin = local.path().join(r"OpenAI\Codex\bin");
+        let detect = || {
+            locate_program(&LocateRequest {
+                vendor_defaults: &codex_vendor_candidates(None, Some(local.path())),
+                ..Default::default()
+            })
+        };
+        let stale = bin.join("fedcba9876543210");
+        fs::create_dir_all(&stale).unwrap();
+        fs::write(stale.join("rg.exe"), []).unwrap();
+        fs::create_dir(bin.join("other")).unwrap();
+        fs::write(bin.join(r"other\codex.exe"), b"other").unwrap();
+        assert_eq!(detect().source, LocateSource::Fallback);
+
+        let active = bin.join("0123456789abcdef");
+        fs::create_dir(&active).unwrap();
+        let executable = active.join("codex.exe");
+        fs::write(&executable, []).unwrap();
+        assert_eq!(detect().source, LocateSource::Fallback);
+        fs::write(&executable, b"active").unwrap();
+        let found = detect();
+        assert_eq!(found.source, LocateSource::VendorDefault);
+        assert_eq!(Path::new(&found.program), executable);
+
+        let older = stale.join("codex.exe");
+        fs::write(&older, b"old").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&older)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH)
+            .unwrap();
+        assert_eq!(Path::new(&detect().program), executable);
+        fs::remove_file(&executable).unwrap();
+        assert_eq!(Path::new(&detect().program), older);
+
+        let flat = bin.join("codex.exe");
+        fs::write(&flat, b"flat").unwrap();
+        assert_eq!(Path::new(&detect().program), flat);
     }
 
     #[test]

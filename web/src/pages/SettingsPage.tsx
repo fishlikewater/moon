@@ -13,18 +13,25 @@ import type {
 } from "@moon/shared";
 import { api, errorMessage } from "../api/client";
 import { BinaryStatusRow } from "../components/BinaryStatusRow";
+import { formatFileSize } from "../components/attachmentView";
 import { ListSkeleton } from "../components/layout/ListSkeleton";
 import { PageHeader } from "../components/layout/PageHeader";
 import RemoteAccessPanel from "../components/RemoteAccessPanel";
 import UpdatePanel from "../components/UpdatePanel";
 import {
-  formatBytes,
   parseSettingsDraft,
   settingsToDraft,
   SETTINGS_LIMITS,
   type SettingsDraft,
   type SettingsDraftErrors,
 } from "../settingsView";
+import {
+  CONTEXT_BUDGET_PRESETS,
+  formatCompactNumber,
+  formatExactCapacity,
+  matchingPreset,
+  parseCapacity,
+} from "../capacityUnits";
 import {
   SETTINGS_SECTIONS,
   searchSettings,
@@ -388,6 +395,20 @@ export default function SettingsPage() {
     !suggestionModels.some((model) => model.id === selectedSuggestionModelId);
 
   const searchHits = useMemo(() => searchSettings(query), [query]);
+  const budgetChars =
+    draft === null ? null : parseCapacity(draft.contextBudgetChars, "tokens");
+  const budgetPreset =
+    draft === null
+      ? null
+      : matchingPreset(
+          draft.contextBudgetChars,
+          CONTEXT_BUDGET_PRESETS,
+          "tokens",
+        );
+  const attachmentBytes =
+    draft === null
+      ? null
+      : parseCapacity(draft.attachmentMaxFileBytes, "bytes");
 
   return (
     <div className="page settings-page">
@@ -963,29 +984,56 @@ export default function SettingsPage() {
                     <span>长对话自动压缩：保留最近消息全文，较早内容压成摘要。</span>
                   </label>
                   <div className="form-grid">
-                    <label className="field" data-settings-field="contextBudgetChars">
-                      <span className="field-label">上下文字符预算</span>
-                      <input
-                        type="number"
-                        min={SETTINGS_LIMITS.contextBudgetChars.min}
-                        max={SETTINGS_LIMITS.contextBudgetChars.max}
-                        step={1000}
-                        value={draft.contextBudgetChars}
-                        onChange={(event) => update("contextBudgetChars", event.target.value)}
-                        aria-invalid={errors.contextBudgetChars !== undefined}
-                        disabled={!draft.contextCompressionEnabled}
-                      />
+                    <div className="field" data-settings-field="contextBudgetChars">
+                      <label className="field-label" htmlFor="settings-context-budget">
+                        上下文字符预算
+                      </label>
+                      <div className="capacity-controls">
+                        <input
+                          id="settings-context-budget"
+                          type="text"
+                          placeholder="24K 或 1M"
+                          spellCheck={false}
+                          autoComplete="off"
+                          value={draft.contextBudgetChars}
+                          onChange={(event) =>
+                            update("contextBudgetChars", event.target.value)
+                          }
+                          aria-invalid={errors.contextBudgetChars !== undefined}
+                          disabled={!draft.contextCompressionEnabled}
+                        />
+                        <select
+                          value={budgetPreset === null ? "" : String(budgetPreset)}
+                          onChange={(event) => {
+                            const next = Number(event.target.value);
+                            if (Number.isSafeInteger(next) && next > 0) {
+                              update(
+                                "contextBudgetChars",
+                                formatExactCapacity(next, "tokens"),
+                              );
+                            }
+                          }}
+                          aria-label="上下文预算预设"
+                          disabled={!draft.contextCompressionEnabled}
+                        >
+                          <option value="">自定义</option>
+                          {CONTEXT_BUDGET_PRESETS.map((preset) => (
+                            <option key={preset} value={preset}>
+                              {formatExactCapacity(preset, "tokens")}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                       {errors.contextBudgetChars !== undefined ? (
                         <span className="field-error">{errors.contextBudgetChars}</span>
                       ) : (
                         <span className="field-hint">
-                          {SETTINGS_LIMITS.contextBudgetChars.min.toLocaleString()}–
-                          {SETTINGS_LIMITS.contextBudgetChars.max.toLocaleString()} 字符；约{" "}
-                          {Math.ceil(Number(draft.contextBudgetChars || 0) / 4).toLocaleString()}{" "}
-                          tokens（按 4 字符约 1 token 估算，仅供展示）。
+                          {`${formatExactCapacity(SETTINGS_LIMITS.contextBudgetChars.min, "tokens")}–${formatExactCapacity(SETTINGS_LIMITS.contextBudgetChars.max, "tokens")} 字符；支持整数或 K/M（1K = 1,000 字符，1M = 1,000,000 字符），也可选择常用预设。`}
+                          {budgetChars !== null &&
+                            `当前约 ${formatCompactNumber(Math.ceil(budgetChars / 4))} tokens（按 4 字符约 1 token 估算，仅供展示）。`}
                         </span>
                       )}
-                    </label>
+                    </div>
                   </div>
                 </section>
 
@@ -994,13 +1042,19 @@ export default function SettingsPage() {
                     附件
                   </h2>
                   <div className="form-grid">
-                    <label className="field" data-settings-field="attachmentMaxFileBytes">
-                      <span className="field-label">单个附件上限（字节）</span>
+                    <div className="field" data-settings-field="attachmentMaxFileBytes">
+                      <label
+                        className="field-label"
+                        htmlFor="settings-attachment-max-file"
+                      >
+                        单个附件上限
+                      </label>
                       <input
-                        type="number"
-                        min={SETTINGS_LIMITS.attachmentMaxFileBytes.min}
-                        max={SETTINGS_LIMITS.attachmentMaxFileBytes.max}
-                        step={1_048_576}
+                        id="settings-attachment-max-file"
+                        type="text"
+                        placeholder="25M"
+                        spellCheck={false}
+                        autoComplete="off"
                         value={draft.attachmentMaxFileBytes}
                         onChange={(event) =>
                           update("attachmentMaxFileBytes", event.target.value)
@@ -1011,10 +1065,12 @@ export default function SettingsPage() {
                         <span className="field-error">{errors.attachmentMaxFileBytes}</span>
                       ) : (
                         <span className="field-hint">
-                          当前约 {formatBytes(Number(draft.attachmentMaxFileBytes || 0))}。
+                          {`支持整数或 K/M（按 1K = 1,024 字节、1M = 1,048,576 字节换算）。`}
+                          {attachmentBytes !== null &&
+                            `当前 ${formatFileSize(attachmentBytes)}（${attachmentBytes.toLocaleString("en-US")} 字节）。`}
                         </span>
                       )}
-                    </label>
+                    </div>
                     <label
                       className="field"
                       data-settings-field="attachmentMaxFilesPerMessage"
@@ -1139,10 +1195,18 @@ export default function SettingsPage() {
               >
                 {saveStateBadge("about")}
                 <UpdatePanel />
-                <div>
+                <div className="form-actions">
                   <Link className="btn btn-secondary btn-sm" to="/diagnostics">
                     打开诊断页
                   </Link>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={saving}
+                    onClick={() => void load()}
+                  >
+                    重新加载
+                  </button>
                 </div>
               </div>
 
@@ -1152,16 +1216,6 @@ export default function SettingsPage() {
                 </div>
               )}
 
-              <div className="form-actions">
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  disabled={saving}
-                  onClick={() => void load()}
-                >
-                  重新加载
-                </button>
-              </div>
             </form>
           </div>
         </div>

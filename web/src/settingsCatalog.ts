@@ -214,13 +214,13 @@ export const SETTINGS_FIELDS: readonly SettingsField[] = [
     id: "contextBudgetChars",
     sectionId: "data",
     label: "上下文字符预算",
-    keywords: ["预算", "budget", "token", "字符"],
+    keywords: ["预算", "budget", "token", "字符", "上下文大小", "k", "m", "预设"],
   },
   {
     id: "attachmentMaxFileBytes",
     sectionId: "data",
     label: "单个附件上限",
-    keywords: ["附件", "文件", "attachment", "file", "size", "字节"],
+    keywords: ["附件", "文件", "attachment", "file", "size", "字节", "k", "m", "mb", "kb"],
   },
   {
     id: "attachmentMaxFilesPerMessage",

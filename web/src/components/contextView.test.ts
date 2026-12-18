@@ -55,7 +55,10 @@ describe("usagePercent", () => {
 
 describe("formatContextMetric / formatContextSummary", () => {
   it("展示估算 token 与字符数", () => {
-    expect(formatContextMetric(preview())).toBe("约 3000 tokens · 12000 字");
+    expect(formatContextMetric(preview())).toBe("约 3K tokens · 12K 字");
+    expect(
+      formatContextMetric(preview({ estimatedTokens: 1_250, effectiveChars: 900 })),
+    ).toBe("约 1.25K tokens · 900 字");
   });
 
   it("启用时展示纳入、压缩与省略条数", () => {
@@ -90,7 +93,11 @@ describe("formatUsage", () => {
   it("有 token 与上下文大小时给出两行文案", () => {
     expect(formatUsage({ tokenCount: 42, contextSize: 1000 })).toEqual({
       tokens: "tokens 42",
-      context: "上下文 42 / 1000（4.2%）",
+      context: "上下文 42 / 1K（4.2%）",
+    });
+    expect(formatUsage({ tokenCount: 131_072, contextSize: 1_000_000 })).toEqual({
+      tokens: "tokens 131.07K",
+      context: "上下文 131.07K / 1M（13.1%）",
     });
   });
 
@@ -102,7 +109,7 @@ describe("formatUsage", () => {
     });
     expect(formatUsage({ tokenCount: null, contextSize: 1000 })).toEqual({
       tokens: null,
-      context: "上下文 ? / 1000",
+      context: "上下文 ? / 1K",
     });
   });
 });

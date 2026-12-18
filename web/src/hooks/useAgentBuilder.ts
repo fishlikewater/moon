@@ -36,7 +36,6 @@ export const HARNESS_OPTIONS: ReadonlyArray<{
 }> = [
   { value: "zcode", label: "zcode" },
   { value: "codex", label: "codex" },
-  { value: "kimi-code", label: "kimi-code（暂不能运行）" },
   { value: "fake", label: "fake（仅测试）" },
   { value: "acp", label: "ACP" },
 ];

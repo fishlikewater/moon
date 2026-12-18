@@ -203,6 +203,59 @@ describe("SettingsPage 编排", () => {
   });
 });
 
+describe("SettingsPage 容量单位与预设", () => {
+  it("回显无损 K/M，输入上下文与附件后自动保存换算后的整数", async () => {
+    renderPage();
+
+    const budget = (await screen.findByLabelText(
+      "上下文字符预算",
+    )) as HTMLInputElement;
+    const budgetPreset = screen.getByLabelText(
+      "上下文预算预设",
+    ) as HTMLSelectElement;
+    const attachment = screen.getByLabelText(
+      "单个附件上限",
+    ) as HTMLInputElement;
+    expect(budget.value).toBe("24K");
+    expect(budgetPreset.value).toBe("24000");
+    expect(attachment.value).toBe("25M");
+    expect(screen.getByText(/当前约 6K tokens/)).toBeTruthy();
+    expect(screen.getByText(/当前 25 MB（26,214,400 字节）/)).toBeTruthy();
+
+    fireEvent.change(budget, { target: { value: "128K" } });
+    expect(budgetPreset.value).toBe("128000");
+    fireEvent.change(attachment, { target: { value: "10M" } });
+    expect(screen.getByText(/当前 10 MB（10,485,760 字节）/)).toBeTruthy();
+
+    await waitFor(
+      () => expect(settingsUpdate).toHaveBeenCalledTimes(1),
+      { timeout: 2_000 },
+    );
+    const patch = settingsUpdate.mock.calls[0][0];
+    expect(patch.contextBudgetChars).toBe(128_000);
+    expect(patch.attachmentMaxFileBytes).toBe(10_485_760);
+  });
+
+  it("选择常用上下文预设后回填单位写法并自动保存", async () => {
+    renderPage();
+
+    const budget = (await screen.findByLabelText(
+      "上下文字符预算",
+    )) as HTMLInputElement;
+    const budgetPreset = screen.getByLabelText(
+      "上下文预算预设",
+    ) as HTMLSelectElement;
+    fireEvent.change(budgetPreset, { target: { value: "64000" } });
+    expect(budget.value).toBe("64K");
+
+    await waitFor(
+      () => expect(settingsUpdate).toHaveBeenCalledTimes(1),
+      { timeout: 2_000 },
+    );
+    expect(settingsUpdate.mock.calls[0][0].contextBudgetChars).toBe(64_000);
+  });
+});
+
 describe("SettingsPage 建议下一提示", () => {
   it("开启但未选供应商与模型时提示并阻止保存", async () => {
     renderPage();
@@ -401,6 +454,9 @@ describe("SettingsPage 分区导航与搜索", () => {
 
     const link = await screen.findByRole("link", { name: "打开诊断页" });
     expect(link.getAttribute("href")).toBe("/diagnostics");
+    const reload = screen.getByRole("button", { name: "重新加载" });
+    expect(reload.parentElement).toBe(link.parentElement);
+    expect(reload.parentElement?.classList.contains("form-actions")).toBe(true);
   });
 
   it("搜索字段并点击结果后高亮目标", async () => {

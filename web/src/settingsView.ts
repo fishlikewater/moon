@@ -4,6 +4,7 @@ import type {
   HarnessBinaryStatus,
   RoomPermissionMode,
 } from "@moon/shared";
+import { formatExactCapacity, parseCapacity } from "./capacityUnits";
 
 /** 与后端 domain/settings.rs 保持一致的边界值。 */
 export const SETTINGS_LIMITS = {
@@ -67,8 +68,11 @@ export function settingsToDraft(settings: AppSettings): SettingsDraft {
     defaultRoomPermissionMode: settings.defaultRoomPermissionMode,
     defaultRoomDiscussionRounds: String(settings.defaultRoomDiscussionRounds),
     contextCompressionEnabled: settings.contextCompressionEnabled,
-    contextBudgetChars: String(settings.contextBudgetChars),
-    attachmentMaxFileBytes: String(settings.attachmentMaxFileBytes),
+    contextBudgetChars: formatExactCapacity(settings.contextBudgetChars, "tokens"),
+    attachmentMaxFileBytes: formatExactCapacity(
+      settings.attachmentMaxFileBytes,
+      "bytes",
+    ),
     attachmentMaxFilesPerMessage: String(
       settings.attachmentMaxFilesPerMessage,
     ),
@@ -107,6 +111,23 @@ function parseIntInRange(
   return { value };
 }
 
+function parseCapacityInRange(
+  raw: string,
+  label: string,
+  min: number,
+  max: number,
+  scale: "tokens" | "bytes",
+): { value?: number; error?: string } {
+  const value = parseCapacity(raw, scale);
+  if (value === null) {
+    return { error: `${label}必须是整数或带 K/M 单位的数值` };
+  }
+  if (value < min || value > max) {
+    return { error: `${label}必须在 ${formatExactCapacity(min, scale)} 到 ${formatExactCapacity(max, scale)} 之间` };
+  }
+  return { value };
+}
+
 export function parseSettingsDraft(draft: SettingsDraft): SettingsParseResult {
   const errors: SettingsDraftErrors = {};
   const rounds = parseIntInRange(
@@ -118,20 +139,22 @@ export function parseSettingsDraft(draft: SettingsDraft): SettingsParseResult {
   if (rounds.error !== undefined) {
     errors.defaultRoomDiscussionRounds = rounds.error;
   }
-  const budget = parseIntInRange(
+  const budget = parseCapacityInRange(
     draft.contextBudgetChars,
     "上下文预算",
     SETTINGS_LIMITS.contextBudgetChars.min,
     SETTINGS_LIMITS.contextBudgetChars.max,
+    "tokens",
   );
   if (budget.error !== undefined) {
     errors.contextBudgetChars = budget.error;
   }
-  const maxFile = parseIntInRange(
+  const maxFile = parseCapacityInRange(
     draft.attachmentMaxFileBytes,
     "单个附件上限",
     SETTINGS_LIMITS.attachmentMaxFileBytes.min,
     SETTINGS_LIMITS.attachmentMaxFileBytes.max,
+    "bytes",
   );
   if (maxFile.error !== undefined) {
     errors.attachmentMaxFileBytes = maxFile.error;
@@ -258,22 +281,6 @@ function parseRunTimeoutSecs(
     };
   }
   return { value };
-}
-
-/** 人类可读字节数；用于附件上限输入旁的提示。 */
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) {
-    return "0 B";
-  }
-  const units = ["B", "KiB", "MiB", "GiB"];
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  const digits = unit === 0 ? 0 : value >= 10 ? 0 : 1;
-  return `${value.toFixed(digits)} ${units[unit]}`;
 }
 
 const BINARY_SOURCE_LABELS: Record<HarnessBinarySource, string> = {

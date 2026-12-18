@@ -1,4 +1,5 @@
 import type { AgentRun, ContextPreview } from "@moon/shared";
+import { formatCompactNumber } from "../capacityUnits";
 
 /** 展示用 token 估算：固定按 4 字符 ≈ 1 token，向上取整，不宣称精确。 */
 export function estimateTokens(chars: number): number {
@@ -27,7 +28,7 @@ export function usagePercent(
 }
 
 export function formatContextMetric(preview: ContextPreview): string {
-  return `约 ${preview.estimatedTokens} tokens · ${preview.effectiveChars} 字`;
+  return `约 ${formatCompactNumber(preview.estimatedTokens)} tokens · ${formatCompactNumber(preview.effectiveChars)} 字`;
 }
 
 export function formatContextSummary(preview: ContextPreview): string {
@@ -64,12 +65,12 @@ export function formatContextSummary(preview: ContextPreview): string {
 export function formatUsage(
   run: Pick<AgentRun, "tokenCount" | "contextSize">,
 ): { tokens: string | null; context: string | null } {
-  const tokens =
-    typeof run.tokenCount === "number" ? `tokens ${run.tokenCount}` : null;
+  const used = typeof run.tokenCount === "number" ? formatCompactNumber(run.tokenCount) : null;
+  const tokens = used === null ? null : `tokens ${used}`;
   const percent = usagePercent(run.tokenCount ?? null, run.contextSize ?? null);
   const context =
     typeof run.contextSize === "number"
-      ? `上下文 ${run.tokenCount ?? "?"} / ${run.contextSize}${
+      ? `上下文 ${used ?? "?"} / ${formatCompactNumber(run.contextSize)}${
           percent === null ? "" : `（${percent}%）`
         }`
       : null;

@@ -42,8 +42,9 @@ const stylesDir = path.dirname(fileURLToPath(import.meta.url));
 // ZCode 式活动摘要流（单行摘要、思考折叠、统计分组、扫光与工具详情面板）替换旧折叠组样式，基线随之更新。
 // 评审修复：补思考流式摘要左右渐隐遮罩，基线随之更新。
 // 消息内容去气泡（用户/智能体/系统统一无框正文）并更新折叠渐隐底色，基线随之更新。
+// 设置容量单位与上下文预设：新增输入框与预设下拉并排控件样式，基线随之更新。
 const baselineSha256 =
-  "9df5cc92e6a1549d6e03c7b3e959090f65422ae3fea117294480cbd200959653";
+  "09594fcc2de144faa63b081aff9bee5f7fa22782e3a366ce410b51d7398483b9";
 
 function normalize(value: string): string {
   return value.replace(/\r\n/g, "\n");

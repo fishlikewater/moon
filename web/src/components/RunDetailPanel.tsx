@@ -25,6 +25,7 @@ import { ActivityGroup } from "../features/chat/ActivityGroup";
 import { formatDiscussionConclusion } from "./discussionView";
 import { formatUsage } from "./contextView";
 import { runFailureHint, runFailureLabel } from "./runFailureView";
+import { formatCompactNumber } from "../capacityUnits";
 
 // Markdown 依赖体积较大，按需加载，避免进入运行页主 chunk。
 const MarkdownContent = lazy(() => import("./MarkdownContent"));
@@ -488,7 +489,9 @@ export function RunDetailPanel({
               {usage.tokens !== null && (
                 <div className="detail-row">
                   <dt>tokens</dt>
-                  <dd>{selectedRun.tokenCount}</dd>
+                  <dd title={selectedRun.tokenCount?.toLocaleString("en-US")}>
+                    {formatCompactNumber(selectedRun.tokenCount ?? 0)}
+                  </dd>
                 </div>
               )}
               {usage.context !== null && (

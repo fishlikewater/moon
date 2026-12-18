@@ -52,7 +52,7 @@ describe("formatBuilderCount", () => {
 describe("builderRunSummary", () => {
   it("组合状态、模型、耗时与 token", () => {
     expect(builderRunSummary(run({}))).toBe(
-      "已完成 · zcode / glm-4.6 · 12.3 秒 · 1,234 tokens",
+      "已完成 · zcode / glm-4.6 · 12.3 秒 · 1.23K tokens",
     );
   });
 
