@@ -7,6 +7,16 @@
 
 /* ===== 设计 tokens ===== */
 :root {
+  color-scheme: light;
+  --preview-light: #faf6f0;
+  --preview-light-panel: #e7dfd4;
+  --preview-light-accent: #955f3b;
+  --preview-dark: #201b18;
+  --preview-dark-panel: #44372e;
+  --preview-dark-accent: #e8a184;
+  --preview-midnight: #0c1321;
+  --preview-midnight-panel: #243550;
+  --preview-midnight-accent: #82caff;
   /* 颜色 */
   --color-bg: #faf6f0;
   --color-surface: #fffdf8;
@@ -96,6 +106,7 @@
   --space-2-5: 10px;
   --space-3: 12px;
   --space-4: 16px;
+  --space-5: 20px;
   --space-6: 24px;
   --space-8: 32px;
   --space-12: 48px;
@@ -130,6 +141,7 @@
 /* 语义角色与亮色一致：soft=浅强调底、deep=soft 底上的最强文字/悬停底。
    暗色下该角色反转为亮陶色，token 名不变。 */
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --color-bg: #201b18;
   --color-surface: #262019;
   --color-surface-muted: #2d261f;
@@ -200,5 +212,73 @@
     0 8px 24px rgba(0, 0, 0, 0.4);
   --shadow-drawer: -24px 0 48px rgba(0, 0, 0, 0.55);
   --focus-ring: 0 0 0 3px rgba(224, 139, 109, 0.65);
+}
+
+:root[data-theme="midnight"] {
+  color-scheme: dark;
+  --color-bg: #0c1321;
+  --color-surface: #131e30;
+  --color-surface-muted: #1b293e;
+  --color-text: #ebf2ff;
+  --color-text-secondary: #bdcde3;
+  --color-text-muted: #99aec9;
+  --color-placeholder: #99aec9;
+  --color-border: #293c56;
+  --color-border-strong: #49617f;
+  --color-primary: #76baff;
+  --color-primary-strong: #82caff;
+  --color-primary-deep: #b9e2ff;
+  --color-primary-soft: #203c5a;
+  --color-primary-border: #416a90;
+  --color-primary-soft-2: #182f4a;
+  --color-accent: #a6bcff;
+  --color-accent-soft: #233257;
+  --color-accent-border: #485f91;
+  --color-danger: #ff8f9a;
+  --color-danger-strong: #ffb0b7;
+  --color-danger-soft: #412431;
+  --color-danger-border: #784154;
+  --color-success: #70d9bb;
+  --color-code-bg: #080f1c;
+  --color-code-fg: #dbeaff;
+  --color-code-toolbar: rgba(136, 181, 255, 0.08);
+  --color-code-border: rgba(153, 184, 225, 0.23);
+  --color-code-muted: #a3b9d5;
+  --color-code-keyword: #c1aaff;
+  --color-code-string: #89e5c3;
+  --color-code-comment: #8ba1bf;
+  --color-code-number: #ffc88b;
+  --color-code-function: #8ed3ff;
+  --color-code-type: #ffc2dd;
+  --color-text-on-primary: #081a2d;
+  --color-macos-close: #ff5f57;
+  --color-macos-minimize: #febc2e;
+  --color-macos-fullscreen: #28c840;
+  --color-macos-glyph: rgba(0, 0, 0, 0.55);
+  --color-scrim: rgba(3, 8, 18, 0.72);
+  --color-scrim-soft: rgba(3, 8, 18, 0.52);
+  --color-surface-glass: rgba(19, 30, 48, 0.92);
+  --color-scrollbar: #425a78;
+  --color-scrollbar-hover: #6888ad;
+  --ink-wash: rgba(179, 209, 255, 0.07);
+  --bg-glow-primary: rgba(68, 133, 223, 0.09);
+  --bg-glow-deep: rgba(107, 98, 224, 0.06);
+  --shadow-knob: 0 1px 3px rgba(2, 7, 17, 0.55);
+  --shadow-float: 0 12px 36px rgba(2, 7, 17, 0.55);
+  --shadow-drawer-narrow: -12px 0 32px rgba(2, 7, 17, 0.5);
+  --shadow-card: 0 2px 4px rgba(2, 7, 17, 0.22);
+  --shadow-lift: 0 4px 20px rgba(2, 7, 17, 0.42);
+  --shadow-drawer: -24px 0 48px rgba(2, 7, 17, 0.6);
+  --focus-ring: 0 0 0 3px rgba(118, 186, 255, 0.42);
+  --status-backlog-bg: #26364e;
+  --status-backlog-fg: #c0d0e8;
+  --status-progress-bg: #40341f;
+  --status-progress-fg: #ffcf87;
+  --status-review-bg: #362e57;
+  --status-review-fg: #d4bcff;
+  --status-done-bg: #173c39;
+  --status-done-fg: #87e2c4;
+  --status-blocked-bg: #482838;
+  --status-blocked-fg: #ffadbc;
 }
 

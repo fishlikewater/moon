@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -32,6 +32,9 @@ describe("AppSidebar 英文模式", () => {
       </MemoryRouter>,
     );
 
+    expect(screen.queryByRole("link", { name: "Models" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Models & connections" }));
+    fireEvent.click(screen.getByRole("button", { name: "Automation & history" }));
     await screen.findByRole("link", { name: "Models" });
     screen.getByRole("link", { name: "Harness" });
     screen.getByRole("link", { name: /^Agents/ });

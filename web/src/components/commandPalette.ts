@@ -1,5 +1,6 @@
 /** 命令面板的纯逻辑：命令项构建、搜索命中、过滤排序与键盘索引。 */
 
+import { SHELL_NAV_ITEMS } from "./layout/shellNav";
 import type {
   SearchKind,
   SearchResponse,
@@ -136,36 +137,13 @@ const GROUP_ORDER: readonly CommandGroup[] = [
 ];
 
 export function buildCommandItems(entities: CommandEntities): CommandItem[] {
-  const pages: CommandItem[] = [
-    {
-      id: "page-agents",
-      label: "智能体",
-      group: "页面",
-      keywords: "agents 智能体 列表",
-      to: "/agents",
-    },
-    {
-      id: "page-rooms",
-      label: "房间",
-      group: "页面",
-      keywords: "rooms 房间 列表",
-      to: "/rooms",
-    },
-    {
-      id: "page-tasks",
-      label: "任务",
-      group: "页面",
-      keywords: "tasks 任务 列表",
-      to: "/tasks",
-    },
-    {
-      id: "page-settings",
-      label: "设置",
-      group: "页面",
-      keywords: "settings 设置 配置",
-      to: "/settings",
-    },
-  ];
+  const pages: CommandItem[] = SHELL_NAV_ITEMS.map((item) => ({
+    id: `page-${item.section}`,
+    label: item.label,
+    group: "页面",
+    keywords: item.keywords ?? item.section,
+    to: item.to,
+  }));
   const actions: CommandItem[] = [
     {
       id: "action-new-room",

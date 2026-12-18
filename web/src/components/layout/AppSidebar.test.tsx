@@ -119,17 +119,14 @@ describe("AppSidebar", () => {
     const html = render("/rooms/12");
 
     expect(html).toContain('href="/agents"');
-    expect(html).toContain('href="/models"');
-    expect(html).toContain('href="/harnesses"');
-    expect(html).toContain('href="/rooms"');
-    expect(html).toContain('href="/tasks"');
-    expect(html).toContain('href="/sessions"');
-    expect(html).toContain('href="/usage"');
-    expect(html).toContain("会话");
-    expect(html).toContain("用量");
-    expect(html.indexOf('href="/models"')).toBeLessThan(
-      html.indexOf('href="/harnesses"'),
-    );
+    expect(html).not.toContain('href="/models"');
+    expect(html).not.toContain('href="/sessions"');
+    expect(html).toContain("自动化与记录");
+    expect(html).toContain("模型与接入");
+    expect(html).toContain('href="/settings"');
+    expect(html.match(/href="(.*?)"/g)?.slice(0, 4)).toEqual([
+      'href="/inbox"', 'href="/rooms"', 'href="/tasks"', 'href="/agents"',
+    ]);
     const roomsAnchor =
       html.match(/<a[^>]*href="\/rooms"[^>]*>/)?.[0] ?? "";
     const agentsAnchor =
@@ -203,6 +200,7 @@ describe("AppSidebar", () => {
     const html = render("/agents", { collapsed: true });
 
     expect(html).toContain("is-collapsed");
+    expect(html.match(/<a [^>]*aria-label=/g)).toHaveLength(10);
     expect(html).not.toContain("最近房间");
     expect(html).toContain('href="/agents"');
   });
@@ -212,7 +210,7 @@ describe("AppSidebar", () => {
       directChats: [directEntry({ lastActivityAt: Date.now() })],
     });
 
-    expect(html).toContain("对话");
+    expect(html).toContain("直聊");
     expect(html).toContain('href="/chat/room/42"');
     expect(html).toContain("小助手");
     expect(html).toContain("刚刚");
@@ -234,7 +232,7 @@ describe("AppSidebar", () => {
       directChats: [directEntry({ lastActivityAt: Date.now() })],
     });
 
-    expect(html).not.toContain("对话");
+    expect(html).not.toContain("直聊");
     expect(html).not.toContain('href="/chat/room/42"');
   });
 

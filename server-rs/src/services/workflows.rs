@@ -219,10 +219,14 @@ impl WorkflowService {
     /// 恢复暂停的运行：脚本必须与启动时完全一致。
     pub async fn resume(self: &Arc<Self>, raw_id: &str) -> AppResult<WorkflowRun> {
         let id = parse_id_label(raw_id, "工作流运行")?;
-        self.resume_id(id).await
+        self.resume_id(id, None).await
     }
 
-    async fn resume_id(self: &Arc<Self>, id: i64) -> AppResult<WorkflowRun> {
+    async fn resume_id(
+        self: &Arc<Self>,
+        id: i64,
+        input: Option<(&str, WorkflowStepKind, &Value)>,
+    ) -> AppResult<WorkflowRun> {
         let run = self
             .store
             .get_run(id)
@@ -231,7 +235,16 @@ impl WorkflowService {
         if run.status != WorkflowRunStatus::Paused {
             return Err(AppError::constraint("只有 paused 运行可以恢复"));
         }
-        if let Some(step) = self.store.waiting_step_of(id).await? {
+        if let Some((name, kind, _)) = input {
+            let step = self.store.step_of(id, name).await?
+                .ok_or_else(|| AppError::not_found(format!("步骤不存在：{name}")))?;
+            if step.kind != kind {
+                return Err(AppError::validation("步骤类型不匹配"));
+            }
+            if step.status != WorkflowStepStatus::Waiting {
+                return Err(AppError::constraint("步骤已处理，不能重复提交"));
+            }
+        } else if let Some(step) = self.store.waiting_step_of(id).await? {
             return Err(AppError::constraint(match step.kind {
                 WorkflowStepKind::Ask => "运行正在等待回答，请先提交 answer",
                 WorkflowStepKind::Wait => "运行正在等待信号，请先发送 signal",
@@ -251,7 +264,7 @@ impl WorkflowService {
             return Err(AppError::constraint("脚本已变化，无法恢复该运行"));
         }
         // 条件更新保证并发 resume 只有一个能进入执行。
-        if !self.store.set_running(id).await? {
+        if !self.store.claim_resume(id, input).await? {
             return Err(AppError::constraint("运行状态已变化，无法恢复"));
         }
         let run = self
@@ -277,9 +290,7 @@ impl WorkflowService {
         let Some(answer) = body.get("answer") else {
             return Err(AppError::validation("answer 必填"));
         };
-        self.complete_waiting(id, step_name, WorkflowStepKind::Ask, answer)
-            .await?;
-        self.resume_id(id).await
+        self.resume_id(id, Some((step_name, WorkflowStepKind::Ask, answer))).await
     }
 
     /// 向等待中的 wait 步骤发送信号 payload，然后继续运行。
@@ -294,46 +305,7 @@ impl WorkflowService {
             return Err(AppError::validation("name 必填"));
         }
         let payload = body.get("payload").cloned().unwrap_or(Value::Null);
-        self.complete_waiting(id, signal_name, WorkflowStepKind::Wait, &payload)
-            .await?;
-        self.resume_id(id).await
-    }
-
-    async fn complete_waiting(
-        &self,
-        id: i64,
-        step_name: &str,
-        kind: WorkflowStepKind,
-        value: &Value,
-    ) -> AppResult<()> {
-        let run = self
-            .store
-            .get_run(id)
-            .await?
-            .ok_or_else(|| AppError::not_found(format!("工作流运行不存在：{id}")))?;
-        if run.status != WorkflowRunStatus::Paused {
-            return Err(AppError::constraint("运行不在等待状态"));
-        }
-        let step = self
-            .store
-            .step_of(id, step_name)
-            .await?
-            .ok_or_else(|| AppError::not_found(format!("步骤不存在：{step_name}")))?;
-        if step.kind != kind {
-            return Err(AppError::validation("步骤类型不匹配"));
-        }
-        if step.status != WorkflowStepStatus::Waiting {
-            return Err(AppError::constraint("步骤已处理，不能重复提交"));
-        }
-        let updated = match kind {
-            WorkflowStepKind::Ask => self.store.answer_step(id, step_name, value).await?,
-            WorkflowStepKind::Wait => self.store.signal_step(id, step_name, value).await?,
-            _ => false,
-        };
-        if !updated {
-            return Err(AppError::constraint("步骤已处理，不能重复提交"));
-        }
-        Ok(())
+        self.resume_id(id, Some((signal_name, WorkflowStepKind::Wait, &payload))).await
     }
 
     /// 取消运行；运行中的任务在下一个原语边界生效。

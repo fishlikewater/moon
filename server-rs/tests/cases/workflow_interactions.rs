@@ -225,6 +225,39 @@ async fn migrations_reach_trigger_schema() {
 }
 
 #[tokio::test]
+async fn changed_script_does_not_consume_waiting_input() {
+    let app = setup().await;
+    let room_id = create_room(&app).await;
+    for (action, expression, rejected, accepted) in [
+        ("answer", r#"ask("gate", { question: "继续？" })"#,
+         json!({"step":"gate", "answer":"old"}), json!({"step":"gate", "answer":"new"})),
+        ("signal", r#"wait("gate")"#,
+         json!({"name":"gate", "payload":"old"}), json!({"name":"gate", "payload":"new"})),
+    ] {
+        let source = format!(r#"workflow("input", {{version:1}}, function() {{ return {expression}; }});"#);
+        write_script(&app, "input.js", &source);
+        let started = start_run(&app, "input", room_id).await;
+        let id = started.body["id"].as_i64().unwrap();
+        let waiting = wait_status(&app, id, &["paused"]).await;
+        let uri = format!("/api/workflows/runs/{id}/{action}");
+        write_script(&app, "input.js", &source.replace("version:1", "version:2"));
+        let conflict = host(&app, Method::POST, &uri, Some(rejected)).await;
+        assert_eq!(conflict.status, StatusCode::CONFLICT);
+        let paused = get_run(&app, id).await;
+        assert_eq!(step(&paused.body, "gate"), step(&waiting, "gate"));
+        write_script(&app, "input.js", &source);
+        let (first, second) = tokio::join!(
+            host(&app, Method::POST, &uri, Some(accepted.clone())),
+            host(&app, Method::POST, &uri, Some(accepted)),
+        );
+        let statuses = [first.status, second.status];
+        assert!(statuses.contains(&StatusCode::ACCEPTED) && statuses.contains(&StatusCode::CONFLICT));
+        let completed = wait_status(&app, id, &["completed"]).await;
+        assert_eq!(completed["run"]["result"], "new");
+    }
+}
+
+#[tokio::test]
 async fn ask_pauses_until_answer_then_continues() {
     let app = setup().await;
     let room_id = create_room(&app).await;

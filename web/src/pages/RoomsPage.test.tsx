@@ -337,6 +337,17 @@ describe("RoomsPage 归档筛选", () => {
     ).toBeTruthy();
   });
 
+  it("已归档房间搜索无匹配时可清除全部筛选回到活跃列表", async () => {
+    renderPage([room({ name: "活跃房" })]);
+    await screen.findByText("活跃房");
+    vi.mocked(api.rooms.list).mockResolvedValueOnce([room({ name: "归档房", archivedAt: 123 })]);
+    fireEvent.change(screen.getByLabelText("房间状态筛选"), { target: { value: "archived" } });
+    await screen.findByText("归档房");
+    fireEvent.change(screen.getByLabelText("搜索房间"), { target: { value: "不存在" } });
+    fireEvent.click(screen.getByRole("button", { name: "清除筛选" }));
+    expect(await screen.findByText("活跃房")).toBeTruthy();
+  });
+
   it("行内归档调用接口后从活跃列表移除该行", async () => {
     renderPage([room({ id: 3, name: "待归档房" })]);
     await screen.findByText("待归档房");

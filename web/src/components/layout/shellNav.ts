@@ -20,19 +20,21 @@ export interface ShellNavItem {
   section: ShellSection;
   to: string;
   label: string;
+  group: "main" | "history" | "connections" | "footer";
+  keywords?: string;
 }
 
 export const SHELL_NAV_ITEMS: readonly ShellNavItem[] = [
-  { section: "inbox", to: "/inbox", label: "收件箱" },
-  { section: "models", to: "/models", label: "模型" },
-  { section: "harnesses", to: "/harnesses", label: "Harness" },
-  { section: "agents", to: "/agents", label: "智能体" },
-  { section: "rooms", to: "/rooms", label: "房间" },
-  { section: "tasks", to: "/tasks", label: "任务" },
-  { section: "workflows", to: "/workflows", label: "工作流" },
-  { section: "sessions", to: "/sessions", label: "会话" },
-  { section: "usage", to: "/usage", label: "用量" },
-  { section: "settings", to: "/settings", label: "设置" },
+  { section: "inbox", to: "/inbox", label: "收件箱", group: "main" },
+  { section: "rooms", to: "/rooms", label: "房间", group: "main", keywords: "rooms 房间 列表" },
+  { section: "tasks", to: "/tasks", label: "任务", group: "main", keywords: "tasks 任务 列表" },
+  { section: "agents", to: "/agents", label: "智能体", group: "main", keywords: "agents 智能体 列表" },
+  { section: "workflows", to: "/workflows", label: "工作流", group: "history" },
+  { section: "sessions", to: "/sessions", label: "会话", group: "history" },
+  { section: "usage", to: "/usage", label: "用量", group: "history" },
+  { section: "models", to: "/models", label: "模型", group: "connections" },
+  { section: "harnesses", to: "/harnesses", label: "Harness", group: "connections" },
+  { section: "settings", to: "/settings", label: "设置", group: "footer", keywords: "settings 设置 配置" },
 ];
 
 export const SIDEBAR_COLLAPSED_KEY = "moon.sidebar.collapsed";
@@ -40,34 +42,9 @@ export const SIDEBAR_DIRECTS_COLLAPSED_KEY = "moon.sidebar.directs.collapsed";
 
 /** 把当前路径归到唯一导航分组；未知路径按默认首页处理。 */
 export function activeSection(pathname: string): ShellSection {
-  if (pathname.startsWith("/inbox")) {
-    return "inbox";
-  }
-  if (pathname.startsWith("/models")) {
-    return "models";
-  }
-  if (pathname.startsWith("/harnesses")) {
-    return "harnesses";
-  }
-  if (pathname.startsWith("/rooms")) {
-    return "rooms";
-  }
-  if (pathname.startsWith("/tasks")) {
-    return "tasks";
-  }
-  if (pathname.startsWith("/workflows")) {
-    return "workflows";
-  }
-  if (pathname.startsWith("/sessions")) {
-    return "sessions";
-  }
-  if (pathname.startsWith("/usage")) {
-    return "usage";
-  }
-  if (pathname.startsWith("/settings")) {
-    return "settings";
-  }
-  return "agents";
+  return SHELL_NAV_ITEMS.find(({ to }) =>
+    pathname === to || pathname.startsWith(`${to}/`),
+  )?.section ?? "agents";
 }
 
 export function sectionLabel(section: ShellSection): string {

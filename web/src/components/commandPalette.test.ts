@@ -24,6 +24,19 @@ const ENTITIES: CommandEntities = {
 };
 
 describe("buildCommandItems", () => {
+  it("可按原名称或路径名进入每个导航页面，包括收起的页面", () => {
+    const items = buildCommandItems(ENTITIES);
+    for (const [query, path] of Object.entries({
+      收件箱: "/inbox", 房间: "/rooms", 任务: "/tasks", 智能体: "/agents",
+      工作流: "/workflows", 会话: "/sessions", 用量: "/usage", 模型: "/models",
+      Harness: "/harnesses", 设置: "/settings", workflows: "/workflows",
+    })) {
+      const pages = filterCommands(items, query).filter((item) => item.group === "页面");
+      expect(pages.map((item) => item.to)).toContain(path);
+    }
+    expect(filterCommands(items, "")).toHaveLength(12);
+  });
+
   it("包含动作、页面、房间、任务与智能体五组", () => {
     const items = buildCommandItems(ENTITIES);
     const groups = new Set(items.map((item) => item.group));

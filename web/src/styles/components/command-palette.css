@@ -7,7 +7,7 @@
   align-items: flex-start;
   justify-content: center;
   padding: min(14vh, 120px) 16px 24px;
-  background: var(--color-overlay);
+  background: var(--color-scrim);
   backdrop-filter: blur(2px);
 }
 
@@ -20,7 +20,7 @@
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-modal);
+  box-shadow: var(--shadow-float);
 }
 
 .command-input {
@@ -67,7 +67,9 @@
 
 .command-option.is-active,
 .command-option:hover {
-  background: var(--color-surface-muted);
+  color: var(--color-primary-deep);
+  background: var(--color-primary-soft);
+  box-shadow: inset 2px 0 var(--color-primary-strong);
 }
 
 .command-option-label {
@@ -111,7 +113,7 @@
 }
 
 .command-warning {
-  color: var(--color-warning);
+  color: var(--status-progress-fg);
 }
 
 @media (max-width: 640px) {

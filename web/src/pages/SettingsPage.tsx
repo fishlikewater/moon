@@ -38,7 +38,7 @@ import {
   type Locale,
 } from "../i18n";
 import {
-  readStoredTheme,
+  currentPreference,
   THEME_CHANGE_EVENT,
   writeThemePreference,
   type ThemePreference,
@@ -58,6 +58,7 @@ const PERMISSION_OPTIONS: ReadonlyArray<{
 const THEME_OPTIONS: ReadonlyArray<{ value: ThemePreference; label: string }> = [
   { value: "light", label: "亮色" },
   { value: "dark", label: "暗色" },
+  { value: "midnight", label: "午夜蓝" },
   { value: "system", label: "跟随系统" },
 ];
 
@@ -68,13 +69,6 @@ const LANGUAGE_OPTIONS: ReadonlyArray<{ value: Locale; label: string }> = [
 
 /** 搜索命中高亮的保留时长；与 CSS 动画时长保持一致。 */
 const HIGHLIGHT_MS = 1_600;
-
-function initialThemePreference(): ThemePreference {
-  if (typeof window === "undefined") {
-    return "system";
-  }
-  return readStoredTheme(window.localStorage) ?? "system";
-}
 
 /** 设置页：左侧分区导航、服务端默认值、上下文/附件上限与本地主题偏好。 */
 export default function SettingsPage() {
@@ -92,7 +86,7 @@ export default function SettingsPage() {
     status: "saving" | "saved";
   } | null>(null);
   const [themePreference, setThemePreference] =
-    useState<ThemePreference>(initialThemePreference);
+    useState<ThemePreference>(currentPreference);
   const contentWidth = useContentWidth();
   const [binaries, setBinaries] = useState<{
     zcode: HarnessBinaryStatus;
@@ -170,7 +164,8 @@ export default function SettingsPage() {
     if (typeof window === "undefined") {
       return;
     }
-    const sync = () => setThemePreference(initialThemePreference());
+    const sync = (event: Event) =>
+      setThemePreference((event as CustomEvent<ThemePreference>).detail ?? currentPreference());
     window.addEventListener(THEME_CHANGE_EVENT, sync);
     return () => window.removeEventListener(THEME_CHANGE_EVENT, sync);
   }, []);
@@ -545,7 +540,7 @@ export default function SettingsPage() {
                   </h2>
                   <p className="settings-note">主题保存在本机浏览器，不同设备互不影响。</p>
                   <div
-                    className="settings-segmented"
+                    className="theme-choices"
                     role="group"
                     aria-label="主题"
                     data-settings-field="theme"
@@ -554,11 +549,16 @@ export default function SettingsPage() {
                       <button
                         key={option.value}
                         type="button"
-                        className="btn btn-secondary"
+                        className="theme-choice"
+                        aria-label={option.label}
                         aria-pressed={themePreference === option.value}
                         onClick={() => chooseTheme(option.value)}
                       >
-                        {option.label}
+                        <span className={`theme-preview preview-${option.value}`} aria-hidden="true" />
+                        <span className="theme-name">
+                          {option.label}
+                          {themePreference === option.value && <span aria-hidden="true">✓</span>}
+                        </span>
                       </button>
                     ))}
                   </div>

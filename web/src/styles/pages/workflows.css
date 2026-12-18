@@ -2,7 +2,7 @@
 .workflows-grid {
   display: grid;
   gap: 16px;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
 }
 
 .workflows-list {
@@ -33,12 +33,19 @@
   cursor: pointer;
 }
 
+.workflows-row-button:hover {
+  background: var(--color-surface-muted);
+  border-color: var(--color-border-strong);
+}
+
 .workflows-row-button.selected {
+  background: var(--color-primary-soft-2);
   border-color: var(--color-primary);
   box-shadow: 0 0 0 1px var(--color-primary-border);
 }
 
 .workflows-row-main {
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: 2px;

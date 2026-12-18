@@ -58,7 +58,7 @@ export const VISUAL_PAGES = [
   },
 ] as const satisfies readonly VisualPage[];
 
-export const VISUAL_THEMES = ["light", "dark"] as const;
+export const VISUAL_THEMES = ["light", "dark", "midnight"] as const;
 export type VisualTheme = (typeof VISUAL_THEMES)[number];
 
 /** 宽屏为桌面常用宽度，窄屏覆盖侧栏折叠与单列布局。 */
@@ -93,7 +93,7 @@ export function baselineName(
   return `${page}-${theme}-${viewport}.png`;
 }
 
-/** 7 界面 × 2 主题 × 2 视口 = 28 个唯一基线。 */
+/** 7 界面 × 3 主题 × 2 视口 = 42 个唯一基线。 */
 export function visualMatrix(): VisualCase[] {
   return VISUAL_PAGES.flatMap((page) =>
     VISUAL_THEMES.flatMap((theme) =>

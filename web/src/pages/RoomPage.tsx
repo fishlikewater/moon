@@ -27,6 +27,8 @@ import {
   latestReadableMessageId,
   useRoomReadState,
 } from "../hooks/useRoomReadState";
+import { deviceScope } from "../runtime";
+import { canReviewCollaboration } from "../components/collaborationView";
 import { useRoomPermission } from "../hooks/useRoomPermission";
 import { useRoomQueue } from "../hooks/useRoomQueue";
 import { useRoomSidebar } from "../hooks/useRoomSidebar";
@@ -603,6 +605,20 @@ export default function RoomPage() {
             onOpenSearch={() => setSearchOpen(true)}
             searchOpen={searchOpen}
           />
+
+          {collaboration && collaboration.roomId === roomId && canReviewCollaboration(collaboration) && (
+              <section className="banner banner-info" aria-label="分工待复核">
+                <span className="banner-content">本轮已结束，等待启动复核</span>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={deviceScope() === "read_only" || collaborationActionBusy || stoppingCollaboration}
+                  onClick={() => void continueCollaboration()}
+                >
+                  开始轮次复核
+                </button>
+              </section>
+            )}
 
           <ApprovalCard
             pending={pendingInteractions}

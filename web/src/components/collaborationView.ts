@@ -221,6 +221,16 @@ export function canContinueCollaborationStep(
   );
 }
 
+export function canReviewCollaboration(batch: CollaborationBatch): boolean {
+  return (
+    canContinueCollaborationStep(batch) &&
+    batch.pendingAssignmentId === null &&
+    batch.reviewRunId === null &&
+    batch.assignments.some((entry) => entry.round === batch.currentRound) &&
+    !batch.assignments.some((entry) => entry.status === "queued" || entry.status === "running")
+  );
+}
+
 export function canSkipCollaborationStep(batch: CollaborationBatch): boolean {
   return (
     canContinueCollaborationStep(batch) &&

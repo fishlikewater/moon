@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ModelPrice, UsageSummary } from "@moon/shared";
@@ -165,11 +165,25 @@ describe("UsagePage 聚合展示", () => {
     expect(summaryMock.mock.calls[1][0]).toBe(0);
   });
 
+  it("较早的统计晚到时保留当前范围的总量", async () => {
+    let finish!: (value: UsageSummary) => void;
+    summaryMock.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "全部" }));
+    await screen.findByText("用量成员");
+    await act(async () => { finish({ ...summary, byAgent: [] }); });
+    expect(screen.getByText("用量成员")).toBeTruthy();
+  });
+
   it("加载失败显示错误横幅", async () => {
     summaryMock.mockRejectedValue(new Error("统计失败"));
     renderPage();
 
     expect((await screen.findByRole("alert")).textContent).toContain("统计失败");
+    summaryMock.mockResolvedValue(summary);
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    await screen.findByText("用量成员");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 

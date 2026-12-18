@@ -212,12 +212,13 @@
 }
 
 .composer-send:hover:not(:disabled) {
-  background: var(--color-primary);
+  background: var(--color-primary-deep);
+  box-shadow: var(--shadow-lift);
 }
 
 .composer-send:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
+  outline: 2px solid var(--color-primary-strong);
+  outline-offset: 2px;
 }
 
 .composer-send:disabled {

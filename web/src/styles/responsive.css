@@ -157,10 +157,6 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .agent-card {
-    flex-wrap: wrap;
-  }
-
   .agent-actions {
     width: 100%;
     justify-content: flex-end;

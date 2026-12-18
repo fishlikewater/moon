@@ -194,30 +194,38 @@ pub async fn recover_interrupted(
     let mut interrupted_collaborations = Vec::new();
     if collaborations_store.is_some() {
         let running = sqlx::query_as::<_, (i64, i64, i64)>(
-            "SELECT id, room_id, current_round FROM collaboration_batches
-              WHERE status = 'running' ORDER BY id",
+            "SELECT id, room_id, current_round FROM collaboration_batches AS batch
+              WHERE status = 'running' AND NOT (
+                awaiting_step = 1 AND pending_assignment_id IS NULL
+                AND review_run_id IS NULL AND stop_requested = 0
+                AND EXISTS (SELECT 1 FROM collaboration_assignments
+                             WHERE batch_id = batch.id AND round = batch.current_round)
+                AND NOT EXISTS (SELECT 1 FROM collaboration_assignments
+                                 WHERE batch_id = batch.id AND (status IN ('queued', 'running')
+                                    OR (round = batch.current_round AND status <> 'succeeded')))
+              ) ORDER BY id",
         )
         .fetch_all(&mut *tx)
         .await?;
-        if !running.is_empty() {
+        for (batch_id, room_id, current_round) in running {
             sqlx::query(
                 "UPDATE collaboration_batches
                     SET status = 'failed', stop_reason = 'interrupted', updated_at = ?
-                  WHERE status = 'running'",
+                  WHERE id = ? AND status = 'running'",
             )
             .bind(now)
+            .bind(batch_id)
             .execute(&mut *tx)
             .await?;
             sqlx::query(
                 "UPDATE collaboration_assignments
                     SET status = 'failed', error = 'interrupted', finished_at = ?
-                  WHERE status IN ('queued', 'running')",
+                  WHERE batch_id = ? AND status IN ('queued', 'running')",
             )
             .bind(now)
+            .bind(batch_id)
             .execute(&mut *tx)
             .await?;
-        }
-        for (batch_id, room_id, current_round) in running {
             let seq: i64 = sqlx::query_scalar(
                 "SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE room_id = ?",
             )

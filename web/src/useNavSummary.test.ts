@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api/client";
 import {
   loadNavSummary,
+  loadSidebarAgents,
   NAV_SUMMARY_REFRESH_MS,
   useNavSummary,
 } from "./useNavSummary";
@@ -70,10 +71,10 @@ describe("loadNavSummary", () => {
     expect(summary.recentRooms).toEqual([]);
   });
 
-  it("最近房间按创建时间倒序并截断到 5 个", async () => {
+  it("旧房间有新活动时排在新建房间之前，空活动回退创建时间并截断到 5 个", async () => {
     const rooms = [
       room(1, 30),
-      room(2, 10),
+      { ...room(2, 10), lastActivityAt: 90 },
       room(3, 70),
       room(4, 20),
       room(5, 60),
@@ -89,7 +90,7 @@ describe("loadNavSummary", () => {
     });
 
     expect(summary.roomCount).toBe(7);
-    expect(summary.recentRooms.map((item) => item.id)).toEqual([3, 5, 7, 6, 1]);
+    expect(summary.recentRooms.map((item) => item.id)).toEqual([2, 3, 5, 7, 6]);
   });
 
   it("同步抛出的依赖错误也被隔离", async () => {
@@ -161,6 +162,44 @@ describe("loadNavSummary", () => {
 const emptyInboxCounts = { needsYou: 0, running: 0, snoozed: 0, done: 0 };
 
 describe("useNavSummary 轮询", () => {
+  it("同批摘要和直聊共享一次读取，完成后的导航可看到新增智能体", async () => {
+    vi.mocked(api.agents.list).mockResolvedValueOnce([agent(1)]).mockResolvedValue([agent(1), agent(2)]);
+    vi.mocked(api.rooms.list).mockResolvedValue([]);
+    vi.mocked(api.rooms.overview).mockResolvedValue([]);
+    vi.mocked(api.inbox.counts).mockResolvedValue(emptyInboxCounts);
+    const [summary, directAgents] = await Promise.all([loadNavSummary(), loadSidebarAgents()]);
+    expect(summary.agentCount).toBe(1);
+    expect(directAgents.map((entry) => entry.id)).toEqual([1]);
+    expect((await loadNavSummary()).agentCount).toBe(2);
+  });
+
+  it("先返回的最新计数不会被慢轮询或迟到的初始摘要覆盖", async () => {
+    vi.useFakeTimers();
+    let finishAgents!: (agents: Agent[]) => void;
+    let finishPoll!: (counts: typeof emptyInboxCounts) => void;
+    vi.mocked(api.agents.list).mockReturnValueOnce(new Promise((resolve) => { finishAgents = resolve; }));
+    vi.mocked(api.rooms.list).mockResolvedValue([]);
+    vi.mocked(api.rooms.overview).mockResolvedValue([]);
+    vi.mocked(api.inbox.counts)
+      .mockResolvedValueOnce(emptyInboxCounts)
+      .mockReturnValueOnce(new Promise((resolve) => { finishPoll = resolve; }))
+      .mockResolvedValueOnce({ ...emptyInboxCounts, needsYou: 7 });
+    const { result, unmount } = renderHook(() => useNavSummary("/rooms"));
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(2 * NAV_SUMMARY_REFRESH_MS); });
+      expect(result.current.inboxNeedsYou).toBe(7);
+      await act(async () => {
+        finishPoll({ ...emptyInboxCounts, needsYou: 4 });
+        finishAgents([agent(1)]);
+      });
+      expect(result.current.agentCount).toBe(1);
+      expect(result.current.inboxNeedsYou).toBe(7);
+    } finally {
+      unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it("每 30 秒只刷新收件箱计数，失败保留旧值", async () => {
     vi.useFakeTimers();
     try {

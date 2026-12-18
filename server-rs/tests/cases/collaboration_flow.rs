@@ -281,6 +281,69 @@ async fn prepare(behavior: Arc<Behavior>) -> (crate::common::TestApp, i64, i64, 
 }
 
 #[tokio::test]
+async fn review_wait_survives_recovery_without_replaying_members() {
+    let behavior = Arc::new(Behavior::new(
+        Arc::new(|ids| delegation_text(ids, false)),
+        Arc::new(|_, _| review_stop("已复核")),
+        Arc::new(|_| "已交付".to_string()),
+    ));
+    let (app, room_id, _, _) = prepare(behavior.clone()).await;
+    post(&app, &format!("/api/rooms/{room_id}/messages"), json!({ "content": "请分工" })).await;
+    let batch = wait_batch(&app, room_id, |snapshot| {
+        snapshot["awaitingStep"] == true && snapshot["assignments"][0]["status"] == "succeeded"
+    }).await;
+    let batch_id = batch["id"].as_i64().unwrap();
+    let original = behavior.run_ids();
+    for _ in 0..2 {
+        let result = moon_server::services::recovery::recover_interrupted(
+            &app.state.db, None, Some(&app.state.collaboration_service.store), None,
+        ).await.unwrap();
+        assert_eq!(result.interrupted_collaborations, 0);
+        let inbox = get(&app, "/api/inbox").await;
+        let review = inbox.body["items"].as_array().unwrap().iter()
+            .find(|item| item["reason"] == "collaboration_review").unwrap();
+        assert_eq!(review["roomId"], room_id);
+        assert_eq!(review["section"], "needs_you");
+        assert!(app.state.inbox_service.mark_done(review["key"].as_str().unwrap()).await.is_err());
+        assert_eq!(behavior.run_ids(), original);
+    }
+    let uri = format!("/api/rooms/{room_id}/collaborations/{batch_id}/continue");
+    let (first, second) = tokio::join!(post(&app, &uri, Value::Null), post(&app, &uri, Value::Null));
+    let statuses = [first.status, second.status];
+    assert!(statuses.contains(&StatusCode::OK) && statuses.contains(&StatusCode::CONFLICT));
+    let finished = wait_batch(&app, room_id, |snapshot| snapshot["status"] == "completed").await;
+    assert_eq!(finished["assignments"], batch["assignments"]);
+    assert_eq!(behavior.run_ids().len(), original.len() + 1);
+    let inbox = get(&app, "/api/inbox").await;
+    assert!(inbox.body["items"].as_array().unwrap().iter()
+        .all(|item| item["reason"] != "collaboration_review"));
+}
+
+#[tokio::test]
+async fn review_wait_does_not_preserve_a_queued_member() {
+    let behavior = Arc::new(Behavior::new(
+        Arc::new(|ids| delegation_text(ids, true)),
+        Arc::new(|_, _| review_stop("不应触发")),
+        Arc::new(|_| "完成".to_string()),
+    ));
+    let (app, room_id, _, _) = prepare(behavior).await;
+    post(&app, &format!("/api/rooms/{room_id}/messages"), json!({ "content": "分工" })).await;
+    let batch = wait_batch(&app, room_id, |snapshot| snapshot["awaitingStep"] == true).await;
+    let id = batch["id"].as_i64().unwrap();
+    sqlx::query("UPDATE collaboration_batches SET pending_assignment_id = NULL WHERE id = ?")
+        .bind(id).execute(app.state.db.pool()).await.unwrap();
+    let store = &app.state.collaboration_service.store;
+    assert!(!store.claim_review(id, 1).await.unwrap());
+    let result = moon_server::services::recovery::recover_interrupted(
+        &app.state.db, None, Some(store), None,
+    ).await.unwrap();
+    assert_eq!(result.interrupted_collaborations, 1);
+    let finished = wait_batch(&app, room_id, |snapshot| snapshot["status"] == "failed").await;
+    assert_eq!(finished["stopReason"], "interrupted");
+    assert_eq!(finished["assignments"][1]["status"], "failed");
+}
+
+#[tokio::test]
 async fn reviews_completed_round_and_continues_to_next() {
     let behavior = Arc::new(Behavior::new(
         Arc::new(|ids| delegation_text(ids, true)),

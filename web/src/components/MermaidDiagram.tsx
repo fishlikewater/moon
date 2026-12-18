@@ -27,10 +27,8 @@ export function MermaidDiagram({ code }: { code: string }) {
       setState({ status: "loading" });
       try {
         const mermaid = (await import("mermaid")).default;
-        const theme =
-          document.documentElement.dataset.theme === "dark"
-            ? "dark"
-            : "default";
+        const appearance = document.documentElement.dataset.theme;
+        const theme = appearance === "dark" || appearance === "midnight" ? "dark" : "default";
         mermaid.initialize({
           startOnLoad: false,
           securityLevel: "strict",

@@ -22,7 +22,7 @@ use crate::store::inbox_state::{InboxStateRow, INBOX_STATUS_DONE, INBOX_STATUS_S
 use crate::store::interactions::InteractionInboxRow;
 use crate::store::read_state::READ_STATE_PRINCIPAL;
 use crate::store::{
-    AgentStore, InboxStateStore, InteractionStore, ReadStateStore, RoomStore, RunStore, SourceStore,
+    AgentStore, CollaborationStore, InboxStateStore, InteractionStore, ReadStateStore, RoomStore, RunStore, SourceStore,
     TaskStore, WorkflowStore,
 };
 
@@ -36,6 +36,7 @@ const WORKFLOW_RUN_LIMIT: i64 = 50;
 const CANDIDATE_LIMIT: i64 = 50;
 
 pub struct InboxService {
+    collaborations: CollaborationStore,
     rooms: RoomStore,
     agents: AgentStore,
     interactions: InteractionStore,
@@ -49,6 +50,7 @@ pub struct InboxService {
 
 impl InboxService {
     pub fn new(
+        collaborations: CollaborationStore,
         rooms: RoomStore,
         agents: AgentStore,
         interactions: InteractionStore,
@@ -60,6 +62,7 @@ impl InboxService {
         inbox_state: InboxStateStore,
     ) -> Self {
         Self {
+            collaborations,
             rooms,
             agents,
             interactions,
@@ -155,6 +158,31 @@ impl InboxService {
                     InboxSection::NeedsYou,
                 ));
             }
+        }
+        for (id, room_id, moderator_id, round, updated_at) in self.collaborations.waiting_reviews().await? {
+            let Some(room) = room_by_id.get(&room_id) else {
+                continue;
+            };
+            items.push(InboxItem {
+                key: format!("collaboration:{id}:{round}:review"),
+                room_id,
+                room_name: room.name.clone(),
+                agent_id: Some(moderator_id),
+                agent_name: agent_by_id.get(&moderator_id).map(|agent| agent.name.clone()),
+                reason: InboxReason::CollaborationReview,
+                section: InboxSection::NeedsYou,
+                created_at: updated_at,
+                unread_count: 0,
+                interaction_id: None,
+                interaction_status: None,
+                run_id: None,
+                task_id: None,
+                workflow_run_id: None,
+                candidate_id: None,
+                title: None,
+                summary: None,
+                snoozed_until: None,
+            });
         }
         for task in review_tasks.iter().chain(blocked_tasks.iter()) {
             let Some(room) = room_by_id.get(&task.room_id).copied() else {
@@ -292,6 +320,9 @@ impl InboxService {
     /// 标记完成：只写覆盖状态；审批/提问与进行中运行必须走各自入口。
     pub async fn mark_done(&self, item_key: &str) -> AppResult<InboxItem> {
         let item = self.find_item(item_key).await?;
+        if item.reason == InboxReason::CollaborationReview {
+            return Err(AppError::constraint("请在房间内处理分工复核"));
+        }
         if item.reason == InboxReason::Running {
             return Err(AppError::constraint("进行中的运行不能标记完成"));
         }
@@ -485,7 +516,7 @@ fn candidate_item(candidate: &IntakeCandidate, room: &Room) -> InboxItem {
 /// 需要你处理时的排序权重：任务验收/阻塞与来源候选优先，其余按时间。
 fn needs_you_rank(reason: InboxReason) -> u8 {
     match reason {
-        InboxReason::Review | InboxReason::Blocked | InboxReason::Candidate => 0,
+        InboxReason::Review | InboxReason::CollaborationReview | InboxReason::Blocked | InboxReason::Candidate => 0,
         InboxReason::Approval | InboxReason::Question | InboxReason::Failed => 1,
         InboxReason::Unread | InboxReason::Running => 2,
     }
@@ -587,6 +618,7 @@ mod tests {
         .await
         .expect("fixture");
         let service = InboxService::new(
+            CollaborationStore::new(db.clone()),
             RoomStore::new(db.clone()),
             AgentStore::new(db.clone()),
             InteractionStore::new(db.clone()),

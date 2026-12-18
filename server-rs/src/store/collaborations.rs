@@ -359,6 +359,19 @@ impl CollaborationStore {
         rows.into_iter().map(map_assignment_row).collect()
     }
 
+    pub async fn waiting_reviews(&self) -> AppResult<Vec<(i64, i64, i64, i64, i64)>> {
+        Ok(sqlx::query_as(
+            "SELECT id, room_id, moderator_agent_id, current_round, updated_at
+               FROM collaboration_batches AS batch
+              WHERE status = 'running' AND awaiting_step = 1 AND stop_requested = 0
+                AND pending_assignment_id IS NULL AND review_run_id IS NULL
+                AND NOT EXISTS (SELECT 1 FROM collaboration_assignments
+                                 WHERE batch_id = batch.id AND status IN ('queued', 'running'))",
+        )
+        .fetch_all(self.pool())
+        .await?)
+    }
+
     pub async fn list_running(&self) -> AppResult<Vec<CollaborationBatch>> {
         let rows = sqlx::query_as::<_, BatchRow>(&format!(
             "SELECT {BATCH_COLUMNS} FROM collaboration_batches
@@ -414,7 +427,7 @@ impl CollaborationStore {
                 AND review_run_id IS NULL
                 AND NOT EXISTS (
                   SELECT 1 FROM collaboration_assignments
-                   WHERE batch_id = ? AND status = 'running'
+                   WHERE batch_id = ? AND status IN ('queued', 'running')
                 )",
         )
         .bind(now_ms())

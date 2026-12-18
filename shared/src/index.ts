@@ -616,6 +616,7 @@ export interface RoomOverview {
 
 /** 收件箱原因；服务端派生，前端不推断。 */
 export type InboxReason =
+  | "collaboration_review"
   | "approval"
   | "question"
   | "failed"

@@ -115,16 +115,45 @@ impl WorkflowStore {
     }
 
     /// 从 `paused` 原子地转回 `running`；状态已变化时返回 false。
-    pub async fn set_running(&self, id: i64) -> AppResult<bool> {
+    pub async fn claim_resume(
+        &self,
+        id: i64,
+        input: Option<(&str, WorkflowStepKind, &serde_json::Value)>,
+    ) -> AppResult<bool> {
+        let mut transaction = self.pool().begin_with("BEGIN IMMEDIATE").await?;
+        let now = now_ms();
+        if let Some((name, kind, value)) = input {
+            let step = sqlx::query(
+                "UPDATE workflow_steps SET status = 'done', result_json = ?, error = NULL,
+                        finished_at = ? WHERE run_id = ? AND name = ? AND kind = ?
+                        AND status = 'waiting'",
+            )
+            .bind(serde_json::to_string(value)?)
+            .bind(now)
+            .bind(id)
+            .bind(name)
+            .bind(kind.as_str())
+            .execute(&mut *transaction)
+            .await?;
+            if step.rows_affected() != 1 {
+                return Ok(false);
+            }
+        }
         let result = sqlx::query(
             "UPDATE workflow_runs SET status = 'running', error = NULL, ended_at = NULL,
-                    updated_at = ? WHERE id = ? AND status = 'paused'",
+                    updated_at = ? WHERE id = ? AND status = 'paused'
+                    AND NOT EXISTS (SELECT 1 FROM workflow_steps WHERE run_id = ? AND status = 'waiting')",
         )
-        .bind(now_ms())
+        .bind(now)
         .bind(id)
-        .execute(self.pool())
+        .bind(id)
+        .execute(&mut *transaction)
         .await?;
-        Ok(result.rows_affected() > 0)
+        if result.rows_affected() != 1 {
+            return Ok(false);
+        }
+        transaction.commit().await?;
+        Ok(true)
     }
 
     pub async fn set_title(&self, id: i64, title: &str) -> AppResult<()> {
@@ -277,48 +306,6 @@ impl WorkflowStore {
         .execute(self.pool())
         .await?;
         Ok(())
-    }
-
-    /// 写入 ask 答案；只有匹配的等待中 ask 步骤会被更新。
-    pub async fn answer_step(
-        &self,
-        run_id: i64,
-        name: &str,
-        answer: &serde_json::Value,
-    ) -> AppResult<bool> {
-        let updated = sqlx::query(
-            "UPDATE workflow_steps SET status = 'done', result_json = ?, error = NULL,
-                    finished_at = ? WHERE run_id = ? AND name = ? AND kind = 'ask'
-                    AND status = 'waiting'",
-        )
-        .bind(serde_json::to_string(answer)?)
-        .bind(now_ms())
-        .bind(run_id)
-        .bind(name)
-        .execute(self.pool())
-        .await?;
-        Ok(updated.rows_affected() > 0)
-    }
-
-    /// 写入 wait 信号 payload；只有匹配的等待中 wait 步骤会被更新。
-    pub async fn signal_step(
-        &self,
-        run_id: i64,
-        name: &str,
-        payload: &serde_json::Value,
-    ) -> AppResult<bool> {
-        let updated = sqlx::query(
-            "UPDATE workflow_steps SET status = 'done', result_json = ?, error = NULL,
-                    finished_at = ? WHERE run_id = ? AND name = ? AND kind = 'wait'
-                    AND status = 'waiting'",
-        )
-        .bind(serde_json::to_string(payload)?)
-        .bind(now_ms())
-        .bind(run_id)
-        .bind(name)
-        .execute(self.pool())
-        .await?;
-        Ok(updated.rows_affected() > 0)
     }
 
     /// 返回运行当前等待中的步骤；正常运行最多一个。

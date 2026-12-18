@@ -21,6 +21,7 @@ pub enum InboxReason {
     Unread,
     /// 任务等待验收。
     Review,
+    CollaborationReview,
     /// 任务被阻塞。
     Blocked,
     /// 来源候选等待接受或忽略。

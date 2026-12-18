@@ -1,15 +1,17 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
+import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import type { Agent, Room, RoomOverview } from "@moon/shared";
 import { api, errorMessage } from "../../api/client";
 import { AgentAvatar } from "../AgentAvatar";
 import { RoomStatusBadge } from "../RoomStatusBadge";
-import type { NavSummary } from "../../useNavSummary";
+import { loadSidebarAgents, NAV_SUMMARY_REFRESH_MS, type NavSummary } from "../../useNavSummary";
 import { DirectChatPickerDialog } from "./DirectChatPickerDialog";
 import {
   readSidebarDirectsCollapsed,
   SHELL_NAV_ITEMS,
   writeSidebarDirectsCollapsed,
+  activeSection,
+  type ShellNavItem,
   type ShellSection,
 } from "./shellNav";
 
@@ -97,7 +99,7 @@ interface DirectChatData {
 
 async function loadDirectChatData(): Promise<DirectChatData> {
   const [agents, rooms, activeRuns, overviews] = await Promise.all([
-    api.agents.list(),
+    loadSidebarAgents(),
     api.rooms.list("direct"),
     api.runs.active().catch(() => null),
     api.rooms.overview("direct").catch(() => null),
@@ -254,6 +256,16 @@ function HarnessesIcon() {
 }
 
 function SectionIcon({ section }: { section: ShellSection }) {
+  if (section === "inbox" || section === "workflows") {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+        strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d={section === "inbox"
+          ? "M3 13 6 5h12l3 8v6H3zM3 13h5l2 3h4l2-3h5"
+          : "M3 3h6v6H3zM15 15h6v6h-6zM6 9v6q0 3 3 3h6M15 6h6m-3-3v6"} />
+      </svg>
+    );
+  }
   if (section === "models") {
     return <ModelsIcon />;
   }
@@ -344,6 +356,70 @@ function countFor(section: ShellSection, summary: NavSummary): number | null {
   return null;
 }
 
+type NavigationProps = Pick<AppSidebarProps, "summary" | "onNavigate" | "collapsed">;
+
+function NavigationLinks({ group, summary, onNavigate, collapsed }: NavigationProps & {
+  group?: ShellNavItem["group"];
+}) {
+  return SHELL_NAV_ITEMS.filter((item) => !group || item.group === group).map((item) => {
+    const count = countFor(item.section, summary);
+    const showsCount =
+      item.section === "agents" ||
+      item.section === "rooms" ||
+      item.section === "inbox";
+    return (
+      <NavLink
+        key={item.section}
+        to={item.to}
+        onClick={onNavigate}
+        aria-label={collapsed ? item.label : undefined}
+        title={collapsed ? item.label : undefined}
+        className={({ isActive }) =>
+          isActive ? "app-nav-link active" : "app-nav-link"
+        }
+      >
+        <SectionIcon section={item.section} />
+        <span className="app-nav-label">{item.label}</span>
+        {showsCount && (
+          <span
+            className="app-nav-count"
+            aria-label={count === null ? "数量不可用" : `${count} 项`}
+          >
+            {count === null
+              ? "—"
+              : item.section === "inbox" && count > 99
+                ? "99+"
+                : count}
+          </span>
+        )}
+      </NavLink>
+    );
+  });
+}
+
+function NavigationGroup({ group, ...props }: NavigationProps & {
+  group: "history" | "connections";
+}) {
+  const { pathname } = useLocation();
+  const section = activeSection(pathname);
+  const active = SHELL_NAV_ITEMS.some((item) => item.section === section && item.group === group);
+  const [open, setOpen] = useState(active);
+  useEffect(() => {
+    if (active) setOpen(true);
+  }, [active, pathname]);
+  return (
+    <div className="app-nav-group">
+      <button type="button" className={active && !open ? "app-nav-link active" : "app-nav-link"}
+        aria-expanded={open} onClick={() => setOpen(!open)}>
+        <SectionIcon section={group === "history" ? "workflows" : "harnesses"} />
+        <span className="app-nav-label">{group === "history" ? "自动化与记录" : "模型与接入"}</span>
+        <span className="app-nav-caret" aria-hidden="true">{open ? "▾" : "▸"}</span>
+      </button>
+      {open && <NavigationLinks group={group} {...props} />}
+    </div>
+  );
+}
+
 /**
  * 左侧导航栏：品牌、主导航、最近房间与折叠/关闭入口。
  *
@@ -390,71 +466,35 @@ export function AppSidebar({
 
   // 路由变化后刷新：新建直聊、发送消息都会更新最近活动时间与运行点。
   useEffect(() => {
-    if (directChats !== undefined) {
-      return;
-    }
     let cancelled = false;
-    void loadDirectChatData()
-      .then((data) => {
-        if (!cancelled) {
-          setAgents(data.agents);
-          setFetchedDirects(data.rooms);
-          if (data.overviews !== null) {
-            setDirectOverviewState(data.overviews);
-          }
-          setAgentsError(null);
-          if (data.activeRoomIds !== null) {
-            setActiveDirectRoomIds(data.activeRoomIds);
-          }
-        }
-      })
-      .catch((cause) => {
-        // 直聊区块失败不影响主导航；保留上一次列表，但让选择器能看到失败原因。
-        if (!cancelled) {
-          setAgentsError(errorMessage(cause));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setAgentsLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
+    let sequence = 0;
+    const refresh = async () => {
+      if (directChats !== undefined) return;
+      const request = ++sequence;
+      try {
+        const data = await loadDirectChatData();
+        if (cancelled || request !== sequence) return;
+        setAgents(data.agents);
+        setFetchedDirects(data.rooms);
+        if (data.overviews !== null) setDirectOverviewState(data.overviews);
+        if (data.activeRoomIds !== null) setActiveDirectRoomIds(data.activeRoomIds);
+        setAgentsError(null);
+      } catch (cause) {
+        if (!cancelled && request === sequence) setAgentsError(errorMessage(cause));
+      } finally {
+        if (!cancelled && request === sequence) setAgentsLoading(false);
+      }
     };
-  }, [location.pathname, directChats]);
-
-  // 停在当前页面发消息时也要更新相对时间与运行点：30 秒轮询一次。
-  useEffect(() => {
-    let cancelled = false;
+    void refresh();
     const timer = window.setInterval(() => {
       setNow(Date.now());
-      if (directChats !== undefined) {
-        return;
-      }
-      void loadDirectChatData()
-        .then((data) => {
-          if (!cancelled) {
-            setAgents(data.agents);
-            setFetchedDirects(data.rooms);
-            if (data.overviews !== null) {
-              setDirectOverviewState(data.overviews);
-            }
-            setAgentsError(null);
-            if (data.activeRoomIds !== null) {
-              setActiveDirectRoomIds(data.activeRoomIds);
-            }
-          }
-        })
-        .catch(() => {
-          // 轮询失败保留上一次列表，不打断侧栏。
-        });
-    }, 30_000);
+      void refresh();
+    }, NAV_SUMMARY_REFRESH_MS);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [directChats]);
+  }, [location.pathname, directChats]);
 
   const entries =
     directChats ?? buildDirectChatEntries(fetchedDirects, agents);
@@ -526,170 +566,143 @@ export function AppSidebar({
       </div>
 
       <nav className="app-sidebar-nav" aria-label="主导航">
-        {SHELL_NAV_ITEMS.map((item) => {
-          const count = countFor(item.section, summary);
-          const showsCount =
-            item.section === "agents" ||
-            item.section === "rooms" ||
-            item.section === "inbox";
-          return (
-            <NavLink
-              key={item.section}
-              to={item.to}
-              onClick={onNavigate}
-              title={collapsed && !drawer ? item.label : undefined}
-              className={({ isActive }) =>
-                isActive ? "app-nav-link active" : "app-nav-link"
-              }
-            >
-              <SectionIcon section={item.section} />
-              <span className="app-nav-label">{item.label}</span>
-              {showsCount && (
-                <span
-                  className="app-nav-count"
-                  aria-label={count === null ? "数量不可用" : `${count} 项`}
-                >
-                  {count === null
-                    ? "—"
-                    : item.section === "inbox" && count > 99
-                      ? "99+"
-                      : count}
-                </span>
-              )}
-            </NavLink>
-          );
-        })}
+        <NavigationLinks group={collapsed ? undefined : "main"} summary={summary}
+          collapsed={collapsed} onNavigate={onNavigate} />
       </nav>
 
       {!collapsed && (
-        <div className="app-sidebar-direct">
-          <div className="app-sidebar-section-head">
-            <button
-              type="button"
-              className="app-sidebar-section-toggle"
-              aria-expanded={!directsCollapsed}
-              onClick={toggleDirects}
-            >
-              <span className="app-sidebar-section-caret" aria-hidden="true">
-                {directsCollapsed ? "▸" : "▾"}
-              </span>
-              对话
-            </button>
-            <button
-              type="button"
-              className="app-sidebar-icon-button app-sidebar-direct-add"
-              aria-label="发起直聊"
-              title="发起直聊"
-              aria-expanded={pickerOpen}
-              onClick={() => {
-                setPickerError(null);
-                setPickerOpen((open) => !open);
-              }}
-            >
-              ✎
-            </button>
-          </div>
-
-          {!directsCollapsed &&
-            (entries.length === 0 ? (
-              <p className="app-sidebar-empty">点 ✎ 选择智能体开始对话</p>
+        <div className="app-sidebar-scroll">
+          <div className="app-sidebar-recent">
+            <p className="app-sidebar-section-title">最近房间</p>
+            {summary.recentRooms.length === 0 ? (
+              <p className="app-sidebar-empty">{recentEmpty}</p>
             ) : (
-              <ul className="app-sidebar-direct-list">
-                {entries.map((entry) => {
-                  const overview = directOverviewMap[entry.roomId];
-                  return (
-                    <li key={entry.roomId}>
-                      <Link
-                        to={`/chat/room/${entry.roomId}`}
-                        className="app-sidebar-direct-link"
-                        onClick={onNavigate}
-                        title={`与 ${entry.agentName} 对话`}
-                      >
-                        <AgentAvatar
-                          id={entry.agentId}
-                          name={entry.agentName}
-                          size="sm"
+              <ul className="app-sidebar-recent-list">
+                {summary.recentRooms.map((room) => (
+                  <li key={room.id}>
+                    <NavLink
+                      to={`/rooms/${room.id}`}
+                      className="app-sidebar-recent-link"
+                      onClick={onNavigate}
+                      title={room.workspaceDir}
+                    >
+                      <span aria-hidden="true">#</span>
+                      <span className="app-sidebar-recent-name">{room.name}</span>
+                      {summary.roomOverviews[room.id] !== undefined && (
+                        <RoomStatusBadge
+                          status={summary.roomOverviews[room.id].status}
+                          unreadCount={summary.roomOverviews[room.id].unreadCount}
                         />
-                        <span className="app-sidebar-direct-body">
-                          <span className="app-sidebar-direct-name">
-                            {entry.agentName}
-                          </span>
-                          <span className="app-sidebar-direct-meta">
-                            {formatRelativeTime(entry.lastActivityAt, now)}
-                          </span>
-                        </span>
-                        {overview !== undefined && (
-                          <RoomStatusBadge
-                            status={overview.status}
-                            unreadCount={overview.unreadCount}
-                          />
-                        )}
-                        {activeDirectRoomIds.has(entry.roomId) && (
-                          <span
-                            className="live-dot app-sidebar-direct-dot"
-                            title="正在运行"
-                            aria-label="正在运行"
-                          />
-                        )}
-                      </Link>
-                    </li>
-                  );
-                })}
+                      )}
+                      <span className="app-sidebar-recent-meta">
+                        {room.memberIds.length} 人
+                      </span>
+                    </NavLink>
+                  </li>
+                ))}
               </ul>
-            ))}
+            )}
+          </div>
+          <div className="app-sidebar-direct">
+            <div className="app-sidebar-section-head">
+              <button
+                type="button"
+                className="app-sidebar-section-toggle"
+                aria-expanded={!directsCollapsed}
+                onClick={toggleDirects}
+              >
+                <span className="app-sidebar-section-caret" aria-hidden="true">
+                  {directsCollapsed ? "▸" : "▾"}
+                </span>
+                直聊
+              </button>
+              <button
+                type="button"
+                className="app-sidebar-icon-button app-sidebar-direct-add"
+                aria-label="发起直聊"
+                title="发起直聊"
+                aria-expanded={pickerOpen}
+                onClick={() => {
+                  setPickerError(null);
+                  setPickerOpen((open) => !open);
+                }}
+              >
+                ✎
+              </button>
+            </div>
 
-          {pickerOpen && (
-            <DirectChatPickerDialog
-              agents={agents}
-              loading={agentsLoading}
-              loadError={agentsError}
-              existingAgentIds={existingAgentIds}
-              busy={pickerBusy}
-              error={pickerError}
-              onPick={(agentId) => void startDirectChat(agentId)}
-              onClose={() => setPickerOpen(false)}
-            />
-          )}
-        </div>
-      )}
-
-      {!collapsed && (
-        <div className="app-sidebar-recent">
-          <p className="app-sidebar-section-title">最近房间</p>
-          {summary.recentRooms.length === 0 ? (
-            <p className="app-sidebar-empty">{recentEmpty}</p>
-          ) : (
-            <ul className="app-sidebar-recent-list">
-              {summary.recentRooms.map((room) => (
-                <li key={room.id}>
-                  <Link
-                    to={`/rooms/${room.id}`}
-                    className="app-sidebar-recent-link"
-                    onClick={onNavigate}
-                    title={room.workspaceDir}
-                  >
-                    <span className="app-sidebar-recent-name">{room.name}</span>
-                    {summary.roomOverviews[room.id] !== undefined && (
-                      <RoomStatusBadge
-                        status={summary.roomOverviews[room.id].status}
-                        unreadCount={summary.roomOverviews[room.id].unreadCount}
-                      />
-                    )}
-                    <span className="app-sidebar-recent-meta">
-                      {room.memberIds.length} 人
-                    </span>
-                  </Link>
-                </li>
+            {!directsCollapsed &&
+              (entries.length === 0 ? (
+                <p className="app-sidebar-empty">点 ✎ 选择智能体开始对话</p>
+              ) : (
+                <ul className="app-sidebar-direct-list">
+                  {entries.map((entry) => {
+                    const overview = directOverviewMap[entry.roomId];
+                    return (
+                      <li key={entry.roomId}>
+                        <NavLink
+                          to={`/chat/room/${entry.roomId}`}
+                          className="app-sidebar-direct-link"
+                          onClick={onNavigate}
+                          title={`与 ${entry.agentName} 对话`}
+                        >
+                          <AgentAvatar
+                            id={entry.agentId}
+                            name={entry.agentName}
+                            size="sm"
+                          />
+                          <span className="app-sidebar-direct-body">
+                            <span className="app-sidebar-direct-name">
+                              {entry.agentName}
+                            </span>
+                            <span className="app-sidebar-direct-meta">
+                              {formatRelativeTime(entry.lastActivityAt, now)}
+                            </span>
+                          </span>
+                          {overview !== undefined && (
+                            <RoomStatusBadge
+                              status={overview.status}
+                              unreadCount={overview.unreadCount}
+                            />
+                          )}
+                          {activeDirectRoomIds.has(entry.roomId) && (
+                            <span
+                              className="live-dot app-sidebar-direct-dot"
+                              title="正在运行"
+                              aria-label="正在运行"
+                            />
+                          )}
+                        </NavLink>
+                      </li>
+                    );
+                  })}
+                </ul>
               ))}
-            </ul>
-          )}
+
+            {pickerOpen && (
+              <DirectChatPickerDialog
+                agents={agents}
+                loading={agentsLoading}
+                loadError={agentsError}
+                existingAgentIds={existingAgentIds}
+                busy={pickerBusy}
+                error={pickerError}
+                onPick={(agentId) => void startDirectChat(agentId)}
+                onClose={() => setPickerOpen(false)}
+              />
+            )}
+          </div>
+          <nav className="app-sidebar-secondary" aria-label="更多功能">
+            <NavigationGroup group="history" summary={summary} onNavigate={onNavigate} />
+            <NavigationGroup group="connections" summary={summary} onNavigate={onNavigate} />
+          </nav>
         </div>
       )}
-
-      <div className="app-sidebar-footer">
-        <span className="app-sidebar-status-dot" aria-hidden="true" />
-        {!collapsed && <span>本地 · 单机</span>}
-      </div>
+      {!collapsed && (
+        <div className="app-sidebar-footer">
+          <NavigationLinks group="footer" summary={summary} onNavigate={onNavigate} />
+        </div>
+      )}
     </aside>
   );
 }

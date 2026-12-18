@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type {
   ModelPrice,
   UsageDay,
@@ -140,25 +140,33 @@ export default function UsagePage() {
   const [priceError, setPriceError] = useState<string | null>(null);
   const [savingPrice, setSavingPrice] = useState(false);
 
+  const latestSummary = useRef(0);
+  const latestPrices = useRef(0);
   const loadSummary = useCallback(async (): Promise<void> => {
+    const request = ++latestSummary.current;
     setLoading(true);
+    setError(null);
+    setSummary(null);
     try {
       const now = Date.now();
-      setSummary(await api.usage.summary(rangeStart(range, now), now));
-      setError(null);
+      const next = await api.usage.summary(rangeStart(range, now), now);
+      if (request === latestSummary.current) setSummary(next);
     } catch (cause) {
-      setError(errorMessage(cause));
+      if (request === latestSummary.current) setError(errorMessage(cause));
     } finally {
-      setLoading(false);
+      if (request === latestSummary.current) setLoading(false);
     }
   }, [range]);
 
   const loadPrices = useCallback(async (): Promise<void> => {
+    const request = ++latestPrices.current;
     try {
-      setPrices(await api.usage.prices.list());
+      const next = await api.usage.prices.list();
+      if (request !== latestPrices.current) return;
+      setPrices(next);
       setPricesError(null);
     } catch (cause) {
-      setPricesError(errorMessage(cause));
+      if (request === latestPrices.current) setPricesError(errorMessage(cause));
     }
   }, []);
 
@@ -235,6 +243,9 @@ export default function UsagePage() {
       {error !== null && (
         <p className="banner error" role="alert">
           {error}
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void loadSummary()}>
+            重试
+          </button>
         </p>
       )}
 
@@ -326,9 +337,12 @@ export default function UsagePage() {
         {pricesError !== null && (
           <p className="banner error" role="alert">
             {pricesError}
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void loadPrices()}>
+              重试
+            </button>
           </p>
         )}
-        {prices.length === 0 ? (
+        {prices.length === 0 ? pricesError === null && (
           <p className="muted small">还没有配置模型单价。</p>
         ) : (
           <table className="usage-table">

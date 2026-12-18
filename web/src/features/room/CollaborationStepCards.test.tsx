@@ -121,13 +121,18 @@ describe("CollaborationStepCards", () => {
         ],
       }),
     );
-    expect(screen.getByText("本轮已完成，等待启动复核")).toBeTruthy();
+    expect(screen.getByText("本轮已结束，等待启动复核")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "开始轮次复核" }));
     expect(onContinue).toHaveBeenCalledTimes(1);
     expect(onSkip).not.toHaveBeenCalled();
     expect(
       screen.queryByRole("button", { name: "跳过第 1 步" }),
     ).toBeNull();
+  });
+
+  it("指针丢失但仍有排队成员时不误导用户启动复核", () => {
+    renderCards(batch({ pendingAssignmentId: null, assignments: [assignment({ status: "queued" })] }));
+    expect(screen.queryByRole("button", { name: "开始轮次复核" })).toBeNull();
   });
 
   it("运行中不显示继续、跳过与返工", () => {

@@ -43,7 +43,7 @@ const stylesDir = path.dirname(fileURLToPath(import.meta.url));
 // 评审修复：补思考流式摘要左右渐隐遮罩，基线随之更新。
 // 消息内容去气泡（用户/智能体/系统统一无框正文）并更新折叠渐隐底色，基线随之更新。
 const baselineSha256 =
-  "9a47f449181bd16c0cabf3a412d75dd92e487322876462ebca9849c0c2cb3885";
+  "9df5cc92e6a1549d6e03c7b3e959090f65422ae3fea117294480cbd200959653";
 
 function normalize(value: string): string {
   return value.replace(/\r\n/g, "\n");

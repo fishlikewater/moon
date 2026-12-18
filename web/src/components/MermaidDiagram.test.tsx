@@ -52,8 +52,8 @@ describe("MermaidDiagram", () => {
     });
   });
 
-  it("暗色主题使用 dark 主题", async () => {
-    document.documentElement.dataset.theme = "dark";
+  it.each(["dark", "midnight"])("%s 主题使用 dark 图表", async (appearance) => {
+    document.documentElement.dataset.theme = appearance;
     mermaidMock.render.mockResolvedValue({ svg: "<svg></svg>" });
 
     render(<MermaidDiagram code={"graph TD\nA-->B"} />);

@@ -1,9 +1,7 @@
 /* 折叠为图标栏：隐藏文字与二级区域，保留图标与计数语义。 */
 .app-sidebar.is-collapsed .app-brand-text,
 .app-sidebar.is-collapsed .app-nav-label,
-.app-sidebar.is-collapsed .app-nav-count,
-.app-sidebar.is-collapsed .app-sidebar-recent,
-.app-sidebar.is-collapsed .app-sidebar-footer span:not(.app-sidebar-status-dot) {
+.app-sidebar.is-collapsed .app-nav-count {
   display: none;
 }
 
@@ -21,8 +19,10 @@
   padding: 0;
 }
 
-.app-sidebar.is-collapsed .app-sidebar-footer {
-  justify-content: center;
+.app-sidebar.is-collapsed .app-sidebar-nav {
+  flex: 1;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 /* 页头主题切换按钮：与导航同高、圆形，颜色全部来自 tokens。 */

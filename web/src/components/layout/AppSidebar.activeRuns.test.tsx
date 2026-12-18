@@ -109,6 +109,18 @@ describe("AppSidebar 运行点读取服务端活跃运行", () => {
     expect(screen.getByText("小助手")).toBeTruthy();
   });
 
+  it("慢轮询不能把已结束的直聊重新标为运行中", async () => {
+    let release!: (runs: { roomId: number }[]) => void;
+    const slow = new Promise<{ roomId: number }[]>((resolve) => { release = resolve; });
+    env.active.mockResolvedValueOnce([{ roomId: 42 }]).mockReturnValueOnce(slow).mockResolvedValue([]);
+    renderSidebar();
+    await screen.findByLabelText("正在运行");
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(screen.queryByLabelText("正在运行")).toBeNull();
+    await act(async () => { release([{ roomId: 42 }]); });
+    expect(screen.queryByLabelText("正在运行")).toBeNull();
+  });
+
   it("活跃接口失败时列表仍渲染且保留上一次运行点", async () => {
     env.active.mockResolvedValue([{ roomId: 42 }]);
     renderSidebar();

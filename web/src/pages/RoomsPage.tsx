@@ -497,6 +497,9 @@ export default function RoomsPage() {
       {error !== null && !formOpen && (
         <p className="banner error" role="alert">
           {error}
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void reload()}>
+            重新加载
+          </button>
         </p>
       )}
 
@@ -555,7 +558,10 @@ export default function RoomsPage() {
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
-                        onClick={() => setArchiveFilter("active")}
+                        onClick={() => {
+                          setRoomQuery("");
+                          setArchiveFilter("active");
+                        }}
                       >
                         查看活跃房间
                       </button>
@@ -582,9 +588,12 @@ export default function RoomsPage() {
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
-                      onClick={() => setRoomQuery("")}
+                      onClick={() => {
+                        setRoomQuery("");
+                        setArchiveFilter("active");
+                      }}
                     >
-                      清空搜索
+                      {archiveFilter === "archived" ? "清除筛选" : "清空搜索"}
                     </button>
                   }
                 />

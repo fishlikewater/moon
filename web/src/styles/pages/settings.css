@@ -118,9 +118,87 @@
 }
 
 .settings-segmented .btn[aria-pressed="true"] {
-  color: var(--color-on-primary);
-  background: var(--color-primary);
-  border-color: var(--color-primary);
+  color: var(--color-text-on-primary);
+  background: var(--color-primary-strong);
+  border-color: var(--color-primary-strong);
+}
+
+.theme-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr));
+  gap: var(--space-3);
+}
+
+.theme-choice {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-2);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.theme-choice:hover {
+  border-color: var(--color-primary-border);
+  background: var(--color-surface-muted);
+}
+
+.theme-choice[aria-pressed="true"] {
+  border-color: var(--color-primary-strong);
+  color: var(--color-primary-deep);
+  background: var(--color-primary-soft);
+}
+
+.theme-name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  padding-inline: var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.preview-light {
+  --preview-bg: var(--preview-light);
+  --preview-panel: var(--preview-light-panel);
+  --preview-accent: var(--preview-light-accent);
+}
+
+.preview-dark {
+  --preview-bg: var(--preview-dark);
+  --preview-panel: var(--preview-dark-panel);
+  --preview-accent: var(--preview-dark-accent);
+}
+
+.preview-midnight {
+  --preview-bg: var(--preview-midnight);
+  --preview-panel: var(--preview-midnight-panel);
+  --preview-accent: var(--preview-midnight-accent);
+}
+
+.theme-preview {
+  display: block;
+  height: 58px;
+  border-radius: var(--radius-sm);
+  background:
+    linear-gradient(var(--preview-accent) 0 0) 6% 26% / 17% 12% no-repeat,
+    linear-gradient(var(--preview-accent) 0 0) 47% 26% / 34% 9% no-repeat,
+    linear-gradient(var(--preview-panel) 0 0) 75% 68% / 57% 24% no-repeat,
+    linear-gradient(to right, var(--preview-panel) 26%, var(--preview-bg) 26%);
+}
+
+.preview-system {
+  background: linear-gradient(120deg, var(--preview-light) 50%, var(--preview-dark) 50%);
+  border: 1px solid var(--color-border);
+}
+
+@media (max-width: 640px) {
+  .theme-choices {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .settings-check {

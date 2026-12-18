@@ -197,6 +197,7 @@ export function useRoomChat(
   const lastScrollTopRef = useRef<number | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const optionsRef = useRef(options);
+  const reloadSequence = useRef(0);
   const reloadMessagesRef = useRef<() => Promise<void>>(async () => {});
   // 实时事件先入队，每帧只提交一次；非事件 action 会先冲刷队列。
   const eventQueueRef = useRef<QueuedEventAction[]>([]);
@@ -288,6 +289,7 @@ export function useRoomChat(
     if (roomId === null) {
       return;
     }
+    const request = ++reloadSequence.current;
     const wantsActivities = optionsRef.current.collectActivities === true;
     try {
       const [messages, activities] = await Promise.all([
@@ -297,15 +299,21 @@ export function useRoomChat(
           : Promise.resolve(undefined),
       ]);
       // 清理后的快照整体替换消息与活动，旧运行的活动随之清除。
+      if (request !== reloadSequence.current) return;
       dispatchAction({ kind: "replace_history", messages, activities });
     } catch (cause) {
-      optionsRef.current.onError?.(errorMessage(cause));
+      if (request === reloadSequence.current) {
+        optionsRef.current.onError?.(errorMessage(cause));
+      }
     }
   }, [roomId, dispatchAction]);
 
   // effect 里通过 ref 触发重拉，避免 applyEffect 与 reloadMessages 互相依赖。
   useEffect(() => {
     reloadMessagesRef.current = reloadMessages;
+    return () => {
+      reloadSequence.current += 1;
+    };
   }, [reloadMessages]);
 
   /** 页面侧的整表替换/补丁：读到最新消息表后写回。 */
@@ -381,6 +389,7 @@ export function useRoomChat(
       return;
     }
 
+    const request = ++reloadSequence.current;
     let cancelled = false;
     void (async () => {
       const wantsActivities = optionsRef.current.collectActivities === true;
@@ -396,16 +405,17 @@ export function useRoomChat(
       if (cancelled) {
         return;
       }
-      if (!messagesResult.ok) {
+      const current = request === reloadSequence.current;
+      if (current && !messagesResult.ok) {
         optionsRef.current.onError?.(errorMessage(messagesResult.cause));
       }
-      const messages = messagesResult.ok ? messagesResult.value : null;
+      const messages = current && messagesResult.ok ? messagesResult.value : null;
       // 拉取失败也要派发：页面级重拉不依赖消息请求是否成功。
       dispatchAction({
         kind: "resync",
         messages,
         now: Date.now(),
-        activities,
+        activities: current ? activities : undefined,
       });
 
       // 重同步以服务端交互表为准：WS 断线期间的结果事件已无法补发。
@@ -448,6 +458,7 @@ export function useRoomChat(
     }
 
     let cancelled = false;
+    const request = reloadSequence.current;
     setHistoryLoading(true);
     void (async () => {
       try {
@@ -458,13 +469,13 @@ export function useRoomChat(
             ? fetchRoomActivities(roomId)
             : Promise.resolve(undefined),
         ]);
-        if (cancelled) {
+        if (cancelled || request !== reloadSequence.current) {
           return;
         }
         // 历史快照与已到达的实时消息/活动合并，避免覆盖流式增量与实时事件。
         dispatchAction({ kind: "history", messages: history, activities });
       } catch (cause) {
-        if (!cancelled) {
+        if (!cancelled && request === reloadSequence.current) {
           optionsRef.current.onError?.(errorMessage(cause));
         }
       } finally {

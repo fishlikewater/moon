@@ -18,12 +18,15 @@
     <script>
       (function () {
         try {
-          var stored = localStorage.getItem("moon-theme");
+          var stored = null;
+          try {
+            stored = localStorage.getItem("moon-theme");
+          } catch {}
           var prefersDark =
             typeof window.matchMedia === "function" &&
             window.matchMedia("(prefers-color-scheme: dark)").matches;
           var theme =
-            stored === "light" || stored === "dark"
+            stored === "light" || stored === "dark" || stored === "midnight"
               ? stored
               : prefersDark
                 ? "dark"
@@ -33,7 +36,7 @@
 
           var meta = document.querySelector('meta[name="theme-color"]');
           if (meta) {
-            meta.setAttribute("content", theme === "dark" ? "#201b18" : "#faf6f0");
+            meta.setAttribute("content", theme === "midnight" ? "#0c1321" : theme === "dark" ? "#201b18" : "#faf6f0");
           }
         } catch (error) {
           document.documentElement.dataset.theme = "light";

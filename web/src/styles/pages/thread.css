@@ -146,7 +146,7 @@
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-2) 0;
-  border-bottom: 1px solid var(--color-border-subtle);
+  border-bottom: 1px solid var(--color-border);
 }
 
 .task-subscriptions-head {
@@ -209,7 +209,7 @@
   max-height: 220px;
   overflow: auto;
   padding: var(--space-2);
-  border: 1px solid var(--color-border-subtle);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-surface);
 }
@@ -223,7 +223,7 @@
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--color-text-primary);
+  color: var(--color-text);
   cursor: pointer;
   text-align: left;
 }

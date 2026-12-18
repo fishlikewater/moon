@@ -55,6 +55,7 @@ const css = await readStylesSource();
 
 const LIGHT_TOKENS = ":root {";
 const DARK_TOKENS = ':root[data-theme="dark"] {';
+const MIDNIGHT_TOKENS = ':root[data-theme="midnight"] {';
 
 interface BlockRange {
   start: number;
@@ -90,7 +91,7 @@ function tokenBlockBody(source: string, selector: string): string {
 
 /** 剥离两个 token 块，其余部分都受颜色守卫约束。 */
 function cssOutsideTokenBlocks(source: string): string {
-  return [LIGHT_TOKENS, DARK_TOKENS]
+  return [LIGHT_TOKENS, DARK_TOKENS, MIDNIGHT_TOKENS]
     .map((selector) => tokenBlockRange(source, selector))
     // 从后往前删，前面块的索引保持有效。
     .sort((a, b) => b.start - a.start)
@@ -159,11 +160,11 @@ describe("暗色主题 token 覆盖", () => {
     ).toBeGreaterThan(0);
   });
 
-  it("亮色块定义的颜色类 token 在暗色块中全部有同名定义", () => {
+  it.each([DARK_TOKENS, MIDNIGHT_TOKENS])("%s 覆盖全部颜色令牌", (selector) => {
     const lightTokens = tokenNames(tokenBlockBody(css, LIGHT_TOKENS)).filter(
       isColorToken,
     );
-    const darkTokens = new Set(tokenNames(tokenBlockBody(css, DARK_TOKENS)));
+    const darkTokens = new Set(tokenNames(tokenBlockBody(css, selector)));
     const missing = lightTokens.filter((name) => !darkTokens.has(name));
 
     expect(
@@ -172,7 +173,7 @@ describe("暗色主题 token 覆盖", () => {
     ).toBeGreaterThanOrEqual(40);
     expect(
       missing,
-      `暗色块缺少颜色 token，请在 :root[data-theme="dark"] 中补齐：${missing.join(", ")}`,
+      `${selector} 缺少颜色 token：${missing.join(", ")}`,
     ).toEqual([]);
   });
 });

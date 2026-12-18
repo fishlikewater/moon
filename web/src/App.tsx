@@ -21,7 +21,7 @@ import PairingPage from "./pages/PairingPage";
 import UnauthorizedRedirect from "./components/UnauthorizedRedirect";
 import { MacWindowControls } from "./components/layout/MacWindowControls";
 import { isDesktopShell, isMacDesktop } from "./desktopShell";
-import { useTheme } from "./useTheme";
+import { nextTheme, useTheme } from "./useTheme";
 import { useContentWidth } from "./useContentWidth";
 import AgentBuilderPage from "./pages/AgentBuilderPage";
 import HarnessesPage from "./pages/HarnessesPage";
@@ -134,15 +134,19 @@ function BackIcon() {
 }
 
 /**
- * 页头主题切换：亮色时显示月亮（切到暗色），暗色时显示太阳（切到亮色）。
+ * 页头图标和提示显示下一套主题。
  *
  * 初始主题由 useTheme 按存储/系统偏好解析，index.html 的内联脚本已在首帧前
  * 写入 data-theme，这里只负责后续切换。
  */
 function ThemeToggle() {
   const [theme, toggle] = useTheme();
-  const goesDark = theme === "light";
-  const label = goesDark ? "切换为暗色主题" : "切换为亮色主题";
+  const target = nextTheme(theme);
+  const label = {
+    light: "切换为亮色主题",
+    dark: "切换为暗色主题",
+    midnight: "切换为午夜蓝主题",
+  }[target];
 
   return (
     <button
@@ -152,7 +156,12 @@ function ThemeToggle() {
       aria-label={label}
       title={label}
     >
-      {goesDark ? <MoonIcon /> : <SunIcon />}
+      {target === "midnight" ? (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true">
+          <path d="M10 3a9 9 0 1 0 11 11A8 8 0 0 1 10 3Z" />
+          <path d="m17 2 1.2 3.8L22 7l-3.8 1.2L17 12l-1.2-3.8L12 7l3.8-1.2Z" />
+        </svg>
+      ) : target === "dark" ? <MoonIcon /> : <SunIcon />}
     </button>
   );
 }

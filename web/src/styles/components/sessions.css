@@ -26,6 +26,7 @@
 
 .sessions-filter input {
   min-width: 220px;
+  color: var(--color-text);
 }
 
 .sessions-filter select {
@@ -113,8 +114,19 @@
   border-top: none;
 }
 
-.sessions-table tbody tr:hover {
+.sessions-table tbody tr:is(:hover, :focus-within) {
   background: var(--color-surface-muted);
+}
+
+@media (max-width: 480px) {
+  .sessions-filter {
+    width: 100%;
+  }
+
+  .sessions-filter :is(input, select) {
+    flex: 1;
+    min-width: 0;
+  }
 }
 
 .session-table-id {
@@ -204,7 +216,7 @@
 }
 
 /* 暗色主题：同一色相换深底亮字；明度差保证文字对比度。 */
-:root[data-theme="dark"] .avatar:not(.avatar-user) {
+:root:is([data-theme="dark"], [data-theme="midnight"]) .avatar:not(.avatar-user) {
   color: hsl(var(--avatar-hue) 65% 86%);
   background: hsl(var(--avatar-hue) 26% 26%);
   border-color: hsl(var(--avatar-hue) 24% 38%);

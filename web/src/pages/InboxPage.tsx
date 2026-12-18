@@ -43,18 +43,20 @@ export default function InboxPage() {
     done: false,
   });
   const mountedRef = useRef(true);
+  const latestLoad = useRef(0);
   const readOnly = deviceScope() === "read_only";
 
   const load = useCallback(async () => {
+    const request = ++latestLoad.current;
     try {
       const next = await api.inbox.list();
-      if (!mountedRef.current) {
+      if (!mountedRef.current || request !== latestLoad.current) {
         return;
       }
       setData(next);
       setError(null);
     } catch (cause) {
-      if (mountedRef.current) {
+      if (mountedRef.current && request === latestLoad.current) {
         setError(errorMessage(cause));
       }
     }
@@ -151,12 +153,15 @@ export default function InboxPage() {
 
       {error !== null && (
         <p className="inbox-error" role="alert">
-          {error}
+          <span>{error}</span>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void load()}>
+            重新加载
+          </button>
         </p>
       )}
 
       {readOnly && (
-        <p className="inbox-error" role="status">
+        <p className="banner banner-info" role="status">
           此设备为只读权限：完成、稍后、重试、放弃与候选决策不可用。
         </p>
       )}

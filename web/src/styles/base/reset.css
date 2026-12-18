@@ -66,6 +66,7 @@ button,
 input,
 select,
 textarea {
+  accent-color: var(--color-primary-strong);
   font-family: inherit;
   font-size: inherit;
   color: inherit;
@@ -73,6 +74,15 @@ textarea {
 
 a {
   color: var(--color-primary-strong);
+}
+
+:where(input, select, textarea):focus-visible {
+  outline: 2px solid var(--color-primary-strong);
+  outline-offset: 2px;
+}
+
+:where(button, a, input, textarea, select) {
+  scroll-margin-block: var(--space-2);
 }
 
 svg {

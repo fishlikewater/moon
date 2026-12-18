@@ -277,6 +277,34 @@ describe("useRoomChat 运行活动", () => {
     expect(onError).not.toHaveBeenCalled();
   });
 
+  it("切房后旧的手动重载不能覆盖新房间历史", async () => {
+    listMessages.mockResolvedValueOnce([historyMessage()]);
+    const { result, rerender } = renderHook((roomId: number) => useRoomChat(roomId), { initialProps: 3 });
+    await waitFor(() => expect(result.current.messages[0]?.roomId).toBe(3));
+    let release!: (messages: Message[]) => void;
+    listMessages.mockReturnValueOnce(new Promise<Message[]>((resolve) => { release = resolve; }));
+    const late = result.current.reloadMessages();
+    listMessages.mockResolvedValueOnce([historyMessage({ roomId: 4, id: 20 })]);
+    rerender(4);
+    await waitFor(() => expect(result.current.messages[0]?.roomId).toBe(4));
+    await act(async () => { release([historyMessage()]); await late; });
+    expect(result.current.messages.map((entry) => entry.roomId)).toEqual([4]);
+  });
+
+  it("断线重同步成功后，旧的手动重载不能覆盖新消息", async () => {
+    const { result, rerender } = renderHook(() => useRoomChat(3));
+    await waitFor(() => expect(result.current.historyLoading).toBe(false));
+    let release!: (messages: Message[]) => void;
+    listMessages.mockReturnValueOnce(new Promise<Message[]>((resolve) => { release = resolve; }));
+    const late = result.current.reloadMessages();
+    listMessages.mockResolvedValueOnce([historyMessage({ id: 44, content: "重连后的消息" })]);
+    roomEvents.resyncToken = 1;
+    rerender();
+    await waitFor(() => expect(result.current.messages[0]?.id).toBe(44));
+    await act(async () => { release([]); await late; });
+    expect(result.current.messages[0]?.content).toBe("重连后的消息");
+  });
+
   it("reloadMessages 用新活动快照整体替换旧活动", async () => {
     listMessages.mockResolvedValueOnce([historyMessage()]);
     listActivities.mockResolvedValueOnce([runActivity(7, 1, "旧活动")]);

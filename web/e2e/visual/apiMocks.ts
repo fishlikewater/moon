@@ -106,8 +106,9 @@ function resolveMock(
       return FIXTURES.messagesByRoom[1];
     case "GET /api/rooms/20/messages":
       return FIXTURES.messagesByRoom[20];
+    case "GET /api/rooms/1/run-activities":
+    case "GET /api/rooms/20/run-activities":
     case "GET /api/rooms/1/runs":
-      return [];
     case "GET /api/rooms/20/runs":
       return [];
     case "GET /api/runs/active":

@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from "react";
  * 测试环境下覆盖分支。
  */
 
-export type Theme = "light" | "dark";
+export type Theme = "light" | "dark" | "midnight";
 
 /** 用户偏好：显式亮/暗，或跟随系统。 */
 export type ThemePreference = Theme | "system";
@@ -28,7 +28,7 @@ type MediaLike = (query: string) => { matches: boolean };
 export function readStoredTheme(storage: StorageLike | null): Theme | null {
   try {
     const stored = storage?.getItem(THEME_STORAGE_KEY);
-    return stored === "light" || stored === "dark" ? stored : null;
+    return stored === "light" || stored === "dark" || stored === "midnight" ? stored : null;
   } catch {
     return null;
   }
@@ -55,7 +55,20 @@ export function resolveInitialTheme(
 
 /** 切换目标。 */
 export function nextTheme(current: Theme): Theme {
-  return current === "dark" ? "light" : "dark";
+  return current === "light" ? "dark" : current === "dark" ? "midnight" : "light";
+}
+
+export function currentPreference(): ThemePreference {
+  try {
+    return readStoredTheme(window.localStorage) ?? "system";
+  } catch {
+    return "system";
+  }
+}
+
+function resolvePreference(preference: ThemePreference): Theme {
+  if (preference !== "system") return preference;
+  return systemTheme(typeof window === "undefined" ? null : window.matchMedia?.bind(window));
 }
 
 /** 把主题写入根元素；测试环境无 document 时为空操作。 */
@@ -64,6 +77,20 @@ export function applyTheme(theme: Theme): void {
     return;
   }
   document.documentElement.dataset.theme = theme;
+  const meta = document.querySelector?.('meta[name="theme-color"]');
+  if (meta) {
+    const background = getComputedStyle(document.documentElement).getPropertyValue("--color-bg").trim();
+    if (background) meta.setAttribute("content", background);
+  }
+}
+
+function publishTheme(preference: ThemePreference): Theme {
+  const resolved = resolvePreference(preference);
+  applyTheme(resolved);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(THEME_CHANGE_EVENT, { detail: preference }));
+  }
+  return resolved;
 }
 
 /**
@@ -72,10 +99,6 @@ export function applyTheme(theme: Theme): void {
  * 通过自定义事件同步同页其它 `useTheme` 实例，避免页头按钮与设置页状态分叉。
  */
 export function writeThemePreference(preference: ThemePreference): Theme {
-  const resolved =
-    preference === "system"
-      ? systemTheme(typeof window === "undefined" ? null : window.matchMedia)
-      : preference;
   try {
     if (preference === "system") {
       window.localStorage.removeItem(THEME_STORAGE_KEY);
@@ -85,20 +108,11 @@ export function writeThemePreference(preference: ThemePreference): Theme {
   } catch {
     // 持久化失败不阻塞本次切换。
   }
-  applyTheme(resolved);
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new Event(THEME_CHANGE_EVENT));
-  }
-  return resolved;
+  return publishTheme(preference);
 }
 
 export function useTheme(): [Theme, () => void] {
-  const [theme, setTheme] = useState<Theme>(() =>
-    resolveInitialTheme(
-      typeof window === "undefined" ? null : window.localStorage,
-      typeof window === "undefined" ? null : window.matchMedia,
-    ),
-  );
+  const [theme, setTheme] = useState<Theme>(() => resolvePreference(currentPreference()));
 
   useEffect(() => {
     applyTheme(theme);
@@ -108,12 +122,26 @@ export function useTheme(): [Theme, () => void] {
     if (typeof window === "undefined") {
       return;
     }
-    const sync = () =>
-      setTheme(
-        resolveInitialTheme(window.localStorage, window.matchMedia),
-      );
+    let preference = currentPreference();
+    const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+    const sync = (event: Event) => {
+      preference = (event as CustomEvent<ThemePreference>).detail ?? currentPreference();
+      setTheme(resolvePreference(preference));
+    };
+    const onSystemChange = () => {
+      if (preference === "system") publishTheme("system");
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === THEME_STORAGE_KEY || event.key === null) publishTheme(currentPreference());
+    };
     window.addEventListener(THEME_CHANGE_EVENT, sync);
-    return () => window.removeEventListener(THEME_CHANGE_EVENT, sync);
+    window.addEventListener("storage", onStorage);
+    media?.addEventListener?.("change", onSystemChange);
+    return () => {
+      window.removeEventListener(THEME_CHANGE_EVENT, sync);
+      window.removeEventListener("storage", onStorage);
+      media?.removeEventListener?.("change", onSystemChange);
+    };
   }, []);
 
   const toggle = useCallback(() => {
@@ -121,7 +149,6 @@ export function useTheme(): [Theme, () => void] {
     // 副作用不能放在 setState 更新器里：严格模式下更新器会被重复调用，
     // 事件回灌会把状态再翻一次，最终写回旧主题。
     writeThemePreference(next);
-    setTheme(next);
   }, [theme]);
 
   return [theme, toggle];

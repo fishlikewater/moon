@@ -37,6 +37,8 @@
 }
 
 .harness-card-head {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -69,6 +71,7 @@
 }
 
 .harness-card-model {
+  overflow-wrap: anywhere;
   margin: 0;
 }
 

@@ -116,7 +116,7 @@ export const SETTINGS_FIELDS: readonly SettingsField[] = [
     id: "theme",
     sectionId: "appearance",
     label: "主题",
-    keywords: ["theme", "light", "dark", "system", "亮色", "暗色", "跟随系统"],
+    keywords: ["theme", "light", "dark", "midnight", "system", "亮色", "暗色", "午夜蓝", "跟随系统"],
   },
   {
     id: "language",

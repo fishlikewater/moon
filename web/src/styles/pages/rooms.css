@@ -75,8 +75,8 @@
     box-shadow var(--duration-fast) var(--ease);
 }
 
-.room-row:hover {
-  border-color: var(--color-border-strong);
+.room-row:is(:hover, :focus-within) {
+  border-color: var(--color-primary-border);
   box-shadow: var(--shadow-card);
 }
 

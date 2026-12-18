@@ -66,6 +66,7 @@ for (const entry of visualMatrix()) {
     await page.waitForTimeout(150);
 
     expect(mocks.unhandled).toEqual([]);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", entry.theme);
 
     await expect(page).toHaveScreenshot(entry.file, {
       animations: "disabled",

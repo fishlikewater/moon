@@ -263,6 +263,7 @@ impl AppState {
         let interaction_store = InteractionStore::new(db.clone());
         let inbox_state_store = InboxStateStore::new(db.clone());
         let inbox_service = Arc::new(InboxService::new(
+            collaboration_store.clone(),
             room_store.clone(),
             agent_store.clone(),
             interaction_store.clone(),

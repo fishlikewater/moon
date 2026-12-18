@@ -11,6 +11,7 @@ const REASON_LABELS: Record<InboxItem["reason"], string> = {
   running: "进行中",
   unread: "未读",
   review: "待验收",
+  collaboration_review: "待复核",
   blocked: "已阻塞",
   candidate: "候选",
 };
@@ -47,7 +48,7 @@ export function InboxRow({
   onDecideCandidate,
 }: InboxRowProps) {
   const [snoozeOpen, setSnoozeOpen] = useState(false);
-  const pending = item.interactionStatus === "pending";
+  const pending = item.interactionStatus === "pending" || item.reason === "collaboration_review";
   const orphaned = item.interactionStatus === "orphaned";
   const candidate = item.reason === "candidate";
   const canDone =
@@ -209,9 +210,11 @@ export function InboxRow({
             )}
           </div>
         )}
-        <Link className="btn btn-ghost btn-sm" to={target}>
-          {openLabel}
-        </Link>
+        {item.reason !== "collaboration_review" && (
+          <Link className="btn btn-ghost btn-sm" to={target}>
+            {openLabel}
+          </Link>
+        )}
       </div>
     </article>
   );

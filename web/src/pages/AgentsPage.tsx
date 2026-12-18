@@ -252,6 +252,9 @@ export default function AgentsPage() {
       {error !== null && !formOpen && (
         <p className="banner error" role="alert">
           {error}
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void reload()}>
+            重新加载
+          </button>
         </p>
       )}
 

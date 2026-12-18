@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import type { InboxItem, InboxResponse } from "@moon/shared";
@@ -84,6 +84,30 @@ afterEach(() => {
 });
 
 describe("InboxPage", () => {
+  it("分工待复核返回房间处理，不可直接标记完成", async () => {
+    renderPage(response([item({ reason: "collaboration_review", runId: null })]));
+    await screen.findByText("待复核");
+    const row = within(rowFor("房间 A"));
+    expect(row.getByText("去处理").closest("a")?.getAttribute("href")).toBe("/rooms/1");
+    expect(row.queryByText("完成")).toBeNull();
+  });
+
+  it("较早发起的刷新不能让已处理事项重新出现", async () => {
+    vi.useFakeTimers();
+    try {
+      let release!: (snapshot: InboxResponse) => void;
+      const slow = new Promise<InboxResponse>((resolve) => { release = resolve; });
+      vi.mocked(api.inbox.list).mockReturnValueOnce(slow);
+      renderPage(response([item({ roomName: "最新事项" })]));
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      await act(async () => { release(response([item({ roomName: "过期事项" })])); });
+      expect(screen.queryByText("过期事项")).toBeNull();
+      expect(screen.getByText("最新事项")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("任务与工作流注意力显示新原因并跳转", async () => {
     const review = item({
       key: "task:10:review",
@@ -259,6 +283,10 @@ describe("InboxPage", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("offline");
     expect(screen.queryByRole("status")).toBeNull();
+    vi.mocked(api.inbox.list).mockResolvedValue(response([item()]));
+    fireEvent.click(within(alert).getByRole("button", { name: "重新加载" }));
+    await screen.findByText("房间 A");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("操作失败显示错误并保留旧列表", async () => {

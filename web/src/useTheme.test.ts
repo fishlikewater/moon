@@ -97,9 +97,11 @@ describe("resolveInitialTheme", () => {
 });
 
 describe("nextTheme", () => {
-  it("双向切换", () => {
+  it("保留旧暗色偏好，午夜蓝在亮色系统中也能恢复", () => {
+    expect(resolveInitialTheme(fakeStorage("midnight"), fakeMedia(false))).toBe("midnight");
     expect(nextTheme("light")).toBe("dark");
-    expect(nextTheme("dark")).toBe("light");
+    expect(nextTheme("dark")).toBe("midnight");
+    expect(nextTheme("midnight")).toBe("light");
   });
 });
 

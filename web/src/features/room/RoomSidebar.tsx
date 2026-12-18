@@ -39,6 +39,7 @@ import {
 import { downloadAuthorized } from "../../hooks/useAuthorizedResource";
 import type { ActiveRun } from "../../hooks/roomChatReducer";
 import { noMentionModeLabel } from "./noMentionMode";
+import { deviceScope } from "../../runtime";
 import { CollaborationStepCards } from "./CollaborationStepCards";
 import { RoomQueueList } from "./RoomQueueList";
 
@@ -529,7 +530,7 @@ export function RoomSidebar({
                     className="btn btn-secondary btn-sm live-action"
                     onClick={() => void onStopCollaboration()}
                     disabled={
-                      stoppingCollaboration ||
+                      deviceScope() === "read_only" || stoppingCollaboration ||
                       collaboration.stopRequested
                     }
                   >
@@ -546,7 +547,7 @@ export function RoomSidebar({
                   batch={collaboration}
                   agentNameById={agentNameById}
                   now={now}
-                  actionBusy={collaborationActionBusy}
+                  actionBusy={collaborationActionBusy || stoppingCollaboration || deviceScope() === "read_only"}
                   onContinue={onContinueCollaboration}
                   onSkip={onSkipCollaborationStep}
                   onRework={onReworkCollaborationStep}

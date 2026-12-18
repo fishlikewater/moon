@@ -4,6 +4,7 @@ import {
   assignmentStatusLabel,
   assignmentsForRound,
   canContinueCollaborationStep,
+  canReviewCollaboration,
   canReworkCollaborationStep,
   canSkipCollaborationStep,
   collaborationStepDurationMs,
@@ -42,7 +43,7 @@ export function CollaborationStepCards({
   );
   const pending = pendingCollaborationAssignment(batch);
   const latest = latestReworkableAssignment(batch);
-  const canContinue = canContinueCollaborationStep(batch);
+  const canContinue = pending ? canContinueCollaborationStep(batch) : canReviewCollaboration(batch);
   const canSkip = canSkipCollaborationStep(batch);
   const canRework = canReworkCollaborationStep(batch);
   const pendingPosition = pending
@@ -133,7 +134,7 @@ export function CollaborationStepCards({
           ) : (
             <>
               <span className="collaboration-step-note">
-                本轮已完成，等待启动复核
+                本轮已结束，等待启动复核
               </span>
               <button
                 type="button"

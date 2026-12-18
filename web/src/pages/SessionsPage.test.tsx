@@ -97,6 +97,16 @@ describe("SessionsPage 右键菜单", () => {
     vi.restoreAllMocks();
   });
 
+  it("无匹配时一次清除关键词和状态，返回完整列表", async () => {
+    renderPage([session()]);
+    await screen.findByText("房间 A");
+    fireEvent.change(screen.getByLabelText("搜索会话"), { target: { value: "缺失" } });
+    fireEvent.change(screen.getByLabelText("按状态筛选会话"), { target: { value: "archived" } });
+    fireEvent.click(screen.getByRole("button", { name: "清除筛选" }));
+    expect(screen.getByText("房间 A")).toBeTruthy();
+    expect(screen.getByLabelText("搜索会话")).toBe(document.activeElement);
+  });
+
   it("活动会话的菜单顺序与可见操作一致", async () => {
     renderPage([session()]);
 

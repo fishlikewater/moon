@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import type { SessionOverview } from "@moon/shared";
 import { api, errorMessage } from "../api/client";
@@ -41,6 +41,7 @@ export default function SessionsPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<number | null>(null);
   const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
   const [status, setStatus] = useState<SessionStatusFilter>("all");
   const [searchParams, setSearchParams] = useSearchParams();
   const [flashSessionId, setFlashSessionId] = useState<number | null>(null);
@@ -213,6 +214,7 @@ export default function SessionsPage() {
           <span className="field-label">搜索</span>
           <input
             type="search"
+            ref={searchRef}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="房间、智能体或会话 ID"
@@ -258,6 +260,19 @@ export default function SessionsPage() {
         <EmptyState
           title="没有匹配的会话"
           description="调整搜索关键词或状态筛选后再试。"
+          action={
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                setQuery("");
+                setStatus("all");
+                searchRef.current?.focus();
+              }}
+            >
+              清除筛选
+            </button>
+          }
         />
       ) : (
         <div className="sessions-table-wrap">

@@ -453,6 +453,35 @@ describe("RoomPage 队列编辑与插队接线", () => {
     };
   }
 
+  it("无需切换到概览即可启动本轮复核，认领后提示消失", async () => {
+    const batch = collaborationBatch({ pendingAssignmentId: null });
+    batch.assignments = batch.assignments.map((entry) => ({ ...entry, status: "succeeded" }));
+    pageEnv.collaborationLatest = batch;
+    pageEnv.collaborationsContinue.mockResolvedValue({ ...batch, awaitingStep: false, updatedAt: 2 });
+    await renderRoomPage();
+    const notice = await screen.findByRole("region", { name: "分工待复核" });
+    fireEvent.click(within(notice).getByRole("button", { name: "开始轮次复核" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "分工待复核" })).toBeNull());
+    expect(pageEnv.collaborationsContinue).toHaveBeenCalledWith(1, 9);
+  });
+
+  it("只读设备可查看待复核提示但不能启动复核", async () => {
+    const batch = collaborationBatch({ pendingAssignmentId: null });
+    batch.assignments = batch.assignments.map((entry) => ({ ...entry, status: "succeeded" }));
+    pageEnv.collaborationLatest = batch;
+    localStorage.setItem("moon.device.info", JSON.stringify({ name: "只读", pairedAt: 1, scope: "read_only" }));
+    try {
+      await renderRoomPage();
+      const notice = await screen.findByRole("region", { name: "分工待复核" });
+      const review = within(notice).getByRole("button", { name: "开始轮次复核" });
+      expect(review.hasAttribute("disabled")).toBe(true);
+      fireEvent.click(review);
+      expect(pageEnv.collaborationsContinue).not.toHaveBeenCalled();
+    } finally {
+      localStorage.removeItem("moon.device.info");
+    }
+  });
+
   it("分工步骤继续调用协作接口并接受新快照", async () => {
     const collaboration = collaborationBatch();
     pageEnv.collaborationLatest = collaboration;

@@ -1,6 +1,16 @@
 import { useEffect, useState } from "react";
 import type { Agent, InboxCounts, Room, RoomOverview } from "@moon/shared";
 import { api } from "./api/client";
+import { sortRooms } from "./pages/roomList";
+
+let pendingAgents: Promise<Agent[]> | undefined;
+
+export function loadSidebarAgents(): Promise<Agent[]> {
+  pendingAgents ??= api.agents.list().finally(() => {
+    pendingAgents = undefined;
+  });
+  return pendingAgents;
+}
 
 export interface NavSummary {
   agentCount: number | null;
@@ -37,7 +47,7 @@ export const NAV_SUMMARY_REFRESH_MS = 30_000;
  */
 export async function loadNavSummary(
   deps: NavSummaryDeps = {
-    listAgents: api.agents.list,
+    listAgents: loadSidebarAgents,
     listRooms: api.rooms.list,
     getOverview: api.rooms.overview,
     getInboxCounts: api.inbox.counts,
@@ -61,9 +71,7 @@ export async function loadNavSummary(
     roomCount: rooms.status === "fulfilled" ? rooms.value.length : null,
     recentRooms:
       rooms.status === "fulfilled"
-        ? [...rooms.value]
-            .sort((left, right) => right.createdAt - left.createdAt)
-            .slice(0, 5)
+        ? sortRooms(rooms.value, "activity").slice(0, 5)
         : [],
     roomOverviews,
     inboxNeedsYou:
@@ -81,16 +89,22 @@ export function useNavSummary(pathname: string): NavSummary {
 
   useEffect(() => {
     let cancelled = false;
+    let sequence = 0;
+    let lastCount = 0;
     void loadNavSummary().then((next) => {
       if (!cancelled) {
-        setSummary(next);
+        setSummary((current) => lastCount > 0
+          ? { ...next, inboxNeedsYou: current.inboxNeedsYou }
+          : next);
       }
     });
     const timer = window.setInterval(() => {
+      const request = ++sequence;
       void api.inbox
         .counts()
         .then((counts) => {
-          if (!cancelled) {
+          if (!cancelled && request > lastCount) {
+            lastCount = request;
             setSummary((current) => ({
               ...current,
               inboxNeedsYou: counts.needsYou,

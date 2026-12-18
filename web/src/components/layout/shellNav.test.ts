@@ -61,42 +61,10 @@ describe("activeSection", () => {
     expect(sectionLabel("settings")).toBe("设置");
   });
 
-  it("工作流排在任务之后，会话排在工作流之后，用量在会话与设置之间", () => {
-    const sections = SHELL_NAV_ITEMS.map((item) => item.section);
-    expect(sections.indexOf("workflows")).toBe(sections.indexOf("tasks") + 1);
-    expect(sections.indexOf("sessions")).toBe(sections.indexOf("workflows") + 1);
-    expect(sections.indexOf("usage")).toBe(sections.indexOf("sessions") + 1);
-    expect(sections.indexOf("settings")).toBe(sections.indexOf("usage") + 1);
-  });
-
-  it("模型排在 Harness 之前，其余顺序不变", () => {
-    expect(SHELL_NAV_ITEMS.map((item) => item.section)).toEqual([
-      "inbox",
-      "models",
-      "harnesses",
-      "agents",
-      "rooms",
-      "tasks",
-      "workflows",
-      "sessions",
-      "usage",
-      "settings",
-    ]);
-    expect(SHELL_NAV_ITEMS[0]).toEqual({
-      section: "inbox",
-      to: "/inbox",
-      label: "收件箱",
-    });
-    expect(SHELL_NAV_ITEMS[1]).toEqual({
-      section: "models",
-      to: "/models",
-      label: "模型",
-    });
-    expect(SHELL_NAV_ITEMS[2]).toEqual({
-      section: "harnesses",
-      to: "/harnesses",
-      label: "Harness",
-    });
+  it("导航路径唯一，详情按完整路径段匹配", () => {
+    expect(new Set(SHELL_NAV_ITEMS.map((item) => item.to)).size).toBe(10);
+    expect(activeSection("/rooms-archive")).toBe("agents");
+    expect(activeSection("/sessions/42")).toBe("sessions");
   });
 });
 
