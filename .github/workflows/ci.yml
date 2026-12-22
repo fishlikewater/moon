@@ -72,6 +72,12 @@ jobs:
       - name: Build shared types
         run: npm run build:shared
 
+      - name: Test and build GitHub Pages site
+        if: matrix.kind == 'full'
+        run: |
+          npm run test:pages
+          npm run build:pages
+
       - name: Test web
         run: npm test -w @moon/web
 

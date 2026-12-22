@@ -1,0 +1,32 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-22T10:10:19.249Z",
+        "reason": "Agent: Inter 只是继承自 web/src/styles/tokens.css 的系统字体栈首项，站点不加载 Web 字体，保持与 Moon 应用一致的排版"
+      },
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          "site/index.html"
+        ],
+        "createdAt": "2026-12-22T10:10:19.456Z",
+        "reason": "Agent: 暖纸底 #faf6f0 是 DESIGN.md 与 web tokens 中既有的 Moon 品牌主背景，并非通用米色默认"
+      },
+      {
+        "rule": "buried-raster",
+        "value": "*",
+        "files": [
+          "site/index.html"
+        ],
+        "createdAt": "2026-12-22T10:10:19.667Z",
+        "reason": "Agent: 三主题截图以叠层方式实现即时换幕，未选主题的变体为 opacity 0，仅在对应主题下显示，均为已加载并验证的真实界面"
+      }
+    ]
+  }
+}

@@ -1,6 +1,6 @@
 {
   "name": "moon",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "private": true,
   "description": "Moon 开发工作台：多智能体房间协作与任务看板",
   "license": "Apache-2.0",
@@ -26,6 +26,8 @@
     "build": "npm run build:shared && npm run build -w @moon/web",
     "test": "npm run build:shared && npm run test -w @moon/web",
     "test:rust": "cargo test --manifest-path server-rs/Cargo.toml",
+    "build:pages": "node scripts/build-pages.mjs",
+    "test:pages": "node --test scripts/build-pages.test.mjs",
     "desktop:dev": "npm run build:shared && npm run build -w @moon/web && npm run dev -w @moon/desktop",
     "desktop:build": "npm run build:shared && npm run build -w @moon/web && npm run build -w @moon/desktop",
     "tauri": "npm run tauri -w @moon/desktop --"

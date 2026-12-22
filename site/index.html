@@ -1,0 +1,689 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Moon — 本地优先的多智能体协作工作台</title>
+    <meta
+      name="description"
+      content="Moon 把多个编码智能体放进同一间房：@ 一下就开工，主持人负责拆解、指派与评审。对话、任务、运行记录与产出，全部留在你自己的机器上。"
+    />
+    <link rel="canonical" href="{{SITE_URL}}" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Moon — 一间房，一群智能体，把事做完。" />
+    <meta
+      property="og:description"
+      content="本地优先的多智能体协作工作台。内置 Moder Core，支持 zcode、codex 与 ACP；数据留在 ~/.moon。"
+    />
+    <meta property="og:url" content="{{SITE_URL}}" />
+    <meta property="og:image" content="{{SITE_URL}}assets/agents-light.png" />
+    <meta property="og:image:width" content="1280" />
+    <meta property="og:image:height" content="620" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#faf6f0" />
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="apple-touch-icon" href="assets/icon-128.png" />
+    <script>
+      (() => {
+        try {
+          const stored = localStorage.getItem("moon-site-theme");
+          if (stored === "light" || stored === "dark" || stored === "midnight") {
+            document.documentElement.dataset.theme = stored;
+          } else if (matchMedia("(prefers-color-scheme: dark)").matches) {
+            document.documentElement.dataset.theme = "dark";
+          }
+        } catch {
+          /* 本地存储不可用时保持默认亮色主题 */
+        }
+      })();
+    </script>
+    <link rel="stylesheet" href="styles.css" />
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">跳到主要内容</a>
+
+    <svg class="svg-sprite" width="0" height="0" aria-hidden="true" focusable="false">
+      <defs>
+        <mask id="moon-cut" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="32">
+          <rect width="32" height="32" fill="#ffffff" />
+          <circle cx="18.1" cy="14.2" r="9.3" fill="#000000" />
+        </mask>
+        <symbol id="icon-moon" viewBox="0 0 32 32">
+          <circle cx="16" cy="16" r="13" fill="currentColor" mask="url(#moon-cut)" />
+        </symbol>
+        <symbol id="icon-download" viewBox="0 0 24 24">
+          <path
+            d="M12 4v11m0 0 4.2-4.2M12 15l-4.2-4.2M5 19.5h14"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </symbol>
+        <symbol id="icon-arrow-down" viewBox="0 0 24 24">
+          <path
+            d="M12 5v14m0 0 5-5m-5 5-5-5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </symbol>
+        <symbol id="icon-external" viewBox="0 0 24 24">
+          <path
+            d="M14 5h5v5M19 5l-8 8M18 14.5V18a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3.5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </symbol>
+        <symbol id="icon-check" viewBox="0 0 24 24">
+          <path
+            d="m5 12.5 4.5 4.5L19 7.5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </symbol>
+      </defs>
+    </svg>
+
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand" href="#top" aria-label="Moon 首页">
+          <svg class="moon-mark" aria-hidden="true"><use href="#icon-moon" /></svg>
+          <span class="brand-name">Moon</span>
+        </a>
+
+        <nav class="site-nav" aria-label="页面导航">
+          <a href="#flow">协作</a>
+          <a href="#local">本地运行</a>
+          <a href="#themes">主题</a>
+          <a href="#download">下载</a>
+        </nav>
+
+        <div class="header-actions">
+          <div class="theme-dots" role="group" aria-label="切换页面主题">
+            <button
+              type="button"
+              class="dot-btn"
+              data-theme-choice="light"
+              aria-pressed="true"
+              aria-label="亮色主题"
+              title="亮色主题"
+            >
+              <span class="dot dot-light" aria-hidden="true"></span>
+              <span class="dot-label" aria-hidden="true">亮色</span>
+            </button>
+            <button
+              type="button"
+              class="dot-btn"
+              data-theme-choice="dark"
+              aria-pressed="false"
+              aria-label="暗色主题"
+              title="暗色主题"
+            >
+              <span class="dot dot-dark" aria-hidden="true"></span>
+              <span class="dot-label" aria-hidden="true">暗色</span>
+            </button>
+            <button
+              type="button"
+              class="dot-btn"
+              data-theme-choice="midnight"
+              aria-pressed="false"
+              aria-label="午夜主题"
+              title="午夜主题"
+            >
+              <span class="dot dot-midnight" aria-hidden="true"></span>
+              <span class="dot-label" aria-hidden="true">午夜</span>
+            </button>
+          </div>
+          <a class="header-github" href="{{REPO_URL}}" target="_blank" rel="noopener noreferrer">
+            GitHub
+            <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-external" /></svg>
+          </a>
+          <a class="header-download" href="#download">下载</a>
+        </div>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero" id="top">
+        <div class="container hero-grid">
+          <div class="hero-copy">
+            <h1>一间房，<br />一群智能体，<br /><span class="accent">把事做完。</span></h1>
+            <p class="hero-lead">
+              Moon 是本地优先的多智能体协作工作台。在房间里 <code>@</code> 一下，智能体读项目、调工具、交付结果；主持人负责拆解、指派与评审。对话、任务、运行记录与产出，都留在你自己的机器上。
+            </p>
+            <div class="hero-actions">
+              <a
+                class="btn btn-primary"
+                id="primary-download"
+                href="{{LATEST_RELEASE_URL}}"
+                data-win="{{ASSET_WIN}}"
+                data-mac-arm="{{ASSET_MAC_ARM}}"
+                data-mac-x64="{{ASSET_MAC_X64}}"
+                data-linux="{{ASSET_LINUX_APPIMAGE}}"
+              >
+                <svg class="icon" aria-hidden="true"><use href="#icon-download" /></svg>
+                <span id="primary-download-label">下载 Moon</span>
+              </a>
+              <a class="btn btn-secondary" href="#flow">
+                看看它怎么工作
+                <svg class="icon" aria-hidden="true"><use href="#icon-arrow-down" /></svg>
+              </a>
+            </div>
+            <p class="hero-meta">
+              <span class="mono">v{{VERSION}}</span>
+              <span aria-hidden="true">·</span>
+              <span>Windows / macOS / Linux</span>
+              <span aria-hidden="true">·</span>
+              <span>Apache-2.0</span>
+            </p>
+          </div>
+
+          <div class="hero-stage">
+            <svg class="orbit-art" viewBox="0 0 760 760" fill="none" aria-hidden="true">
+              <circle cx="410" cy="350" r="236" stroke="var(--orbit-line)" stroke-width="1" />
+              <circle
+                cx="410"
+                cy="350"
+                r="318"
+                stroke="var(--orbit-line)"
+                stroke-width="1"
+                stroke-dasharray="1 8"
+                stroke-linecap="round"
+              />
+              <ellipse
+                cx="410"
+                cy="350"
+                rx="356"
+                ry="162"
+                stroke="var(--orbit-line)"
+                stroke-width="1"
+                transform="rotate(-18 410 350)"
+              />
+              <circle cx="652" cy="208" r="5.5" fill="var(--orbit-dot)" />
+              <circle cx="652" cy="208" r="14" stroke="var(--orbit-line)" stroke-width="1" />
+            </svg>
+
+            <figure class="stage-window">
+              <div class="stage-screen">
+                <img
+                  class="shot is-active"
+                  data-shot-theme="light"
+                  src="assets/room-light.png"
+                  width="1280"
+                  height="900"
+                  alt="Moon 房间界面亮色主题：用户与视觉助手、主持人在同一房间协作"
+                />
+                <img
+                  class="shot"
+                  data-shot-theme="dark"
+                  src="assets/room-dark.png"
+                  width="1280"
+                  height="900"
+                  alt="Moon 房间界面暗色主题"
+                  loading="lazy"
+                />
+                <img
+                  class="shot"
+                  data-shot-theme="midnight"
+                  src="assets/room-midnight.png"
+                  width="1280"
+                  height="900"
+                  alt="Moon 房间界面午夜主题"
+                  loading="lazy"
+                />
+              </div>
+            </figure>
+
+            <div class="stage-bar">
+              <p class="stage-caption">
+                <span class="live-dot" aria-hidden="true"></span>
+                真实界面 · 视觉房间
+                <span class="stage-note">演示数据</span>
+              </p>
+              <div class="segmented" role="group" aria-label="选择页面与界面的主题">
+                <button type="button" class="seg-btn" data-theme-choice="light" aria-pressed="true">亮色</button>
+                <button type="button" class="seg-btn" data-theme-choice="dark" aria-pressed="false">暗色</button>
+                <button type="button" class="seg-btn" data-theme-choice="midnight" aria-pressed="false">午夜</button>
+              </div>
+            </div>
+            <p class="sr-only" id="theme-status" aria-live="polite"></p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section flow" id="flow">
+        <div class="container">
+          <div class="section-head">
+            <h2>一句话之后，<br />房间自己往下走。</h2>
+            <p>
+              把工作交给主持人，或直接 <code>@</code> 一位成员。它会拆解目标、分派任务、收集结果并组织评审；每次运行、工具调用与审批都留下记录，谁在做什么一目了然。
+            </p>
+          </div>
+
+          <div class="flow-grid">
+            <article class="transcript" aria-label="演示对话">
+              <header class="transcript-head">
+                <span class="transcript-title"><span class="hash">#</span> 发布页 · 演示对话</span>
+                <span class="chip">演示</span>
+              </header>
+              <div class="turns">
+                <div class="turn turn-user">
+                  <span class="avatar avatar-user" aria-hidden="true">我</span>
+                  <div class="turn-content">
+                    <div class="turn-meta">
+                      <span class="turn-name">我</span>
+                      <span class="mono">16:41</span>
+                    </div>
+                    <p class="turn-text">把 v{{VERSION}} 的发布页做出来，顺便检查三套主题的截图。</p>
+                  </div>
+                </div>
+                <div class="turn">
+                  <span class="avatar avatar-host" aria-hidden="true">主</span>
+                  <div class="turn-content">
+                    <div class="turn-meta">
+                      <span class="turn-name">视觉主持人</span>
+                      <span class="chip chip-accent">主持人</span>
+                      <span class="chip">Moder Core</span>
+                      <span class="mono">16:42</span>
+                    </div>
+                    <p class="turn-text">
+                      收到。拆成发布页结构、三套主题素材、发布流程接入三件事：视觉助手先完成页面并同步截图，审查员最后把关。
+                    </p>
+                  </div>
+                </div>
+                <div class="turn">
+                  <span class="avatar" aria-hidden="true">视</span>
+                  <div class="turn-content">
+                    <div class="turn-meta">
+                      <span class="turn-name">视觉助手</span>
+                      <span class="chip">Moder Core</span>
+                      <span class="mono">16:43</span>
+                    </div>
+                    <p class="turn-text">发布页已完成。亮色、暗色、午夜三套主题跟随切换，真实界面截图同步换幕。</p>
+                  </div>
+                </div>
+                <div class="turn">
+                  <span class="avatar" aria-hidden="true">审</span>
+                  <div class="turn-content">
+                    <div class="turn-meta">
+                      <span class="turn-name">审查员</span>
+                      <span class="chip">codex</span>
+                      <span class="mono">16:44</span>
+                    </div>
+                    <p class="turn-text">已核对下载直链与移动端排布，修正两处间距。可以发布。</p>
+                  </div>
+                </div>
+              </div>
+              <footer class="transcript-foot">
+                <span class="status-done">
+                  <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-check" /></svg>
+                  运行完成
+                </span>
+                <span>3 次工具调用</span>
+                <span class="mono">02:14</span>
+              </footer>
+            </article>
+
+            <article class="ledger" aria-label="运行活动示例">
+              <header class="ledger-head">
+                <span class="ledger-title">运行活动</span>
+                <span class="chip">示例</span>
+              </header>
+              <ol class="ledger-list">
+                <li>
+                  <time>16:42:03</time>
+                  <span class="ledger-dot is-run" aria-hidden="true"></span>
+                  <div>
+                    <strong>运行开始</strong>
+                    <p>视觉主持人 · Moder Core</p>
+                  </div>
+                </li>
+                <li>
+                  <time>16:42:18</time>
+                  <span class="ledger-dot" aria-hidden="true"></span>
+                  <div>
+                    <strong>工具调用</strong>
+                    <p><code>read_file</code> 读取房间工作区</p>
+                  </div>
+                </li>
+                <li>
+                  <time>16:42:51</time>
+                  <span class="ledger-dot" aria-hidden="true"></span>
+                  <div>
+                    <strong>任务更新</strong>
+                    <p>发布页结构 → 进行中</p>
+                  </div>
+                </li>
+                <li>
+                  <time>16:43:07</time>
+                  <span class="ledger-dot is-approval" aria-hidden="true"></span>
+                  <div>
+                    <strong>权限审批</strong>
+                    <p>自动模式 · 已允许 <code>shell</code></p>
+                  </div>
+                </li>
+                <li>
+                  <time>16:44:17</time>
+                  <span class="ledger-dot is-done" aria-hidden="true"></span>
+                  <div>
+                    <strong>运行完成</strong>
+                    <p>3 次工具调用 · 用时 02:14</p>
+                  </div>
+                </li>
+              </ol>
+              <p class="ledger-note">对话与活动为演示数据；界面样式取自 Moon 实际运行记录。</p>
+            </article>
+          </div>
+
+          <figure class="board-showcase">
+            <div class="board-frame">
+              <div class="board-screen">
+                <img
+                  class="shot is-active"
+                  data-shot-theme="light"
+                  src="assets/board-light.png"
+                  width="1008"
+                  height="410"
+                  alt="Moon 任务看板亮色主题：待办、进行中、评审中、阻塞与已完成五列"
+                  loading="lazy"
+                />
+                <img
+                  class="shot"
+                  data-shot-theme="dark"
+                  src="assets/board-dark.png"
+                  width="1008"
+                  height="410"
+                  alt="Moon 任务看板暗色主题"
+                  loading="lazy"
+                />
+                <img
+                  class="shot"
+                  data-shot-theme="midnight"
+                  src="assets/board-midnight.png"
+                  width="1008"
+                  height="410"
+                  alt="Moon 任务看板午夜主题"
+                  loading="lazy"
+                />
+              </div>
+            </div>
+            <figcaption>
+              <span>任务看板</span>
+              <span>跨房间跟踪待办、进行中、评审与完成状态 · 演示数据</span>
+            </figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section class="local" id="local">
+        <div class="container local-grid">
+          <div class="local-copy">
+            <h2>本地优先，<br />不是一句口号。</h2>
+            <p class="local-lead">
+              Moon 以 Tauri 2 桌面应用与同进程 Rust 后端运行。会话、任务、运行记录、附件与配置文件默认保存在
+              <code class="code-on-dark">~/.moon</code>，不必把代码或上下文交给第三方托管平台。
+            </p>
+            <dl class="facts">
+              <div class="fact">
+                <dt>数据目录</dt>
+                <dd><code class="code-on-dark">~/.moon</code> 保存会话、任务、运行记录与附件；旧版本数据首次启动自动迁移。</dd>
+              </div>
+              <div class="fact">
+                <dt>模型来源</dt>
+                <dd>
+                  登录 <code class="code-on-dark">zcode</code> 或 <code class="code-on-dark">codex</code>，或在应用内登记兼容 ACP 的本地 CLI；Moon 不内置模型额度。
+                </dd>
+              </div>
+              <div class="fact">
+                <dt>内置运行核</dt>
+                <dd>
+                  <code class="code-on-dark">Moder Core {{MODER_VERSION}}</code> 随安装包提供，覆盖 Windows x64、Linux x64 与 macOS arm64，源码位于
+                  <a class="band-link" href="https://github.com/fishlikewater/moder-core" target="_blank" rel="noopener noreferrer">fishlikewater/moder-core</a>。
+                </dd>
+              </div>
+              <div class="fact">
+                <dt>权限模式</dt>
+                <dd>计划模式自动拒绝有副作用的工具，完全访问直接放行，只有自动模式才会弹出审批卡片。</dd>
+              </div>
+            </dl>
+          </div>
+
+          <div class="local-visual">
+            <div
+              class="arch"
+              role="img"
+              aria-label="Moon 本地架构示意：桌面窗口通过本机回环连接同进程 Rust 后端，后端调用 Moder Core、Codex、ZCode 或 ACP，并读写本机工作区目录与 ~/.moon。"
+            >
+              <div class="arch-node">
+                <span class="arch-kicker">桌面窗口</span>
+                <strong>Moon · Tauri 2</strong>
+                <small>房间 · 任务 · 智能体 · 设置</small>
+              </div>
+              <div class="arch-link"><span>本机回环 · 一次性票据</span></div>
+              <div class="arch-node arch-node-core">
+                <span class="arch-kicker">同进程后端</span>
+                <strong>Rust Server</strong>
+                <div class="arch-split">
+                  <span>SQLite ~/.moon/moon.db</span>
+                  <span>WebSocket 流式消息</span>
+                </div>
+              </div>
+              <div class="arch-link"><span>按会话启动</span></div>
+              <div class="arch-node">
+                <span class="arch-kicker">Harness</span>
+                <div class="arch-chips">
+                  <span class="is-brand">Moder Core</span>
+                  <span>codex</span>
+                  <span>zcode</span>
+                  <span>ACP</span>
+                </div>
+              </div>
+              <div class="arch-link"><span>读写</span></div>
+              <div class="arch-node">
+                <span class="arch-kicker">你的机器</span>
+                <strong>工作区目录 · 本地 CLI 登录态</strong>
+              </div>
+            </div>
+            <p class="arch-note">架构示意 · 所有组件都在本机运行</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section themes" id="themes">
+        <div class="container">
+          <div class="section-head">
+            <h2>三种光线，<br />同一张工作台。</h2>
+            <p>
+              亮色是暖纸与赤陶，暗色把灯调暗，午夜只留冷蓝。选择任一张卡片，整页与真实界面截图会一起换幕；你的选择只保存在本机浏览器里。
+            </p>
+          </div>
+
+          <div class="phase-grid">
+            <button type="button" class="phase-card" data-theme-choice="light" aria-pressed="true">
+              <img
+                class="phase-img"
+                src="assets/agents-light.png"
+                width="1280"
+                height="620"
+                alt="Moon 智能体页面亮色主题"
+                loading="lazy"
+              />
+              <span class="phase-body">
+                <span class="phase-title">
+                  <span class="phase-swatch swatch-light" aria-hidden="true"></span>
+                  亮色
+                  <span class="phase-current">当前主题</span>
+                </span>
+                <span class="phase-desc">暖纸底与赤陶强调，白天长时间阅读也轻松。</span>
+              </span>
+            </button>
+            <button type="button" class="phase-card" data-theme-choice="dark" aria-pressed="false">
+              <img
+                class="phase-img"
+                src="assets/agents-dark.png"
+                width="1280"
+                height="620"
+                alt="Moon 智能体页面暗色主题"
+                loading="lazy"
+              />
+              <span class="phase-body">
+                <span class="phase-title">
+                  <span class="phase-swatch swatch-dark" aria-hidden="true"></span>
+                  暗色
+                  <span class="phase-current">当前主题</span>
+                </span>
+                <span class="phase-desc">暖深褐底配亮陶色，夜里不刺眼也不冷清。</span>
+              </span>
+            </button>
+            <button type="button" class="phase-card" data-theme-choice="midnight" aria-pressed="false">
+              <img
+                class="phase-img"
+                src="assets/agents-midnight.png"
+                width="1280"
+                height="620"
+                alt="Moon 智能体页面午夜主题"
+                loading="lazy"
+              />
+              <span class="phase-body">
+                <span class="phase-title">
+                  <span class="phase-swatch swatch-midnight" aria-hidden="true"></span>
+                  午夜
+                  <span class="phase-current">当前主题</span>
+                </span>
+                <span class="phase-desc">深蓝底与冰蓝冷光，适合昏暗房间里的长时间专注。</span>
+              </span>
+            </button>
+          </div>
+          <p class="theme-foot">主题与桌面端「设置 → 外观」中的三套主题一一对应。</p>
+        </div>
+      </section>
+
+      <section class="section download" id="download">
+        <div class="container">
+          <div class="section-head download-head">
+            <h2>把 Moon 装到<br />你的桌面上。</h2>
+            <div class="download-intro">
+              <p>
+                当前版本 <strong class="mono">v{{VERSION}}</strong>。Windows、macOS 与 Linux 安装包同步发布于 GitHub Releases；安装后会自动检查后续更新。
+              </p>
+              <a class="text-link" href="{{RELEASE_URL}}" target="_blank" rel="noopener noreferrer">
+                查看 v{{VERSION}} 发布说明
+                <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-external" /></svg>
+              </a>
+            </div>
+          </div>
+
+          <div class="platform-list">
+            <div class="platform-row" data-platform="windows">
+              <div class="platform-main">
+                <span class="platform-name">Windows</span>
+                <span class="platform-detected" hidden>当前设备</span>
+                <span class="platform-meta">Windows 10 / 11 · x64 · 需要 WebView2</span>
+              </div>
+              <span class="platform-file">Moon_{{VERSION}}_x64-setup.exe</span>
+              <a class="btn btn-ghost platform-action" href="{{ASSET_WIN}}">
+                <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-download" /></svg>
+                下载
+              </a>
+            </div>
+            <div class="platform-row" data-platform="mac-arm">
+              <div class="platform-main">
+                <span class="platform-name">macOS</span>
+                <span class="platform-detected" hidden>当前设备</span>
+                <span class="platform-meta">Apple Silicon · aarch64 · macOS 11+</span>
+              </div>
+              <span class="platform-file">Moon_{{VERSION}}_aarch64.dmg</span>
+              <a class="btn btn-ghost platform-action" href="{{ASSET_MAC_ARM}}">
+                <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-download" /></svg>
+                下载
+              </a>
+            </div>
+            <div class="platform-row" data-platform="mac-x64">
+              <div class="platform-main">
+                <span class="platform-name">macOS</span>
+                <span class="platform-detected" hidden>当前设备</span>
+                <span class="platform-meta">Intel · x86_64 · macOS 11+</span>
+              </div>
+              <span class="platform-file">Moon_{{VERSION}}_x64.dmg</span>
+              <a class="btn btn-ghost platform-action" href="{{ASSET_MAC_X64}}">
+                <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-download" /></svg>
+                下载
+              </a>
+            </div>
+            <div class="platform-row" data-platform="linux-appimage">
+              <div class="platform-main">
+                <span class="platform-name">Linux</span>
+                <span class="platform-detected" hidden>当前设备</span>
+                <span class="platform-meta">x64 · AppImage · 需要 WebKitGTK 4.1</span>
+              </div>
+              <span class="platform-file">Moon_{{VERSION}}_amd64.AppImage</span>
+              <a class="btn btn-ghost platform-action" href="{{ASSET_LINUX_APPIMAGE}}">
+                <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-download" /></svg>
+                下载
+              </a>
+            </div>
+            <div class="platform-row" data-platform="linux-deb">
+              <div class="platform-main">
+                <span class="platform-name">Linux</span>
+                <span class="platform-meta">x64 · Debian / Ubuntu · .deb</span>
+              </div>
+              <span class="platform-file">Moon_{{VERSION}}_amd64.deb</span>
+              <a class="btn btn-ghost platform-action" href="{{ASSET_LINUX_DEB}}">
+                <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-download" /></svg>
+                下载
+              </a>
+            </div>
+          </div>
+
+          <div class="download-notes">
+            <div class="download-links">
+              <a href="{{SHA_URL}}" target="_blank" rel="noopener noreferrer">SHA256SUMS</a>
+              <a href="{{UPDATER_URL}}" target="_blank" rel="noopener noreferrer">更新清单 latest.json</a>
+              <a href="{{LATEST_RELEASE_URL}}" target="_blank" rel="noopener noreferrer">全部发布</a>
+              <a href="{{REPO_URL}}" target="_blank" rel="noopener noreferrer">源代码</a>
+            </div>
+            <p>
+              Moon 不内置模型额度：请先登录受支持的 CLI，或在应用内配置 ACP / Moder Core 供应商。macOS 构建若未签名，首次打开需右键「打开」或执行
+              <code>xattr -cr /Applications/Moon.app</code>；Linux 需要 <code>libwebkit2gtk-4.1</code>、<code>libayatana-appindicator3</code> 与
+              <code>librsvg2</code>。
+            </p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <div class="footer-top">
+          <div class="footer-brand">
+            <a class="brand" href="#top" aria-label="回到页面顶部">
+              <svg class="moon-mark" aria-hidden="true"><use href="#icon-moon" /></svg>
+              <span class="brand-name">Moon</span>
+            </a>
+            <p>本地优先的多智能体协作工作台。</p>
+          </div>
+          <nav class="footer-links" aria-label="页脚链接">
+            <a href="{{REPO_URL}}" target="_blank" rel="noopener noreferrer">GitHub</a>
+            <a href="{{LATEST_RELEASE_URL}}" target="_blank" rel="noopener noreferrer">Releases</a>
+            <a href="https://github.com/fishlikewater/moder-core" target="_blank" rel="noopener noreferrer">Moder Core</a>
+            <a href="{{REPO_URL}}/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Apache-2.0</a>
+          </nav>
+        </div>
+        <p class="footer-note">
+          © {{BUILD_YEAR}} Moon · 界面截图来自真实构建，对话、活动与看板内容为演示数据。
+        </p>
+      </div>
+    </footer>
+  </body>
+</html>

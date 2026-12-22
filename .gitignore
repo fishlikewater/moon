@@ -3,6 +3,7 @@ node_modules/
 
 # 构建产物
 dist/
+site-dist/
 target/
 *.tsbuildinfo
 desktop/src-tauri/gen/
