@@ -38,6 +38,7 @@ export const HARNESS_OPTIONS: ReadonlyArray<{
   value: HarnessKind;
   label: string;
 }> = [
+  { value: "moder", label: "Moder" },
   { value: "zcode", label: "zcode" },
   { value: "codex", label: "codex" },
   { value: "acp", label: "ACP" },
@@ -78,7 +79,7 @@ export const EMPTY_FORM: AgentFormState = {
   name: "",
   persona: "",
   workspaceDir: "",
-  harness: "zcode",
+  harness: "moder",
   model: "",
   providerId: "",
   reasoningLevel: "",

@@ -32,8 +32,12 @@ async fn lists_builtin_and_unprobed_custom_harnesses() {
     assert_eq!(response.status, StatusCode::OK, "{:?}", response.body);
 
     let builtin_items = response.body["builtin"].as_array().unwrap();
-    assert_eq!(builtin_items.len(), 5);
+    assert_eq!(builtin_items.len(), 6);
     assert_eq!(builtin_items[0]["kind"], "codex");
+    let moder = builtin(builtin_items, "moder");
+    assert_eq!(moder["capabilities"]["nativeSystemPrompt"], true);
+    assert_eq!(moder["capabilities"]["interactiveApproval"], true);
+    assert_eq!(moder["capabilities"]["additionalDirectories"], true);
     let zcode = builtin(builtin_items, "zcode");
     assert_eq!(zcode["capabilities"]["resume"], true);
     assert_eq!(zcode["capabilities"]["nativeSystemPrompt"], false);

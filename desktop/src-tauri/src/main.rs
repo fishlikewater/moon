@@ -7,7 +7,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use moon_server::adapters::{create_adapter, AdapterFactory, EventStream, HarnessAdapter};
+use moon_server::adapters::{AdapterFactory, EventStream, HarnessAdapter};
 use moon_server::db::Db;
 use moon_server::domain::agent::{Agent, HarnessKind};
 use moon_server::domain::run_event::{RunEvent, RunInput};
@@ -49,18 +49,22 @@ impl HarnessAdapter for DesktopFakeAdapter {
 }
 
 /// 仅在 `MOON_FAKE_HARNESS=1` 时接管 fake 智能体；其余 harness 行为不变。
-fn desktop_adapter_factory() -> Option<AdapterFactory> {
+fn desktop_adapter_factory(db: &Db) -> Option<AdapterFactory> {
     if std::env::var("MOON_FAKE_HARNESS").ok().as_deref() != Some("1") {
         return None;
     }
     let counter = Arc::new(AtomicU64::new(0));
+    let default_factory = moon_server::adapters::default_adapter_factory(
+        moon_server::store::CustomHarnessStore::new(db.clone()),
+        moon_server::store::ApiProviderStore::new(db.clone()),
+    );
     Some(Arc::new(move |agent: &Agent| {
         if agent.harness == HarnessKind::Fake {
             return Ok(Arc::new(DesktopFakeAdapter {
                 counter: Arc::clone(&counter),
             }) as Arc<dyn HarnessAdapter>);
         }
-        create_adapter(agent.harness)
+        default_factory(agent)
     }))
 }
 
@@ -80,6 +84,9 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
+            let resource_dir = app.path().resource_dir()?;
+            std::env::set_var("MOON_RESOURCE_DIR", resource_dir);
+
             // 数据根在用户主目录 ~/.moon；升级首启把旧 AppData 目录整体
             // 搬移过去，失败直接阻断启动（迁移错误含手动搬迁指引）。
             let legacy_dir = app.path().app_local_data_dir()?;
@@ -97,10 +104,10 @@ fn main() {
             let guard = moon_server::access::load_or_create(&endpoint_path, port)?;
             let remote_server = Arc::new(RemoteServer::new(data_dir.join(TLS_DIR_NAME)));
             let state = tauri::async_runtime::block_on(AppState::new_with_options(
-                db,
+                db.clone(),
                 storage_root,
                 AppStateOptions {
-                    adapter_factory: desktop_adapter_factory(),
+                    adapter_factory: desktop_adapter_factory(&db),
                     hub: None,
                     access_guard: Some(guard.clone()),
                     remote_server: Some(remote_server),

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::http::StatusCode;
-use crate::common::{create_agent, create_room, get, post, setup_with_adapter, TestApp};
+use crate::common::{create_agent, create_room, get, patch, post, setup_with_adapter, TestApp};
 use futures_util::StreamExt;
 use moon_server::adapters::{AdapterFactory, EventStream, HarnessAdapter};
 use moon_server::db::Db;
@@ -401,4 +401,52 @@ async fn approval_api_lists_empty_without_pending() {
     .await;
     assert_eq!(response.status, StatusCode::OK);
     assert_eq!(response.body, json!([]));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn approval_api_switching_room_to_full_auto_resolves_pending() {
+    let app = setup_with_adapter(Some(factory())).await;
+    let agent = create_agent(&app, "审批成员").await;
+    let agent_id = agent["id"].as_i64().unwrap();
+    let room = create_room(&app, "自动放行房", &[agent_id]).await;
+    let room_id = room["id"].as_i64().unwrap();
+
+    let accepted = post(
+        &app,
+        &format!("/api/rooms/{room_id}/messages"),
+        json!({ "content": "@审批成员 请执行命令" }),
+    )
+    .await;
+    assert_eq!(accepted.status, StatusCode::ACCEPTED, "{:?}", accepted.body);
+    let run_id = wait_for_run(&app, room_id).await;
+    let pending = wait_for_interactions(&app, room_id, run_id).await;
+    assert_eq!(pending.len(), 1);
+
+    let patched = patch(
+        &app,
+        &format!("/api/rooms/{room_id}"),
+        json!({ "permissionMode": "full" }),
+    )
+    .await;
+    assert_eq!(patched.status, StatusCode::OK, "{:?}", patched.body);
+    assert_eq!(patched.body["permissionMode"], "full");
+
+    let detail = wait_for_run_final(&app, room_id, run_id).await;
+    assert_eq!(detail["run"]["status"], "succeeded", "{detail:?}");
+    let after = get(
+        &app,
+        &format!("/api/rooms/{room_id}/runs/{run_id}/interactions"),
+    )
+    .await;
+    assert!(
+        after.body.as_array().map(Vec::is_empty).unwrap_or(false),
+        "自动放行后不应残留待审批：{:?}",
+        after.body
+    );
+    let messages = get(&app, &format!("/api/rooms/{room_id}/messages")).await;
+    assert!(
+        messages.body.to_string().contains("已允许：allow_once"),
+        "运行应按完全访问自动放行：{:?}",
+        messages.body
+    );
 }

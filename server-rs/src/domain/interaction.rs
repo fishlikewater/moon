@@ -8,6 +8,7 @@ use std::pin::Pin;
 
 use serde::{Deserialize, Serialize};
 
+use crate::domain::room::RoomPermissionMode;
 use crate::error::AppResult;
 
 /// 交互类型；一期只处理权限审批，提问保留模型供后续接入。
@@ -133,6 +134,11 @@ pub type InteractionFuture<'a> =
 /// 交互通道：适配器在需要人工决策时调用，服务层负责展示与等待。
 pub trait InteractionBroker: Send + Sync {
     fn request(&self, request: InteractionRequest) -> InteractionFuture<'_>;
+
+    /// 运行期间最新的房间权限模式；支持房间权限动态切换的 broker 返回 `Some`。
+    fn current_permission_mode(&self) -> Option<RoomPermissionMode> {
+        None
+    }
 }
 
 /// 默认等待时长（秒）：无人应答按取消处理。

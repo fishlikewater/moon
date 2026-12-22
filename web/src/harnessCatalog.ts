@@ -11,7 +11,11 @@ export type BuiltinHarnessKind = Exclude<HarnessKind, "kimi-code">;
 
 export type BuiltinHarnessStatus = "runnable" | "test-only";
 
-export type HarnessModelSource = "local-config" | "acp-registry" | "none";
+export type HarnessModelSource =
+  | "local-config"
+  | "moon-providers"
+  | "acp-registry"
+  | "none";
 
 export interface BuiltinHarnessInfo {
   kind: BuiltinHarnessKind;
@@ -25,6 +29,7 @@ export interface BuiltinHarnessInfo {
 
 /** 保持页面展示顺序；新增 harness 时由下面的 Record 强制补齐元数据。 */
 const HARNESS_ORDER: readonly BuiltinHarnessKind[] = [
+  "moder",
   "zcode",
   "codex",
   "acp",
@@ -32,6 +37,12 @@ const HARNESS_ORDER: readonly BuiltinHarnessKind[] = [
 ];
 
 const HARNESS_INFO: Record<BuiltinHarnessKind, Omit<BuiltinHarnessInfo, "kind">> = {
+  moder: {
+    label: "Moder",
+    status: "runnable",
+    transport: "MBP/1 stdio（Windows / Linux / macOS）",
+    modelSource: "moon-providers",
+  },
   zcode: {
     label: "ZCode",
     status: "runnable",
@@ -67,6 +78,7 @@ export const BUILTIN_HARNESSES: readonly BuiltinHarnessInfo[] = HARNESS_ORDER.ma
 
 /** 需要请求模型目录的内置 harness；acp 走注册表探测，fake 不使用模型。 */
 export const CATALOG_READABLE_KINDS = [
+  "moder",
   "zcode",
   "codex",
 ] as const satisfies readonly HarnessKind[];

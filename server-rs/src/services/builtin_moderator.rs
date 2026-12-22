@@ -29,7 +29,7 @@ impl BuiltinModeratorService {
         Self {
             agents,
             rooms,
-            harness: HarnessKind::Zcode,
+            harness: HarnessKind::Moder,
         }
     }
 

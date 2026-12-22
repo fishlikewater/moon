@@ -34,6 +34,7 @@ export const HARNESS_OPTIONS: ReadonlyArray<{
   value: HarnessKind;
   label: string;
 }> = [
+  { value: "moder", label: "Moder" },
   { value: "zcode", label: "zcode" },
   { value: "codex", label: "codex" },
   { value: "fake", label: "fake（仅测试）" },
@@ -76,7 +77,7 @@ interface DraftForm {
 const EMPTY_DRAFT: DraftForm = {
   name: "",
   persona: "",
-  harness: "zcode",
+  harness: "moder",
   model: "",
   providerId: "",
   reasoningLevel: "",
@@ -205,7 +206,7 @@ export function useAgentBuilder() {
   const [assistantHarness, setAssistantHarness] = useState<HarnessKind>(
     () =>
       readStored<SavedAssistantModel>(ASSISTANT_STORAGE_KEY)?.harness ??
-      "zcode",
+      "moder",
   );
   const [assistantCustomHarnessId, setAssistantCustomHarnessId] = useState(
     () =>

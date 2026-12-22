@@ -182,6 +182,27 @@ describe("useAgentForm startEdit", () => {
 });
 
 describe("useAgentForm submit", () => {
+  it("新建表单默认使用 Moder 并提交该 Harness", async () => {
+    const { result } = setup();
+    await waitForLoads(result);
+    expect(result.current.form.harness).toBe("moder");
+
+    act(() =>
+      result.current.setForm({
+        ...EMPTY_FORM,
+        name: "Moder 助手",
+        persona: "负责工作。",
+      }),
+    );
+    await act(async () => {
+      await result.current.submit(submitEvent());
+    });
+
+    expect(apiMock.agentsCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ harness: "moder" }),
+    );
+  });
+
   it("新建时裁剪文本、空工作区转 null、保留 baseConfig 未知字段并在成功后关闭并刷新", async () => {
     const { result, reload } = setup();
     await waitForLoads(result);
@@ -770,7 +791,7 @@ describe("useAgentForm 候选模型", () => {
     act(() =>
       result.current.setForm({
         ...EMPTY_FORM,
-        harness: "zcode",
+        harness: "moder",
         model: "primary",
         providerId: "openai",
         fallbackModel: "backup",

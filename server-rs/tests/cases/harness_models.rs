@@ -254,6 +254,18 @@ async fn harness_catalogs_and_zcode_model_override_align_with_contract() {
         merged_models[3]["defaultReasoningLevel"].is_null(),
         "未声明思考等级时 defaultReasoningLevel 为 null"
     );
+    let moder = get(&app, "/api/harnesses/moder/models").await;
+    assert_eq!(moder.status, StatusCode::OK, "{:?}", moder.body);
+    assert_eq!(moder.body["harness"], "moder");
+    assert_eq!(moder.body["available"], true);
+    let moder_models = moder.body["models"].as_array().unwrap();
+    assert_eq!(moder_models.len(), 2);
+    assert_eq!(moder_models[0]["providerId"], "moon-1");
+    assert_eq!(moder_models[0]["modelId"], "deepseek-chat");
+    assert_eq!(moder_models[1]["modelId"], "deepseek-flash");
+    let moder_serialized = serde_json::to_string(&moder.body).unwrap();
+    assert!(!moder_serialized.contains("sk-moon-secret"));
+    assert!(!moder_serialized.contains("off-model"));
     let merged_serialized = serde_json::to_string(&merged.body).unwrap();
     assert!(
         !merged_serialized.contains("sk-moon-secret"),

@@ -9,8 +9,8 @@
  */
 export const SHARED_PACKAGE_NAME = "@moon/shared";
 
-/** harness 类型枚举；`zcode` / `codex` / `fake` 已实现，`kimi-code` 为占位，`acp` 走自定义注册表。 */
-export type HarnessKind = "codex" | "zcode" | "kimi-code" | "fake" | "acp";
+/** harness 类型枚举；`moder` / `zcode` / `codex` / `fake` 已实现，`kimi-code` 保留历史兼容，`acp` 走自定义注册表。 */
+export type HarnessKind = "codex" | "zcode" | "moder" | "kimi-code" | "fake" | "acp";
 
 /**
  * 智能体模型配置，序列化后存入 `agents.model_config_json`。
@@ -88,7 +88,7 @@ export interface AgentBuilderChatRequest {
   messages: AgentBuilderMessage[];
   /** 助手自身使用的模型配置；省略或 null 表示使用 harness 默认模型。 */
   assistantModelConfig?: ModelConfig | null;
-  /** 驱动创建助手的 harness；省略按 zcode，只支持 zcode/codex/acp。 */
+  /** 驱动创建助手的 harness；省略按 moder，只支持 moder/zcode/codex/acp。 */
   assistantHarness?: HarnessKind;
   /** assistantHarness 为 acp 时必填：注册表条目 id。 */
   assistantCustomHarnessId?: number | null;
@@ -560,6 +560,7 @@ export interface HarnessBinaryStatus {
 export interface HarnessBinariesResponse {
   zcode: HarnessBinaryStatus;
   codex: HarnessBinaryStatus;
+  moder: HarnessBinaryStatus;
 }
 
 /** `GET /api/settings` 响应。 */

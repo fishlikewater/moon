@@ -24,6 +24,7 @@ async fn agent_crud_validates_contract() {
     let agents = list.body.as_array().unwrap();
     assert_eq!(agents[0]["builtinRole"], "moderator", "内置主持人置顶");
     assert_eq!(agents[0]["name"], "Moon 主持人");
+    assert_eq!(agents[0]["harness"], "moder", "新建内置主持人默认 Moder");
     assert!(agents.iter().any(|agent| agent["name"] == "研究员"));
 
     let invalid_harness = post(
@@ -36,7 +37,7 @@ async fn agent_crud_validates_contract() {
     assert_eq!(invalid_harness.body["error"]["code"], "VALIDATION_FAILED");
     assert_eq!(
         invalid_harness.body["error"]["message"],
-        "harness 必须是 codex | zcode | kimi-code | fake | acp 之一"
+        "harness 必须是 codex | zcode | moder | kimi-code | fake | acp 之一"
     );
 
     let duplicate = post(

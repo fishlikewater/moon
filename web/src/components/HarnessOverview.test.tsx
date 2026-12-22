@@ -44,6 +44,7 @@ function capabilities(
 
 const readyCapabilities: HarnessCapabilityList = {
   builtin: [
+    { kind: "moder", capabilities: capabilities({ modelSelection: true }) },
     {
       kind: "zcode",
       capabilities: capabilities({
@@ -62,6 +63,7 @@ const readyCapabilities: HarnessCapabilityList = {
 };
 
 const states: Record<string, HarnessCatalogState> = {
+  moder: { status: "ready", catalog: { ...readyCatalog, harness: "moder" } },
   zcode: { status: "ready", catalog: readyCatalog },
   codex: { status: "error", message: "offline" },
 };
@@ -78,6 +80,8 @@ describe("HarnessOverview", () => {
 
     expect(html).toContain("内置 harness");
     expect(html).toContain("ZCode");
+    expect(html).toContain("Moder");
+    expect(html).toContain("MBP/1 stdio（Windows / Linux / macOS）");
     expect(html).toContain("Codex");
     expect(html).not.toContain("Kimi Code");
     expect(html).toContain("ACP");

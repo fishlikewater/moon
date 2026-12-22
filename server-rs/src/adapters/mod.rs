@@ -11,6 +11,7 @@ pub mod frame_recording;
 pub mod harness_config_error;
 pub mod kimi_config;
 pub mod locate;
+pub mod moder;
 pub mod types;
 pub mod zcode;
 pub mod zcode_app_server;
@@ -29,6 +30,7 @@ pub use crate::domain::run_event::RunInput;
 pub use acp::AcpAdapter;
 pub use codex::CodexAdapter;
 pub use fake::{FakeHarnessAdapter, FakeScript};
+pub use moder::ModerAdapter;
 pub use types::{EventStream, HarnessAdapter};
 pub use zcode::ZcodeAdapter;
 
@@ -62,6 +64,8 @@ pub fn default_adapter_factory(
         HarnessKind::Codex => Ok(Arc::new(CodexAdapter::new(Some(
             api_providers.clone(),
         ))) as Arc<dyn HarnessAdapter>),
+        HarnessKind::Moder => Ok(Arc::new(ModerAdapter::new(Some(api_providers.clone())))
+            as Arc<dyn HarnessAdapter>),
         _ => create_adapter(agent.harness),
     })
 }
@@ -76,6 +80,7 @@ pub fn create_adapter(harness: HarnessKind) -> AppResult<Arc<dyn HarnessAdapter>
     match harness {
         HarnessKind::Zcode => Ok(Arc::new(ZcodeAdapter::new(None))),
         HarnessKind::Codex => Ok(Arc::new(CodexAdapter::new(None))),
+        HarnessKind::Moder => Ok(Arc::new(ModerAdapter::new(None))),
         HarnessKind::Fake => Ok(Arc::new(FakeHarnessAdapter::empty())),
         HarnessKind::Acp => Err(AppError::harness_unsupported(
             "acp harness 需要绑定自定义 ACP agent，请重新保存智能体或检查注册表",

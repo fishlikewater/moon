@@ -448,7 +448,7 @@ async fn failed_run_keeps_session_and_posts_visible_error() {
 async fn tool_boundaries_split_progress_from_final_reply() {
     let stage = "这是第一阶段的总结，包含足够多的字符用于触发阶段拆分。";
     let (factory, _inputs) = flow_factory(vec![
-        RunEvent::TextDelta(stage.to_string()),
+        RunEvent::TextDelta(format!("\n{stage}\n\n\n\n")),
         RunEvent::ToolStart {
             tool_call_id: "t1".to_string(),
             name: "shell".to_string(),
@@ -491,7 +491,10 @@ async fn tool_boundaries_split_progress_from_final_reply() {
         .collect();
     assert_eq!(agent_messages.len(), 2);
     assert_eq!(agent_messages[0]["kind"], "progress");
-    assert_eq!(agent_messages[0]["content"], stage);
+    assert_eq!(
+        agent_messages[0]["content"], stage,
+        "进度消息应裁剪模型输出首尾空白，避免渲染出大片空白"
+    );
     assert_eq!(agent_messages[1]["kind"], "reply");
     assert_eq!(agent_messages[1]["content"], "最终结论是完成。");
 

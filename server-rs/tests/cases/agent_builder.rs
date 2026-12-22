@@ -54,6 +54,19 @@ fn codex_catalog() -> HarnessModelCatalog {
 
 fn catalogs() -> CatalogPair {
     CatalogPair {
+        moder: HarnessModelCatalog {
+            harness: HarnessKind::Moder,
+            available: true,
+            models: vec![HarnessModelOption {
+                key: "[\"moon-1\",\"moder-model\"]".to_string(),
+                provider_id: "moon-1".to_string(),
+                provider_name: "Moon Alpha".to_string(),
+                model_id: "moder-model".to_string(),
+                reasoning_levels: Vec::new(),
+                default_reasoning_level: None,
+            }],
+            message: None,
+        },
         zcode: catalog(),
         codex: codex_catalog(),
     }
@@ -181,9 +194,9 @@ fn draft_resolution_validates_model_provider_and_reasoning() {
     );
     assert_eq!(
         serde_json::to_value(&fallback.draft.harness).unwrap(),
-        "zcode"
+        "moder"
     );
-    assert!(fallback.notes.iter().any(|note| note.contains("已回退为 zcode")));
+    assert!(fallback.notes.iter().any(|note| note.contains("已回退为 moder")));
 
     let kimi = resolve_agent_draft(
         &serde_json::from_value(json!({
@@ -298,8 +311,28 @@ fn draft_codex_harness_uses_codex_catalog() {
 }
 
 #[test]
+fn draft_moder_harness_uses_moder_catalog() {
+    let resolved = resolve_agent_draft(
+        &serde_json::from_value(json!({
+            "name": "Moder 助手",
+            "persona": "p",
+            "harness": "moder",
+            "model": "moder-model"
+        }))
+        .unwrap(),
+        &catalogs(),
+        &names(&[]),
+    );
+
+    assert!(resolved.notes.is_empty(), "{:?}", resolved.notes);
+    let config = resolved.draft.model_config.unwrap();
+    assert_eq!(config["model"], "moder-model");
+    assert_eq!(config["providerId"], "moon-1");
+}
+
+#[test]
 fn assistant_harness_parsing_defaults_and_rejects_unsupported() {
-    assert_eq!(parse_assistant_harness(None).unwrap(), HarnessKind::Zcode);
+    assert_eq!(parse_assistant_harness(None).unwrap(), HarnessKind::Moder);
     assert_eq!(
         parse_assistant_harness(Some(&json!("codex"))).unwrap(),
         HarnessKind::Codex
@@ -307,6 +340,10 @@ fn assistant_harness_parsing_defaults_and_rejects_unsupported() {
     assert_eq!(
         parse_assistant_harness(Some(&json!("acp"))).unwrap(),
         HarnessKind::Acp
+    );
+    assert_eq!(
+        parse_assistant_harness(Some(&json!("moder"))).unwrap(),
+        HarnessKind::Moder
     );
     for unsupported in ["kimi-code", "fake", "unknown"] {
         assert!(
@@ -316,7 +353,7 @@ fn assistant_harness_parsing_defaults_and_rejects_unsupported() {
     }
     assert_eq!(
         parse_assistant_harness(Some(&json!(null))).unwrap(),
-        HarnessKind::Zcode
+        HarnessKind::Moder
     );
     for invalid in [json!(42), json!(true), json!({})] {
         assert!(
@@ -367,7 +404,9 @@ fn prompt_includes_conversation_names_and_safe_model_fields() {
     assert!(prompt.contains("现有智能体名称（新名称不能重复）：主持人"));
     assert!(prompt.contains("Alpha / prov-a / model-1 / 思考等级：low, high"));
     assert!(prompt.contains("上一版草稿："));
-    assert!(prompt.contains("zcode/codex/kimi-code/fake/acp"));
+    assert!(prompt.contains("moder/zcode/codex/acp"));
+    assert!(!prompt.contains("kimi-code"));
+    assert!(prompt.contains("moder 模型目录"));
     assert!(prompt.contains("harness 为 acp 时 model 留空"));
     assert!(prompt.contains("codex 模型目录"));
     assert!(prompt.contains("CodexAlpha / codex-prov / codex-model-9"));
@@ -708,8 +747,16 @@ async fn chat_prompt_lists_moon_provider_models() {
         prompt.contains("Moon SiliconFlow / moon-1 / deepseek-v4"),
         "助手提示词必须包含 Moon 供应商模型目录行：{prompt}"
     );
-    // 分段断言：zcode 与 codex 两个目录段都含 Moon 行（单侧断线即失败）。
+    // 分段断言：Moder、zcode 与 Codex 目录段都含 Moon 行（单侧断线即失败）。
+    let moder_section = prompt
+        .split("zcode 模型目录")
+        .next()
+        .unwrap_or("")
+        .to_string();
     let zcode_section = prompt
+        .split("zcode 模型目录")
+        .nth(1)
+        .unwrap_or("")
         .split("codex 模型目录")
         .next()
         .unwrap_or("")
@@ -719,7 +766,11 @@ async fn chat_prompt_lists_moon_provider_models() {
         .nth(1)
         .unwrap_or("")
         .to_string();
-    for (label, section) in [("zcode", zcode_section), ("codex", codex_section)] {
+    for (label, section) in [
+        ("moder", moder_section),
+        ("zcode", zcode_section),
+        ("codex", codex_section),
+    ] {
         assert!(
             section.contains("Moon SiliconFlow / moon-1 / deepseek-v4"),
             "{label} 目录段必须含 Moon 行：{section}"

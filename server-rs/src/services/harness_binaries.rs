@@ -5,7 +5,7 @@
 
 use serde::Serialize;
 
-use crate::adapters::{codex, locate, zcode};
+use crate::adapters::{codex, locate, moder, zcode};
 
 /// 单个 harness 的解析结论；`path` 为将要启动的程序或脚本。
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -24,6 +24,7 @@ pub struct HarnessBinaryStatus {
 pub struct HarnessBinariesResponse {
     pub zcode: HarnessBinaryStatus,
     pub codex: HarnessBinaryStatus,
+    pub moder: HarnessBinaryStatus,
 }
 
 /// 生成本次快照；覆盖路径为空表示自动检测。
@@ -34,6 +35,7 @@ pub fn snapshot(
     HarnessBinariesResponse {
         zcode: status(zcode::locate_zcode_program(zcode_override)),
         codex: status(codex::locate_codex_program(codex_override)),
+        moder: status(moder::locate_moder_program(None)),
     }
 }
 
@@ -60,11 +62,13 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_always_reports_both_harnesses() {
+    fn snapshot_always_reports_all_builtin_harnesses() {
         let response = snapshot(None, None);
         assert!(!response.zcode.path.is_empty());
         assert!(!response.codex.path.is_empty());
         assert!(!response.zcode.source.is_empty());
         assert!(!response.codex.source.is_empty());
+        assert!(!response.moder.path.is_empty());
+        assert!(!response.moder.source.is_empty());
     }
 }

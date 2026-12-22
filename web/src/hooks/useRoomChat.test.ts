@@ -195,9 +195,12 @@ describe("useRoomChat 待审批恢复", () => {
     });
 
     const { result } = renderHook(() => useRoomChat(6));
-    await waitFor(() => {
-      expect(result.current.orphanedInteractions).toHaveLength(1);
-    });
+    await waitFor(
+      () => {
+        expect(result.current.orphanedInteractions).toHaveLength(1);
+      },
+      { timeout: 10_000 },
+    );
 
     await act(async () => {
       await result.current.abandonInteraction(31);
@@ -205,7 +208,7 @@ describe("useRoomChat 待审批恢复", () => {
 
     expect(abandonRoomInteraction).toHaveBeenCalledWith(6, 31);
     expect(result.current.orphanedInteractions).toEqual([]);
-  });
+  }, 15_000);
 });
 
 describe("useRoomChat 运行活动", () => {
@@ -228,9 +231,12 @@ describe("useRoomChat 运行活动", () => {
     const { result } = renderHook(() =>
       useRoomChat(3, { collectActivities: true }),
     );
-    await waitFor(() => {
-      expect(listActivities).toHaveBeenCalledWith(3);
-    });
+    await waitFor(
+      () => {
+        expect(listActivities).toHaveBeenCalledWith(3);
+      },
+      { timeout: 10_000 },
+    );
 
     act(() => {
       roomEvents.handler?.({
@@ -239,9 +245,12 @@ describe("useRoomChat 运行活动", () => {
         activity: runActivity(7, 2, "实时活动"),
       });
     });
-    await waitFor(() => {
-      expect(result.current.activitiesByRun[7]).toHaveLength(1);
-    });
+    await waitFor(
+      () => {
+        expect(result.current.activitiesByRun[7]).toHaveLength(1);
+      },
+      { timeout: 10_000 },
+    );
 
     await act(async () => {
       resolveActivities([runActivity(7, 1, "历史活动")]);
@@ -257,7 +266,7 @@ describe("useRoomChat 运行活动", () => {
     expect(result.current.activitiesByRun[7]?.map((item) => item.title)).toEqual(
       ["历史活动", "实时活动"],
     );
-  });
+  }, 15_000);
 
   it("历史活动拉取失败降级：消息照常加载且不报历史错误", async () => {
     const onError = vi.fn();

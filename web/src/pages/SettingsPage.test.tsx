@@ -105,6 +105,7 @@ beforeEach(() => {
   vi.mocked(api.harnesses.binaries).mockResolvedValue({
     zcode: { path: "", source: "fallback", exists: false, searched: [] },
     codex: { path: "", source: "fallback", exists: false, searched: [] },
+    moder: { path: "moder-core.exe", source: "fallback", exists: false, searched: [] },
   });
   remoteServer.mockResolvedValue(status);
   listDevices.mockResolvedValue([]);
@@ -184,6 +185,15 @@ describe("SettingsPage 通知", () => {
     await waitFor(() => expect(settingsUpdate).toHaveBeenCalledTimes(1));
     expect(settingsUpdate.mock.calls[0][0].notifyRunFailed).toBe(false);
     expect(settingsUpdate.mock.calls[0][0].notifyDesktopEnabled).toBe(true);
+  });
+});
+
+describe("SettingsPage Harness binaries", () => {
+  it("显示 Moder Core 打包运行时的检测状态", async () => {
+    renderPage();
+
+    expect(await screen.findByText("Moder Core")).toBeTruthy();
+    expect(screen.getByText("moder-core.exe")).toBeTruthy();
   });
 });
 

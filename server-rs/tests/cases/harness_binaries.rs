@@ -78,12 +78,13 @@ async fn settings_default_bin_paths_are_empty() {
 }
 
 #[tokio::test]
-async fn binaries_endpoint_reports_both_harnesses() {
+async fn binaries_endpoint_reports_all_builtin_harnesses() {
     let app = setup().await;
     let response = get(&app, "/api/harnesses/binaries").await;
     assert_eq!(response.status, StatusCode::OK, "{:?}", response.body);
     assert_status_shape(&response.body, "zcode");
     assert_status_shape(&response.body, "codex");
+    assert_status_shape(&response.body, "moder");
 }
 
 #[tokio::test]

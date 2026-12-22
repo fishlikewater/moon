@@ -143,7 +143,14 @@ async fn update_room(
 ) -> AppResult<Json<Room>> {
     let payload = parse_json_body(&body)?;
     forbid_operable_full(principal.as_ref(), &payload)?;
+    let permission_changed = payload.get("permissionMode").is_some();
     let room = state.room_service.update(&id, payload).await?;
+    if permission_changed {
+        state
+            .interactions
+            .apply_room_permission_mode(room.id, room.permission_mode)
+            .await;
+    }
     Ok(Json(room))
 }
 

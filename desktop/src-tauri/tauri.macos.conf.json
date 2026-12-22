@@ -2,6 +2,9 @@
   "$schema": "https://schema.tauri.app/config/2",
   "bundle": {
     "targets": ["app", "dmg"],
+    "resources": {
+      "../../server-rs/resources/darwin-arm64/moder-core": "moder/moder-core"
+    },
     "icon": ["icons/icon.icns", "icons/icon.png"]
   }
 }

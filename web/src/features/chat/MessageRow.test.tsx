@@ -458,4 +458,17 @@ describe("MessageRow 系统消息", () => {
     ).toBeNull();
     expect(container.querySelector(".msg-markdown")).toBeNull();
   });
+
+  it("进度消息裁掉首尾空白，避免纯文本渲染出大片空白", () => {
+    const { container } = renderRow({
+      overrides: {
+        kind: "progress",
+        content: "\n阶段总结。\n\n\n\n",
+      },
+    });
+
+    expect(container.querySelector(".msg-content")?.textContent).toBe(
+      "阶段总结。",
+    );
+  });
 });

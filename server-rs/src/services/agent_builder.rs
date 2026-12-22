@@ -1,7 +1,7 @@
 //! 智能体创建助手。
 //!
 //! 职责边界：
-//! - 内置助手不落库，按请求选择 zcode/codex/acp harness 生成对话回复；
+//! - 内置助手不落库，按请求选择 moder/zcode/codex/acp harness 生成对话回复；
 //! - 模型输出先视为不可信文本，只有 `moon-agent-draft` 代码块通过解析与
 //!   模型目录校验后才会成为草稿；
 //! - 本服务只读 agent 名称与模型目录，不写库、不广播、不记录提示词或配置。
@@ -32,11 +32,12 @@ use crate::store::{AgentStore, CustomHarnessStore};
 
 pub const AGENT_BUILDER_NAME: &str = "智能体创建助手";
 /// 旧客户端不传 `assistantHarness` 时的默认驱动。
-pub const DEFAULT_AGENT_BUILDER_HARNESS: HarnessKind = HarnessKind::Zcode;
+pub const DEFAULT_AGENT_BUILDER_HARNESS: HarnessKind = HarnessKind::Moder;
 
-/// 创建助手可创建的两种内置 harness 模型目录；ACP 没有全局目录。
+/// 创建助手可创建的内置 harness 模型目录；ACP 没有全局目录。
 #[derive(Debug, Clone)]
 pub struct CatalogPair {
+    pub moder: HarnessModelCatalog,
     pub zcode: HarnessModelCatalog,
     pub codex: HarnessModelCatalog,
 }
@@ -62,7 +63,7 @@ pub struct AgentBuilderServiceOptions {
     pub workspace_dir: PathBuf,
     /// 默认读取真实 harness 模型目录；测试注入固定目录。
     pub catalog_reader: Option<CatalogReader>,
-    /// Moon 供应商注册表；注入后 zcode/codex 目录包含供应商模型。
+    /// Moon 供应商注册表；注入后 moder/zcode/codex 目录包含供应商模型。
     pub api_providers: Option<Arc<crate::store::ApiProviderStore>>,
     /// 运行总时长上限来源；与聊天路径共用同一设置。
     pub settings: Arc<SettingsService>,
@@ -129,12 +130,13 @@ impl AgentBuilderService {
             }
         }
 
-        // Moon 供应商模型并入 zcode/codex 目录；注册表缺失视为无供应商。
+        // Moon 供应商模型并入内置模型目录；注册表缺失视为无供应商。
         let providers = match &self.api_providers {
             Some(store) => store.list().await?,
             None => Vec::new(),
         };
         let catalogs = CatalogPair {
+            moder: (self.catalog_reader)(HarnessKind::Moder, &providers),
             zcode: (self.catalog_reader)(HarnessKind::Zcode, &providers),
             codex: (self.catalog_reader)(HarnessKind::Codex, &providers),
         };
@@ -393,11 +395,12 @@ pub fn parse_assistant_harness(value: Option<&Value>) -> AppResult<HarnessKind> 
     };
     match raw {
         None => Ok(DEFAULT_AGENT_BUILDER_HARNESS),
+        Some("moder") => Ok(HarnessKind::Moder),
         Some("zcode") => Ok(HarnessKind::Zcode),
         Some("codex") => Ok(HarnessKind::Codex),
         Some("acp") => Ok(HarnessKind::Acp),
         Some(other) => Err(AppError::validation(format!(
-            "assistantHarness「{other}」不受支持：只允许 zcode/codex/acp"
+            "assistantHarness「{other}」不受支持：只允许 moder/zcode/codex/acp"
         ))),
     }
 }
@@ -478,7 +481,7 @@ fn strip_draft_blocks(text: &str) -> String {
 
 /// 把模型给出的草稿 JSON 校验为可展示草稿。
 ///
-/// 名称/人设允许为空，前端据此提示补齐；harness 越界时回退 zcode；
+/// 名称/人设允许为空，前端据此提示补齐；harness 越界时回退 Moder；
 /// 内置 harness 的模型与思考等级必须能在目录中找到，否则清空并给出 note；
 /// acp 没有全局模型目录，模型原样保留、由创建时选择的注册表条目决定。
 pub fn resolve_agent_draft(
@@ -498,7 +501,8 @@ pub fn resolve_agent_draft(
 
     if !requested_harness.is_empty() && harness.as_str() != requested_harness {
         notes.push(format!(
-            "harness「{requested_harness}」不合法，已回退为 zcode。"
+            "harness「{requested_harness}」不合法，已回退为 {}。",
+            DEFAULT_AGENT_BUILDER_HARNESS.as_str()
         ));
     }
     if name.is_empty() {
@@ -557,12 +561,11 @@ pub fn resolve_agent_draft(
         };
     }
 
-    // 草稿的目标 harness 决定校验目录：codex 用 codex 目录；kimi-code/fake
-    // 仍按 zcode 目录校验，保持旧行为。
-    let catalog = if harness == HarnessKind::Codex {
-        &catalogs.codex
-    } else {
-        &catalogs.zcode
+    // 草稿的目标 harness 决定校验目录；未实现/测试 harness 仍按 zcode 目录校验。
+    let catalog = match harness {
+        HarnessKind::Moder => &catalogs.moder,
+        HarnessKind::Codex => &catalogs.codex,
+        _ => &catalogs.zcode,
     };
 
     if !model.is_empty() {
@@ -681,6 +684,7 @@ pub fn build_agent_builder_prompt(
             .join("、")
     };
 
+    let moder_lines = catalog_lines(&catalogs.moder, "moder");
     let zcode_lines = catalog_lines(&catalogs.zcode, "zcode");
     let codex_lines = catalog_lines(&catalogs.codex, "codex");
 
@@ -717,17 +721,21 @@ pub fn build_agent_builder_prompt(
         "2. 信息足够时直接给出整理结果；缺少关键信息且无法合理推断时，最多问一个澄清问题。".to_string(),
         "3. 每次回复的最后必须输出一个完整的草稿块，不是增量补丁。格式固定为：".to_string(),
         "```moon-agent-draft".to_string(),
-        "{\"name\":\"\",\"persona\":\"\",\"harness\":\"zcode\",\"model\":\"\",\"providerId\":\"\",\"reasoningLevel\":\"\"}".to_string(),
+        "{\"name\":\"\",\"persona\":\"\",\"harness\":\"moder\",\"model\":\"\",\"providerId\":\"\",\"reasoningLevel\":\"\"}".to_string(),
         "```".to_string(),
         "4. name 是 2-8 个汉字或英文短名；persona 写清职责、擅长领域、工作方式与输出偏好，80-300 字。".to_string(),
-        "5. harness 只能从 zcode/codex/kimi-code/fake/acp 中选择，默认 zcode。".to_string(),
+        "5. harness 只能从 moder/zcode/codex/acp 中选择，默认 moder。".to_string(),
         "6. model 与 reasoningLevel 只能从草稿 harness 对应的模型目录中选择；harness 为 acp 时 model 留空（由创建时选择的注册表 agent 决定）；拿不准就留空字符串，禁止编造。".to_string(),
         "7. 即使用户还在补充信息，也要输出当前最佳草稿；未知字符串字段留空。".to_string(),
         String::new(),
         format!("现有智能体名称（新名称不能重复）：{names}"),
-        "可用 harness：zcode/codex（可运行）、kimi-code（仅创建，运行适配器未实现）、fake（仅测试）、acp（需在创建时选择已注册的 ACP agent，模型由该 agent 决定）。".to_string(),
-        "zcode 模型目录（provider 名称 / providerId / modelId / 思考等级）：".to_string(),
+        "可用 harness：moder（随 Moon 安装包提供）、zcode/codex、acp（需在创建时选择已注册的 ACP agent，模型由该 agent 决定）。".to_string(),
+        "moder 模型目录（provider 名称 / providerId / modelId）：".to_string(),
     ];
+    lines.extend(moder_lines);
+    lines.push(
+        "zcode 模型目录（provider 名称 / providerId / modelId / 思考等级）：".to_string(),
+    );
     lines.extend(zcode_lines);
     lines.push("codex 模型目录（provider 名称 / providerId / modelId / 思考等级）：".to_string());
     lines.extend(codex_lines);

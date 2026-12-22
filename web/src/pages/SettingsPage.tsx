@@ -8,7 +8,7 @@ import {
 import { Link, useLocation } from "react-router-dom";
 import type {
   ApiProvider,
-  HarnessBinaryStatus,
+  HarnessBinariesResponse,
   RoomPermissionMode,
 } from "@moon/shared";
 import { api, errorMessage } from "../api/client";
@@ -42,6 +42,7 @@ import { sectionForDraftKey, settingsSaveDelay } from "../settingsAutoSave";
 import {
   locale,
   setLocale,
+  t,
   type Locale,
 } from "../i18n";
 import {
@@ -95,10 +96,7 @@ export default function SettingsPage() {
   const [themePreference, setThemePreference] =
     useState<ThemePreference>(currentPreference);
   const contentWidth = useContentWidth();
-  const [binaries, setBinaries] = useState<{
-    zcode: HarnessBinaryStatus;
-    codex: HarnessBinaryStatus;
-  } | null>(null);
+  const [binaries, setBinaries] = useState<HarnessBinariesResponse | null>(null);
   const [binaryLoading, setBinaryLoading] = useState(false);
   const [binaryError, setBinaryError] = useState<string | null>(null);
   const [providers, setProviders] = useState<ApiProvider[] | null>(null);
@@ -801,7 +799,7 @@ export default function SettingsPage() {
                     Harness 可执行文件
                   </h2>
                   <p className="settings-note">
-                    留空表示自动检测：Windows 读取安装注册表与 PATH；macOS/Linux 探测固定安装位置与 PATH，不扫描磁盘。保存后自动刷新检测结果。
+                    {t("zcode 与 Codex 留空时按系统位置自动检测；Moder Core 随 Moon 安装包提供（Windows x64、Linux x64、macOS arm64），也可通过 MOON_MODER_BIN 覆盖。保存后自动刷新检测结果。")}
                   </p>
                   <div className="form-grid">
                     <label className="field" data-settings-field="zcodeBinPath">
@@ -844,6 +842,7 @@ export default function SettingsPage() {
                   <div className="settings-binary-list" data-settings-field="binaryRefresh">
                     <BinaryStatusRow name="zcode" status={binaries?.zcode} />
                     <BinaryStatusRow name="codex" status={binaries?.codex} />
+                    <BinaryStatusRow name="Moder Core" status={binaries?.moder} />
                   </div>
                   <div className="settings-binary-actions">
                     <button

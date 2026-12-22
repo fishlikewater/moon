@@ -34,8 +34,8 @@ impl HarnessCapabilities {
     /// 内置 harness 的静态声明。
     ///
     /// zcode 默认走 app-server：支持恢复、权限模式、模型/思考等级，
-    /// 系统提示并入 prompt；codex exec 有原生系统提示，但没有反向审批通道
-    /// 与附加目录；kimi-code 适配器未实现；fake 只透传会话 id。
+    /// 系统提示并入 prompt；Moder Core 支持原生系统上下文、反向审批与附加目录；
+    /// codex exec 没有反向审批通道与附加目录；kimi-code 仅保留兼容；fake 只透传会话 id。
     pub fn for_builtin(kind: HarnessKind) -> Self {
         match kind {
             HarnessKind::Zcode => Self {
@@ -55,6 +55,15 @@ impl HarnessCapabilities {
                 model_selection: true,
                 reasoning_levels: true,
                 additional_directories: false,
+            },
+            HarnessKind::Moder => Self {
+                resume: true,
+                native_system_prompt: true,
+                interactive_approval: true,
+                permission_modes: true,
+                model_selection: true,
+                reasoning_levels: false,
+                additional_directories: true,
             },
             HarnessKind::KimiCode => Self::default(),
             HarnessKind::Fake => Self {
@@ -98,6 +107,18 @@ mod tests {
 
     #[test]
     fn builtin_truth_table() {
+        assert_eq!(
+            HarnessCapabilities::for_builtin(HarnessKind::Moder),
+            HarnessCapabilities {
+                resume: true,
+                native_system_prompt: true,
+                interactive_approval: true,
+                permission_modes: true,
+                model_selection: true,
+                reasoning_levels: false,
+                additional_directories: true,
+            }
+        );
         assert_eq!(
             HarnessCapabilities::for_builtin(HarnessKind::Zcode),
             HarnessCapabilities {
@@ -258,5 +279,13 @@ mod tests {
         let snapshot: AcpCapabilities = serde_json::from_value(legacy).unwrap();
         assert!(!snapshot.load_session);
         assert!(!snapshot.native_system_prompt);
+    }
+
+    #[test]
+    fn moder_harness_kind_round_trips_as_kebab_case() {
+        let kind = HarnessKind::parse("moder").unwrap();
+        assert_eq!(kind, HarnessKind::Moder);
+        assert_eq!(kind.as_str(), "moder");
+        assert_eq!(serde_json::to_string(&kind).unwrap(), "\"moder\"");
     }
 }

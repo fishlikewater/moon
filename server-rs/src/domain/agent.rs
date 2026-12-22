@@ -5,25 +5,33 @@ use serde_json::{Map, Value};
 
 use crate::error::{AppError, AppResult};
 
-/// harness 类型枚举；`zcode` / `codex` / `fake` 已实现，`kimi-code` 为占位，
-/// `acp` 走自定义 ACP agent 注册表。
+/// harness 类型枚举；`kimi-code` 保留历史兼容，`acp` 走自定义 agent 注册表。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum HarnessKind {
     Codex,
     Zcode,
+    Moder,
     KimiCode,
     Fake,
     Acp,
 }
 
 impl HarnessKind {
-    pub const ALL: [Self; 5] = [Self::Codex, Self::Zcode, Self::KimiCode, Self::Fake, Self::Acp];
+    pub const ALL: [Self; 6] = [
+        Self::Codex,
+        Self::Zcode,
+        Self::Moder,
+        Self::KimiCode,
+        Self::Fake,
+        Self::Acp,
+    ];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Codex => "codex",
             Self::Zcode => "zcode",
+            Self::Moder => "moder",
             Self::KimiCode => "kimi-code",
             Self::Fake => "fake",
             Self::Acp => "acp",
@@ -34,6 +42,7 @@ impl HarnessKind {
         match value {
             "codex" => Ok(Self::Codex),
             "zcode" => Ok(Self::Zcode),
+            "moder" => Ok(Self::Moder),
             "kimi-code" => Ok(Self::KimiCode),
             "fake" => Ok(Self::Fake),
             "acp" => Ok(Self::Acp),

@@ -45,6 +45,16 @@ pub fn get_harness_model_catalog(harness: HarnessKind, providers: &[ApiProvider]
             Some("模型列表来自 Codex 本地配置。"),
             "Codex 配置中没有可用模型",
         ),
+        HarnessKind::Moder => read_catalog(
+            harness,
+            || {
+                let mut models = Vec::new();
+                append_moon_provider_models(&mut models, providers, &ProviderProtocol::ALL);
+                Ok(models)
+            },
+            None,
+            "Moder 需要已启用且包含模型的 Moon 供应商",
+        ),
         HarnessKind::KimiCode => read_catalog(
             harness,
             || {

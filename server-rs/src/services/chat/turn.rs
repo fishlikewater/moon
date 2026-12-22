@@ -34,6 +34,8 @@ impl ChatService {
         }
         let options = &effective_options;
         let room = self.require_room(room_id).await?;
+        self.interactions
+            .sync_room_permission_mode(room_id, room.permission_mode);
 
         // 复用会话时 harness 侧已持有对话上下文，只补它尚未看过的房间增量；
         // 首次复用（尚无 harness 会话 ID）先注入一次最近历史作为 bootstrap。
@@ -460,12 +462,15 @@ impl ChatService {
                                     && segment.trim().chars().count() >= MIN_PROGRESS_CHARS
                                 {
                                     writer.flush().await;
+                                    // 模型常以多行空白收尾；进度消息按纯文本 pre-wrap
+                                    // 展示，保留首尾空白会在消息之间撑出大片空白。
+                                    let progress_text = segment.trim().to_string();
                                     let progress = try_or_finish_interactions!(
                                         self.messages
                                             .update(
                                                 current_message.id,
                                                 UpdateMessageInput {
-                                                    content: Some(segment.clone()),
+                                                    content: Some(progress_text.clone()),
                                                     status: Some(MessageStatus::Final),
                                                     kind: Some(MessageKind::Progress),
                                                     ..UpdateMessageInput::default()
@@ -476,7 +481,7 @@ impl ChatService {
                                     .unwrap_or_else(|| {
                                             apply_message_update(
                                                 &current_message,
-                                                &segment,
+                                                &progress_text,
                                                 MessageStatus::Final,
                                                 MessageKind::Progress,
                                             )

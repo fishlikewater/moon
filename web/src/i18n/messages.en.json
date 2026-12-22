@@ -1236,7 +1236,7 @@
   "留空自动检测，可填 ZCode 可执行文件或 zcode.cjs": "Leave empty for auto-detection; may be a ZCode executable or zcode.cjs",
   "留空自动检测，可填 codex 可执行文件": "Leave empty for auto-detection; may be a codex executable",
   "留空表示拒绝全部；`*` 表示允许全部。": "Empty denies everyone; `*` allows everyone.",
-  "留空表示自动检测：Windows 读取安装注册表与 PATH；macOS/Linux 探测固定安装位置与 PATH，不扫描磁盘。保存后自动刷新检测结果。": "Leave empty for auto-detection: Windows reads installer registry and PATH; macOS/Linux probes fixed install locations and PATH without scanning the disk. Detection refreshes after saving.",
+  "zcode 与 Codex 留空时按系统位置自动检测；Moder Core 随 Moon 安装包提供（Windows x64、Linux x64、macOS arm64），也可通过 MOON_MODER_BIN 覆盖。保存后自动刷新检测结果。": "Leave zcode and Codex empty to detect system locations automatically. Moder Core ships with Moon on Windows x64, Linux x64, and macOS arm64, and can be overridden with MOON_MODER_BIN. Detection refreshes after saving.",
   "登录中…": "Signing in…",
   "白名单": "Allowlist",
   "监听端口": "Listen port",

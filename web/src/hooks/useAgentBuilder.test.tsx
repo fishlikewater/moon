@@ -124,6 +124,15 @@ afterEach(() => {
 });
 
 describe("useAgentBuilder send", () => {
+  it("无本机记忆时助手和新草稿默认使用 Moder", async () => {
+    const { result } = renderHook(() => useAgentBuilder());
+    await waitForLoads(result);
+
+    expect(result.current.assistantHarness).toBe("moder");
+    expect(result.current.draft.harness).toBe("moder");
+    expect(apiMock.harnessModels).toHaveBeenCalledWith("moder");
+  });
+
   it("追加用户与助手消息、清空输入，并合并助手草稿时保留本机选择", async () => {
     const run = {
       status: "completed" as const,
@@ -176,7 +185,7 @@ describe("useAgentBuilder send", () => {
         providerId: "openai",
         reasoningLevel: "high",
       },
-      assistantHarness: "zcode",
+      assistantHarness: "moder",
       assistantCustomHarnessId: null,
     });
     expect(result.current.conversation).toHaveLength(2);
@@ -332,7 +341,7 @@ describe("useAgentBuilder resetDraft", () => {
     expect(result.current.draft).toEqual({
       name: "",
       persona: "",
-      harness: "zcode",
+      harness: "moder",
       model: "",
       providerId: "",
       reasoningLevel: "",
@@ -591,7 +600,7 @@ describe("useAgentBuilder createAgent", () => {
       result.current.setDraft({
         name: "评审员",
         persona: "严格评审",
-        harness: "zcode",
+        harness: "moder",
         model: "",
         providerId: "",
         reasoningLevel: "",
@@ -630,7 +639,7 @@ describe("useAgentBuilder changeDraftModel", () => {
       result.current.setDraft({
         name: "",
         persona: "",
-        harness: "zcode",
+        harness: "moder",
         model: "",
         providerId: "",
         reasoningLevel: "high",
@@ -734,7 +743,7 @@ describe("useAgentBuilder changeAssistantModel", () => {
     ).toEqual({
       modelKey: "",
       reasoningLevel: "",
-      harness: "zcode",
+      harness: "moder",
       customHarnessId: "",
       apiProviderId: "",
     });
@@ -749,7 +758,7 @@ describe("useAgentBuilder changeAssistantModel", () => {
 
     const { result } = renderHook(() => useAgentBuilder());
     await waitForLoads(result);
-    expect(apiMock.harnessModels).toHaveBeenCalledWith("zcode");
+    expect(apiMock.harnessModels).toHaveBeenCalledWith("moder");
 
     act(() => result.current.changeAssistantHarness("codex"));
     await waitFor(() => {

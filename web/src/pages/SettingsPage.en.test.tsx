@@ -48,6 +48,7 @@ beforeAll(async () => {
   vi.mocked(api.harnesses.binaries).mockResolvedValue({
     zcode: { path: "", source: "fallback", exists: false, searched: [] },
     codex: { path: "", source: "fallback", exists: false, searched: [] },
+    moder: { path: "", source: "fallback", exists: false, searched: [] },
   });
   vi.mocked(api.apiProviders.list).mockResolvedValue([]);
 });

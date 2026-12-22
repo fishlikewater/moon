@@ -2,6 +2,7 @@ import type { HarnessModelCatalog } from "@moon/shared";
 import { describe, expect, it } from "vitest";
 import {
   BUILTIN_HARNESSES,
+  CATALOG_READABLE_KINDS,
   HARNESS_STATUS_LABELS,
   catalogStatusText,
   type BuiltinHarnessKind,
@@ -32,6 +33,7 @@ function catalog(
 describe("内置 harness 元数据", () => {
   it("只展示已实现的内置 harness，标签唯一且不含 Kimi 占位", () => {
     expect(BUILTIN_HARNESSES.map((item) => item.kind)).toEqual([
+      "moder",
       "zcode",
       "codex",
       "acp",
@@ -41,6 +43,7 @@ describe("内置 harness 元数据", () => {
       BUILTIN_HARNESSES.length,
     );
     expect(BUILTIN_HARNESSES.map((item) => item.status)).toEqual([
+      "runnable",
       "runnable",
       "runnable",
       "runnable",
@@ -86,5 +89,13 @@ describe("catalogStatusText", () => {
       "模型由 ACP agent 探测决定",
     );
     expect(catalogStatusText(harness("fake"), undefined)).toBe("不使用模型");
+  });
+
+  it("Moder 使用 Moon 供应商目录并标注跨平台 transport", () => {
+    const moder = harness("moder");
+    expect(moder.label).toBe("Moder");
+    expect(moder.transport).toContain("Windows / Linux / macOS");
+    expect(moder.modelSource).toBe("moon-providers");
+    expect(CATALOG_READABLE_KINDS).toContain("moder");
   });
 });

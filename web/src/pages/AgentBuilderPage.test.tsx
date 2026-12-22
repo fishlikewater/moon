@@ -169,7 +169,7 @@ describe("AgentBuilderPage 聊天区", () => {
     expect(apiMock.builderChat).toHaveBeenCalledWith({
       messages: [{ role: "user", content: SUGGESTIONS[0] }],
       assistantModelConfig: null,
-      assistantHarness: "zcode",
+      assistantHarness: "moder",
       assistantCustomHarnessId: null,
     });
   });
@@ -236,7 +236,7 @@ describe("AgentBuilderPage 草稿区", () => {
     expect(apiMock.agentsCreate).toHaveBeenCalledWith({
       name: "评审员",
       persona: "严格评审",
-      harness: "zcode",
+      harness: "moder",
       modelConfig: null,
     });
   });
@@ -306,5 +306,22 @@ describe("AgentBuilderPage 草稿区", () => {
       name: "Claude Pro（Anthropic 兼容）",
     });
     expect((providerOption as HTMLOptionElement).value).toBe("7");
+  });
+
+  it("助手 harness 列表包含 moder 且不展示测试专用 fake", () => {
+    renderPage();
+
+    const assistantHarness = screen.getByRole("combobox", {
+      name: "选择助手 harness",
+    }) as HTMLSelectElement;
+    expect(assistantHarness.value).toBe("moder");
+    expect(
+      Array.from(assistantHarness.options).map((option) => option.value),
+    ).toEqual(["moder", "zcode", "codex", "acp"]);
+    expect(
+      Array.from(assistantHarness.options).find(
+        (option) => option.value === "moder",
+      )?.textContent,
+    ).toBe("Moder");
   });
 });

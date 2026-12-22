@@ -9,6 +9,10 @@ import {
   type AgentBuilderController,
 } from "../../hooks/useAgentBuilder";
 
+const ASSISTANT_HARNESS_OPTIONS = HARNESS_OPTIONS.filter(
+  (option) => option.value !== "fake",
+);
+
 /** 创建助手草稿区：助手模型设置、草稿表单与创建/清空动作。 */
 export function AgentBuilderDraftPanel({
   controller,
@@ -82,9 +86,11 @@ export function AgentBuilderDraftPanel({
                 changeAssistantHarness(event.target.value)
               }
             >
-              <option value="zcode">zcode</option>
-              <option value="codex">codex</option>
-              <option value="acp">ACP</option>
+              {ASSISTANT_HARNESS_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
             </select>
           </label>
 

@@ -617,6 +617,8 @@ export const MessageRow = memo(function MessageRow({
                   <span key={`${segment.text}-${index}`}>{segment.text}</span>
                 ),
               )
+            ) : message.kind === "progress" ? (
+              displayText.trim()
             ) : (
               displayText
             )}
