@@ -24,13 +24,19 @@ python -m http.server 4173 --directory site-dist
   `releases/download/v0.2.8/Moon_0.2.8_x64-setup.exe`；更新清单指向
   `releases/latest/download/latest.json`。
 
+`.github/workflows/pages.yml` 负责站点自身变更：推送到 `main` 且改动涉及
+`site/**`、页面构建脚本或 `moder-NOTICE.md` 时自动测试并部署，也可以在 Actions
+页手动触发。它不构建桌面安装包，因此只改官网时无需等待完整 Release 流水线。
+
 ## 首次启用
 
 仓库需要一次性把 Pages 来源设为 **GitHub Actions**：
 
 1. 打开仓库 **Settings → Pages**。
 2. 在 **Build and deployment → Source** 选择 **GitHub Actions**。
-3. 重新运行一次 Release 工作流（或推送下一个 `v*` 标签）。
+3. 在 **Settings → Environments → github-pages** 的部署分支策略里允许 `main` 与 `v*` 标签
+   （`release.yml` 在标签上部署，`pages.yml` 在 `main` 上部署）。
+4. 推送站点改动到 `main`，或推送下一个 `v*` 标签。
 
 `actions/configure-pages` 的自动启用选项需要额外 PAT，默认的 `GITHUB_TOKEN` 无法
 代替这一步。站点默认地址为 <https://fishlikewater.github.io/moon/>；如以后绑定自定义域名，

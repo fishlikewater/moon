@@ -30,10 +30,13 @@ function normalizeRepository(repository) {
   const raw = typeof repository === "string" ? repository : repository?.url;
   if (!raw) throw new Error("package.json 缺少 repository 信息，无法生成发布链接");
   const cleaned = String(raw)
+    .trim()
     .replace(/^git\+/, "")
     .replace(/^github:/, "")
     .replace(/\.git$/, "")
     .replace(/\/+$/, "");
+  const slug = cleaned.match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/);
+  if (slug) return `${slug[1]}/${slug[2]}`;
   const match = cleaned.match(/github\.com[/:]([^/]+)\/([^/]+)$/i);
   if (!match) throw new Error(`无法解析 GitHub 仓库地址：${raw}`);
   return `${match[1]}/${match[2]}`;

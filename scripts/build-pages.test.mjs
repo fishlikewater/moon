@@ -41,7 +41,7 @@ function fixture() {
 
 test("createPagesConfig 从 package.json 生成版本与平台下载直链", () => {
   const root = fixture();
-  const config = createPagesConfig({ root, year: 2026 });
+  const config = createPagesConfig({ root, repository: "acme/moon", year: 2026 });
 
   assert.equal(config.version, "1.2.3");
   assert.equal(config.releaseTag, "v1.2.3");
@@ -62,13 +62,25 @@ test("createPagesConfig 从 package.json 生成版本与平台下载直链", () 
   assert.equal(config.values.MODER_VERSION, "0.9.9");
 });
 
+test("createPagesConfig 同时接受 owner/repo 与 GitHub URL 形式", () => {
+  const root = fixture();
+  const fromSlug = createPagesConfig({ root, repository: "acme/moon" });
+  const fromUrl = createPagesConfig({
+    root,
+    repository: "https://github.com/acme/moon.git",
+  });
+  assert.equal(fromSlug.slug, "acme/moon");
+  assert.equal(fromUrl.slug, "acme/moon");
+  assert.equal(fromSlug.values.ASSET_MAC_X64, fromUrl.values.ASSET_MAC_X64);
+});
+
 test("buildPages 注入占位符、清理旧产物并原样复制二进制资源", () => {
   const root = fixture();
   const outDir = join(root, "site-dist");
   mkdirSync(outDir, { recursive: true });
   writeFileSync(join(outDir, "stale.txt"), "old", "utf8");
 
-  const result = buildPages({ root, year: 2026 });
+  const result = buildPages({ root, repository: "acme/moon", year: 2026 });
 
   assert.equal(result.fileCount, 3);
   assert.equal(existsSync(join(outDir, "stale.txt")), false);
